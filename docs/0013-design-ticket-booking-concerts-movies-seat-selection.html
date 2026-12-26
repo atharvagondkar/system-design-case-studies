@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-ticket-booking-concerts-movies-seat-selection">Design Ticket Booking (Concerts / Movies, Seat Selection)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Ticket Booking (Concerts / Movies, Seat Selection)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Browse events/shows, view seat map with real-time availability, select specific seats, hold them while paying (e.g. 8 minutes), pay, receive e-tickets (QR). Release holds on timeout/abandon. Prevent double-selling a seat absolutely; prevent bots/scalpers from hoarding during on-sales. Support general-admission (quantity-only) inventory too. Out of scope: resale marketplace, venue entry scanning hardware (QR validation API only).</p>
+<p>Targets: seat-map read p95 &lt; 200 ms even during on-sale; hold/confirm correctness over speed; fairness under contention — a queue for hot events rather than a thundering herd crashing checkout for everyone.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 10M tickets/day normal; a stadium on-sale: 60,000 seats, 2M fans arriving in 10 minutes = 3,300 arrivals/s for one event, each refreshing seat maps. Seat-map reads: if every fan polls every 5 s, 400k reads/s for one event — must be cached/CDN-served with versioned snapshots, not DB queries. Holds: at most 60k seats can be held; hold attempts maybe 500k in first minute ≈ 8,300/s contending on 60k rows — row-lock contention on popular sections is the core problem.</p>
+<p>Data sizes are small: events 100k/day, seats per show ≤ 100k, bookings 10M/day × 1 KB = 10 GB/day. This is not a big-data problem; it is a contention, fairness and abuse problem. Design effort goes there, not sharding.</p>
+<p>Payment: 10M/day, peak checkout 5,000/s platform-wide; provider limits and 3-D Secure latency (30–120 s user time) mean hold TTL must cover payment, with extension while payment is genuinely in progress.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/shows/{id}/seatmap -&gt; {version, sections:[{seats:[{id,row,num,price,status}]}]}
+POST /v1/shows/{id}/holds {seat_ids:[...], idempotency_key} -&gt; {hold_id, expires_at, total}
+POST /v1/holds/{id}/pay {payment_token} -&gt; {booking_id, tickets:[qr_payload]}
+DELETE /v1/holds/{id}</code></pre>
+<pre><code>shows(id, event_id, venue_id, starts_at, onsale_at, status)
+seats(show_id, seat_id, section, row, num, price_minor, status, hold_id, version)
+  PRIMARY KEY(show_id, seat_id); status: available|held|sold|blocked
+holds(id, user_id, show_id, expires_at, status, idempotency_key UNIQUE)
+bookings(id, user_id, show_id, total_minor, status, payment_ref)
+tickets(id, booking_id, seat_id, qr_secret, status)</code></pre>
+<p>Seat status transitions are conditional updates with version check; the database row is the arbiter — no cache or lock service is trusted for the final claim.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Fans -&gt; waiting room (hot events) -&gt; admission tokens (rate-capped)
+Seat map &lt;- CDN snapshots (1-2s TTL) + delta updates (WS/poll)
+Hold svc -&gt; transactional DB (conditional seat update, all-or-none)
+Payment webhook -&gt; seats held-&gt;sold -&gt; tickets issued
+Hold-expiry sweeper -&gt; release seats -&gt; seat-map version bump</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Fans -&gt; waiting-room/queue (hot events) -&gt; admission tokens at controlled rate
+Seat map: CDN cache (1-2s TTL, versioned) + delta updates via WebSocket/poll
+Hold service -&gt; transactional DB (conditional seat updates, all-or-nothing)
+Payment -&gt; provider; webhook confirms -&gt; seats held-&gt;sold, tickets issued
+Hold expiry sweeper -&gt; release expired holds -&gt; seat map version bump
+Anti-bot: device signals, CAPTCHA on queue entry, per-account/IP velocity limits</code></pre>
+<p>Queue admission rate is tuned to checkout capacity (e.g. admit 2,000/min for a show whose payment/hold path sustains it), converting a crash into a fair wait with position estimates.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Atomic multi-seat hold.</strong> User picks 4 adjacent seats; hold must succeed for all or none. Transaction: <code>UPDATE seats SET status='held', hold_id=? WHERE show_id=? AND seat_id IN (...) AND status='available'</code> and check affected rows = 4, else rollback. Lock seats in seat_id order to prevent deadlocks between overlapping selections. Contention on the same seats serialises briefly — correct behaviour; losers get "seats just taken" plus nearest-alternative suggestions (precomputed adjacency) instead of a dead end.</p>
+<p><strong>Hold expiry and payment race.</strong> Hold TTL 8 min; sweeper releases expired holds in batches, bumping seat-map version. Payment in progress extends hold once (e.g. +5 min) when provider confirms attempt started. Payment webhook arriving after expiry: if seats were resold, refund automatically and notify — never double-issue. Idempotency keys on hold and pay prevent duplicate holds/charges from retries and double-clicks.</p>
+<p><strong>Seat-map freshness vs load.</strong> Exact real-time for 2M viewers is wasteful: snapshot cached 1–2 s at CDN, clients poll version and fetch deltas (changed seats only, usually small). The map is advisory; truth is decided at hold time. Optimistic UI greys seats the user selected locally. This separation — approximate reads, exact writes — is the central pattern, same as hotel/e-commerce cases but with far higher contention per item.</p>
+<p><strong>Fairness and bots.</strong> Virtual waiting room with randomised position for arrivals in the first minutes (first-come-first-served at millisecond scale rewards bots and fast connections, not fans). Per-account ticket limits (e.g. 8/event), device fingerprint + payment-instrument velocity checks, CAPTCHA/step-up on suspicious queue entries, and delayed seat-map data for unauthenticated scrapers. Resale/transfer rules enforced via ticket reissue (old QR invalidated) if transfer allowed.</p>
+<p><strong>General admission and dynamic pricing.</strong> GA inventory is a counter with conditional decrement, bucketed for hot shows. Dynamic/platinum pricing changes seat price by demand — price locked at hold time in the hold record; seat map shows current price; never change price mid-checkout for a held seat.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>DB conditional updates (chosen)</td><td>Correctness, moderate contention</td><td>Extreme hot-row contention needs queueing anyway</td></tr>
+<tr><td>Redis locks per seat</td><td>Very fast hold attempts</td><td>Lock expiry/pause bugs can double-sell; DB still arbiter</td></tr>
+<tr><td>Pre-allocated seat blocks per server</td><td>Offline box office</td><td>Fragmentation; stranded seats</td></tr>
+<tr><td>Lottery/ballot sale</td><td>Fairness for mega-events</td><td>No instant gratification; ops complexity</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Read scaling via CDN snapshots; write scaling is per-show contention, managed by admission queue rather than more DB nodes. DB primary failure during on-sale: pause admissions, fail over, resume — holds in flight reconcile by idempotency key. Payment provider outage: extend holds, queue payments, communicate; do not release seats of users mid-payment en masse. Sweeper failure: holds expire late, seats appear stuck — monitor oldest expired hold age, sweeper is idempotent and restartable.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Compute/queue</td><td>EKS + SQS, CloudFront waiting room</td><td>GKE + Pub/Sub, Cloud CDN</td><td>AKS + Service Bus, Front Door</td></tr>
+<tr><td>Seats/bookings DB</td><td>Aurora PostgreSQL</td><td>AlloyDB/Spanner</td><td>Azure SQL</td></tr>
+<tr><td>Cache/deltas</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+<tr><td>Tickets/media</td><td>S3 + CloudFront</td><td>Cloud Storage + CDN</td><td>Blob + Front Door</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Check-then-hold race double-selling seats.</li>
+<li>Seat map read from DB per viewer during on-sale.</li>
+<li>Hold TTL shorter than payment+OTP time.</li>
+<li>Blind payment retry creating duplicate bookings.</li>
+<li>No admission control: 2M fans crash checkout for the 60k who could buy.</li>
+<li>QR codes that are guessable or reusable after transfer/screenshot — signed, rotating where possible.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0012-design-hotel-booking-booking-com-like.html'>&larr; Design Hotel Booking (Booking.com-like)</a><a class='next' href='0014-design-file-storage-sync-dropbox-drive.html'>Design File Storage &amp; Sync (Dropbox / Drive) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Best-available auto-assignment?</strong> Search adjacency runs by section preference; hold the run atomically; fall back to split seats with explicit user consent.</p>
+<p><strong>Refunds/event cancellation?</strong> Bulk refund job per show, tickets invalidated, payment reversal per booking; partial (postponed) offers credit vs refund choice.</p>
+<p><strong>Season tickets / presales?</strong> Presale codes as eligibility gate before queue; season seats pre-blocked in seat inventory per show.</p>
+<p><strong>Entry validation offline at venue?</strong> Signed QR verified with public key offline; scan events sync later; duplicate scan detection delayed — accept and flag.</p>
+<p><strong>Accessibility seats?</strong> Inventory class with companion seats, eligibility attestation, protected from general sale until late release window.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/fairness (15), contention maths (20), atomic hold + expiry/payment race (30), seat-map caching/deltas (15), anti-bot/queue (10), failure handling (10).</p>
+<p>Closing: "Reads are approximate and cached — versioned seat-map snapshots with deltas — while writes are exact: a multi-seat hold is one conditional transaction, all-or-nothing, with ordered locking. Holds expire and sweep back to inventory, payment webhooks confirm or auto-refund, and idempotency keys make retries safe. For a stadium on-sale, a waiting room admits fans at checkout-sustainable rate with randomised early positions, because fairness and not crashing are features. The database row, never a cache or lock service, decides who got the seat."</p></article><nav class='pager'><a href='0012-design-hotel-booking-booking-com-like.html'>&larr; Design Hotel Booking (Booking.com-like)</a><a class='next' href='0014-design-file-storage-sync-dropbox-drive.html'>Design File Storage &amp; Sync (Dropbox / Drive) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

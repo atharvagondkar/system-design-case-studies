@@ -116,74 +116,90 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-distributed-cache-redis-like">Design a Distributed Cache (Redis-like)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Distributed Cache (Redis-like)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>In-memory key-value cache with data structures (string, hash, list, set, sorted set), TTL expiry, eviction under memory pressure, replication for availability, persistence optional (RDB snapshots/AOF), clustering/sharding for scale beyond one node. Clients expect sub-millisecond latency, atomic operations (INCR, Lua scripts), pub/sub as bonus. Consistency: cache semantics — stale reads acceptable within replication lag; it is not the source of truth (state this boundary; some users will treat it as DB anyway).</p>
+<p>Targets: p99 &lt; 1 ms intra-AZ, 100k+ ops/s per node, hit ratio is the product metric for cache use, failover &lt; 30 s.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume working set 1 TB, average value 1 KB → 1B keys. Per-key overhead (dict entry, object headers, TTL, allocator fragmentation) realistically 70–100 B beyond key+value; at 1 KB values overhead ~10%, at 50 B values overhead dominates (memory 2–3x payload). Node memory 64 GB usable ~50 GB after fragmentation/replication buffers → memory alone needs 1 TB / 50 GB = 20 primaries. Throughput: 5M ops/s; a single-threaded command loop (classic Redis model) handles a hypothetical ~100–200k simple ops/s per core, so CPU needs 5M / 150k ≈ 33 primaries. Choose 32 primaries (156k ops/s and ~31 GB each) + 32 replicas = 64 nodes; benchmark the real command mix before trusting 150k.</p>
+<p>Network: 5M ops/s × 1 KB = 5 GB/s aggregate, ~156 MB/s (~1.25 Gbit/s) per primary at 32 shards, before replication traffic. Hot key: one key at 500k ops/s exceeds a shard; needs key splitting/replication reads.</p>
+<p>Persistence cost: AOF fsync every second, fork for snapshot copy-on-write can approach double memory transiently if most pages are touched — provision headroom or replicas snapshot instead.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET/SET key value EX ttl NX|XX ; DEL ; INCR ; EXPIRE/TTL
+HSET/HGETALL, LPUSH/LPOP, SADD/SMEMBERS, ZADD/ZRANGE (sorted sets)
+MULTI/EXEC transactions; EVAL Lua script (atomic); pipeline batches
+Cluster: hash slot = CRC16(key) mod 16384; slot -&gt; node mapping; MOVED/ASK redirects</code></pre>
+<pre><code>Entry: key, value (typed encoding: int, embstr, raw; ziplist/listpack for small collections)
+Metadata: expiry time, LRU/LFU clock, refcount/encoding
+Replication: primary -&gt; replicas async stream of commands; replica offset tracking
+Persistence: RDB snapshot file; AOF append log with rewrite/compaction</code></pre>
+<p>Small-collection encodings (listpack) are a major memory saver: a hash of 10 small fields stored packed, converted to hash table past thresholds.</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Clients (cluster-aware) -&gt; hash slot -&gt; primary node (single-thread event loop)
+Primary -&gt; async replication -&gt; replicas (reads optional, failover candidates)
+Cluster bus: gossip membership, slot map, failure detection, failover election
+Persistence: snapshot/AOF to local disk -&gt; object storage backup
+Proxy option for non-cluster clients (Twemproxy/Envoy) at latency cost</code></pre>
+<p>Single-threaded command execution per node removes locking and gives atomicity per command/script free; scale by sharding, not threads (IO threads help network, not command execution).</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Eviction.</strong> Exact LRU over 1B keys is expensive; sampled approximate LRU/LFU (e.g. sample 5 keys, evict worst) is near-optimal in practice. Policies: allkeys-lru/lfu for cache, volatile-ttl for mixed, noeviction for queue-like use (writes error when full — correct failure mode there). LFU with aging beats LRU under scan/one-hit-wonder workloads. Memory fragmentation (jemalloc arenas) monitored; active defragmentation or restart-replica rotation.</p>
+<p><strong>Expiry.</strong> Lazy expiry on access + active sampling cycle deleting expired keys; TTL jitter recommended to clients to avoid mass simultaneous expiry (cache stampede on popular keys). Expired-key replication: primary synthesises DEL to replicas so expiry is consistent.</p>
+<p><strong>Replication and failover.</strong> Async replication: acknowledged writes can be lost on primary death (bounded by lag, monitored). WAIT command for clients needing replica-ack. Failover: replicas elect new primary via cluster consensus/gossip, slot map updates, clients redirect. Split-brain: minority primary keeps accepting writes briefly — min-replicas-to-write setting trades availability for safety. For cache use, loss = cold cache, stampede protection matters more than the lost writes.</p>
+<p><strong>Cache usage patterns.</strong> Cache-aside (app reads cache, miss → DB → populate) default; write-through/write-behind for specific cases. Stampede protection: request coalescing/locking per key, stale-while-revalidate (serve stale, one refresher), probabilistic early expiry. Negative caching for missing keys with short TTL. Hot key mitigation: local in-process cache tier (seconds TTL) in app, key replication/splitting for counters (sharded INCR summed on read).</p>
+<p><strong>Data structures as features.</strong> Sorted sets → leaderboards/rate limits; streams → lightweight queue; HyperLogLog → uniques; bitmaps → presence; Lua → atomic compound ops (rate limiter). Each structure's complexity documented; <code>KEYS *</code> and giant <code>SMEMBERS</code> banned in production (SCAN cursor instead) because single-threaded node blocks for everyone.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code> App clients (cluster-aware, cache-aside)
+        |  slot = CRC16(key) mod 16384
+        v
+ +--------------+   MOVED/ASK    +--------------+
+ | Primary A    |&lt;--------------&gt;| Primary B    |  ... 32 shards
+ | slots 0-...  |  cluster bus   | slots ...    |
+ | 1-thread loop|  gossip/elect  | 1-thread loop|
+ +------+-------+                +------+-------+
+        | async repl.                   | async repl.
+        v                               v
+ [Replica AZ-2]                   [Replica AZ-3]
+ RDB/AOF from primary/replica --&gt; object-storage backup
+ Miss: app --&gt; DB (coalesced) --&gt; SET key EX ttl+jitter
+ Hot key: local app cache / split key; evict: sampled LFU</code></pre>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Redis-like in-memory (chosen)</td><td>Latency, structures, ecosystem</td><td>Memory cost; durability limits</td></tr>
+<tr><td>Memcached</td><td>Simple cache, multithreaded, slab efficiency</td><td>No structures/replication/persistence</td></tr>
+<tr><td>CDN/edge cache</td><td>HTTP content, global</td><td>App data, invalidation control</td></tr>
+<tr><td>DB buffer pool only</td><td>Simplicity, small scale</td><td>DB becomes bottleneck</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<p>Managed (ElastiCache/Memorystore) vs self-hosted: managed until cost/customisation at fleet scale justifies ops team.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Resharding: migrate hash slots node-to-node with ASK redirects, throttled. Node death: failover to replica, clients retry with backoff; cold-cache stampede damped by coalescing + DB protection (rate-limit DB reads during warm-up). AZ loss: replicas across AZs, primaries re-elected. Memory pressure: eviction metrics alert before hit ratio collapses; big-key detection (keys &gt; 1 MB) via sampling scans.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Managed cache</td><td>ElastiCache for Valkey/Redis OSS, MemoryDB</td><td>Memorystore for Valkey/Redis Cluster</td><td>Azure Managed Redis</td></tr>
+<tr><td>Self-hosted</td><td>EC2/EKS memory-optimised</td><td>Compute Engine/GKE</td><td>VMs/AKS</td></tr>
+<tr><td>Backup</td><td>S3 snapshots</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
+<tr><td>Monitoring</td><td>CloudWatch + exporter</td><td>Cloud Monitoring</td><td>Azure Monitor</td></tr>
+</tbody></table></div>
+<p>Sources (service names, verify current docs): AWS ElastiCache docs https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/related-services-choose-between-memorydb-and-redis.html ; Google Cloud Memorystore docs https://docs.cloud.google.com/memorystore/docs ; Microsoft Azure Managed Redis https://azure.microsoft.com/en-ca/products/managed-redis (Azure Cache for Redis tiers are retiring; check dates there).</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Treating cache as durable source of truth without persistence/replication settings to match.</li>
+<li>No TTLs: stale data forever, memory full of junk.</li>
+<li>Hot key / big key blocking single-threaded node.</li>
+<li><code>KEYS *</code> in production code.</li>
+<li>Mass expiry at same second → DB stampede.</li>
+<li>Eviction policy noeviction on a cache (writes fail) or allkeys-lru on a queue (jobs evicted).</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0028-design-a-wallet-upi-style-instant-payments.html'>&larr; Design a Wallet / UPI-Style Instant Payments</a><a class='next' href='0030-design-a-distributed-key-value-store-dynamo-style.html'>Design a Distributed Key-Value Store (Dynamo-style) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Stronger durability?</strong> AOF fsync always (latency cost), WAIT for replica acks, or use MemoryDB/DB-backed variant; state trade-off numbers.</p>
+<p><strong>Multi-region active-active cache?</strong> Async cross-region replication with conflict policy (last-writer-wins by timestamp); invalidation messages; accept stale reads.</p>
+<p><strong>Cache invalidation strategy?</strong> TTL default; explicit delete on write (cache-aside), versioned keys for config-like data, pub/sub invalidation for local tiers.</p>
+<p><strong>Memory cost optimisation?</strong> Smaller values (compression for &gt;1 KB), listpack thresholds, LFU eviction, tiered RAM+SSD for colder data (verify current product names/limits in vendor docs).</p>
+<p><strong>Pub/sub reliability?</strong> Fire-and-forget; use streams with consumer groups when delivery matters.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/consistency boundary (15), memory/overhead/throughput maths (25), sharding/replication/failover (20), eviction/expiry (20), usage patterns/stampede (15), failure handling (5).</p>
+<p>Closing: "Shard by hash slot across single-threaded nodes — atomicity without locks — replicate asynchronously across AZs, and let sampled LFU eviction plus TTLs manage memory. Per-key overhead decides real capacity, so small-collection encodings and value-size discipline matter as much as node count. Clients use cache-aside with coalescing and TTL jitter to prevent stampedes, hot keys get local tiers or splitting, and failover trades a few lost writes for thirty-second recovery, which is the right bargain for a cache."</p></article><nav class='pager'><a href='0028-design-a-wallet-upi-style-instant-payments.html'>&larr; Design a Wallet / UPI-Style Instant Payments</a><a class='next' href='0030-design-a-distributed-key-value-store-dynamo-style.html'>Design a Distributed Key-Value Store (Dynamo-style) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

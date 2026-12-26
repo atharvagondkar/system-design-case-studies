@@ -3,85 +3,112 @@ title: Design a Meeting & Organisational Knowledge Agent
 group: AI System Design
 order: 82
 ---
+
 # Design a Meeting & Organisational Knowledge Agent
 
-> Lens: AI PM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A meeting and organisational-knowledge agent records/transcribes meetings, extracts decisions and action items, and answers questions across docs, chats and meetings — respecting permissions, retention and employee trust.
 
-## Prompt
+**Objective.** North-star: action-item capture recall 90% and knowledge questions answered with citations at 85% acceptance (hypothetical). Guardrails: permission-trimmed retrieval (users see only what they could open), recording consent visible, retention/deletion honoured across indexes.
 
-You are the system design lead facing this situation: **Design a Meeting & Organisational Knowledge Agent**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which sources and identity model?** Calendar/meetings, docs, chat, tickets; ACLs mirrored from source systems per user/group.
+- **Recording consent and regions?** Opt-in per meeting with visible indicator; works-council/regional rules configured per country.
+- **What is out of scope?** Performance evaluation of individuals — stated, enforced in product and policy.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Start from demand, not from a diagram for “Design a Meeting & Organisational Knowledge Agent”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Meetings | 38k/day recorded, avg 42 min (hypothetical) | 26.6k audio-hours/day |
+| Knowledge corpus | 9.5M documents/messages indexed | ACL metadata per chunk |
+| Questions | 210k/day, p95 answer under 6 s | Retrieval + generation with citations |
+| Retention | Transcripts 180 days default, configurable | Legal hold overrides deletion |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Calendar -> capture joins meeting (consent recorded) -> diarise
+  -> transcribe -> extract decisions/actions/risks (timestamp-linked)
+Docs/chats/transcripts -> chunk + ACL tags -> knowledge index
+Question -> permission trimming BEFORE ranking -> cited answer
+  (conflicts surfaced; weak retrieval -> 'no source found')
+Admin: retention, legal hold, access audit
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Components for “Design a Meeting & Organisational Knowledge Agent” are split by latency and trust boundary; each box below has one job and a measurable failure mode.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Capture joins meetings via calendar integration, diarises speakers, transcribes with domain vocabulary; consent state recorded per participant.
+- Extraction pipeline identifies decisions, action items (owner, due date), risks and open questions, each linked to transcript timestamps; owners confirm/edit in one click.
+- Knowledge index chunks docs/chats/transcripts with ACL tags; query-time permission trimming filters by requester's groups before ranking — never post-filter only.
+- Answer service cites sources with freshness dates, surfaces conflicting sources instead of picking silently, and says 'no source found' when retrieval is weak.
+- Admin console: retention policies, e-discovery/legal hold, audit of who accessed which transcript/answer sources.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+ACL synchronisation lag is the critical risk: group changes propagate within 15 min, and sensitive collections use query-time ACL checks against source. Speaker attribution errors corrupt action-item ownership, so low-confidence assignments ask for confirmation. Deduplication across doc versions prevents citing superseded policy; version and effective-date metadata ride with chunks. Employee data minimisation: private chats excluded by default, channels opt-in by owners.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Offline: transcription WER by accent/language slice; action-item precision/recall on 600 annotated meetings; QA citation accuracy and permission tests (adversarial queries for restricted docs must return nothing). Online: answer acceptance, action-item completion rate, access-audit anomalies. Quarterly permission-penetration test with canary documents in restricted groups.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Transcription+extraction ~$0.55/meeting x 38k = $20.9k/day; indexing/QA inference $6.8k/day. Value: 38k meetings x 6 attendees x 8 min saved on notes/follow-up = 30k hours/day theoretical — claim only measured adoption cohort savings in the business case, typically a fraction.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Ship meeting capture plus permission-trimmed knowledge QA as one trust system. Phase 1: consent flows, transcription/diarisation, action-item extraction with owner confirmation in two departments. Phase 2: knowledge index with ACL bitmaps and canary permission tests; cited answers with conflict surfacing. Phase 3: org-wide rollout gated on citation accuracy, ACL test pass and retention/legal-hold drills. Individual performance scoring is excluded in product and policy, stated to employees plainly. Adoption is sequenced by department champions who validate action-item quality on their own meetings before wider invitations, because one visibly wrong assignment shared company-wide costs more trust than a month of quiet accuracy earns.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Meeting notes only, no org-wide QA: wins on privacy simplicity; loses cross-meeting knowledge retrieval value.
+- Enterprise search without meeting capture: wins where recording is culturally/legal blocked; loses decisions/action items that live only in conversation.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Meeting peaks at hour boundaries: transcription fleet autoscales with queue smoothing, summaries within 10 min SLA. Index updates streaming for chats, batch for docs. Regional deployments for data residency; cross-region QA only where policy allows. Degradation: transcript first, extraction/QA catch up.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Transcribe, Bedrock, OpenSearch with document-level security, managed-knowledge-base-style connectors. GCP: Speech-to-Text, Agent Search (formerly Vertex AI Search) with ACLs, Workspace integration. Azure: Teams/Graph integration, Azure OpenAI, AI Search security trimming — often natural in M365 estates. Identity provider is the real platform decision.
+
+## Traps that fail this case
+
+- Post-filtering search results after ranking, leaking titles/snippets of restricted docs.
+- Using meeting analytics for individual performance scoring after promising not to.
+- Citing superseded document versions as current policy.
+- Recording without clear consent state per participant and region.
+
+## Interview follow-ups
+
+**Employee asks about a restricted project they cannot access?** Retrieval returns nothing from it and answer does not confirm existence; canary tests verify.
+
+**Action item assigned to wrong person?** Confidence-gated confirmation, easy reassignment, error feeds extraction eval set.
+
+**Legal hold vs deletion request conflict?** Hold wins for scoped data, deletion proceeds elsewhere, both audited.
+
+**How do you prove time saved?** Cohort comparison of meeting follow-up time and action-item completion, not vendor calculators.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Framing | Objective plus guardrail metrics quantified up front |
+| Sizing | Exhibit arithmetic survives peak-factor and headroom checks |
+| Design | Data flow, stores and decision rights unambiguous |
+| Quality | Eval gates, drift/audit loops and rollback defined |
+| Cost | Unit economics tied to outcome, not raw usage |
+| Judgement | Alternates and failure handling argued with conditions |
+
+## 60–90 second closing
+
+Permission-trimmed retrieval and consent are the architecture; transcription and QA are features on top. Citation accuracy, action-item recall and zero ACL leakage decide whether employees trust it with real work.

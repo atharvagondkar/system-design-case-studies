@@ -116,74 +116,80 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-real-time-leaderboard">Design a Real-Time Leaderboard</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Real-Time Leaderboard</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Show top 100 players globally and per region/friend group, plus "your rank" and neighbours (±5) for any player, updated within ~1 second of a score change. Scores only increase within a season (points/XP); seasons reset monthly with archived final standings. Ties need a deterministic rule — earlier achievement ranks higher.</p>
+<p>Non-functional: rank lookup p99 &lt; 50 ms, top-100 reads p99 &lt; 20 ms (cacheable), score ingestion must not lose updates during a tournament final spike. Exact rank for every player is required — approximate rank ("top 3%") is a different, easier product; I will note where approximation becomes necessary.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 50M players per season, 5M daily active, each generating 20 score events/day: 100M updates/day ≈ 1,160/s average, ~10,000/s peak, and a tournament final might spike to 100,000/s for minutes. Reads: 20M leaderboard views/day ≈ 230/s average, 5,000/s peak — but top-100 is identical for everyone, so it is served from cache and origin read load is mostly "my rank" lookups.</p>
+<p>Storage per board: 50M members × (member id 8 B + score 8 B + overhead). In a Redis sorted set, real overhead is ~100–150 B/member once dict and skiplist pointers count: 50M × 130 B ≈ 6.5 GB for one global board. Regional boards (say 10) and friend boards multiply this; friend boards cannot be materialised per user (50M boards), so they are computed at read time from friends' scores.</p>
+<p>The maths says one Redis sorted set can hold the global board, but a single node at 100k writes/s plus rank queries is hot; shard by player id for writes, or accept one well-provisioned primary with replicas for reads since 10k writes/s is well within Redis capacity (~100k+ simple ops/s).</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/scores        {player_id, delta, event_id, season_id} -&gt; {score, rank}
+GET  /v1/leaderboard?scope=global|region:IN&amp;limit=100
+GET  /v1/leaderboard/me?scope=global -&gt; {rank, score, neighbours:[...]}
+GET  /v1/leaderboard/friends -&gt; ranked friends (computed on read)</code></pre>
+<pre><code>Redis ZSET  board:{season}:{scope}   member=player_id, score=points (tie-break encoded)
+Redis HASH  player:{id}              display name, avatar, region
+Postgres    score_events(event_id PK, player_id, delta, ts)  -- durable log, dedupe
+            seasons(id, starts_at, ends_at, status)</code></pre>
+<p>Tie-breaking inside a sorted set: members with equal score sort lexicographically, which is arbitrary. Encode score as <code>points * 10^7 + (10^7 - seconds_into_season / 100)</code>-style composite so earlier achievement wins — check float64 precision: integers up to 2^53 are exact, so points up to ~10^8 with 7 tie-break digits is safe.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Game servers -&gt; Kafka (by player) -&gt; score writer (dedupe event_id)
+  -&gt; Postgres event log -&gt; Redis sorted sets (ZINCRBY)
+Client -&gt; API --+-- top-100 from cache (1s TTL)
+                +-- my rank: ZREVRANK + neighbours
+                +-- friends: pipelined ZSCORE, sort in API
+Season end -&gt; snapshot job -&gt; object-storage archive -&gt; new boards</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Game servers --score events--&gt; Kafka (partitioned by player_id)
+   --&gt; score writer (dedupe by event_id) --&gt; Postgres event log
+                                          --&gt; Redis ZINCRBY board keys
+Client --&gt; API --&gt; top-100: CDN/Redis cache (1s TTL)
+               --&gt; my rank: ZREVRANK + ZRANGE neighbours
+               --&gt; friends: fetch friends' scores (pipeline ZSCORE), sort in API
+Season end --&gt; snapshot job --&gt; archive to object storage --&gt; new empty boards</code></pre>
+<p>Kafka partitioning by player keeps one player's events ordered; the writer is idempotent because <code>event_id</code> is the Postgres primary key and Redis increments only after a successful insert — replaying the topic rebuilds Redis exactly, which is also the disaster-recovery story.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Why sorted sets.</strong> <code>ZINCRBY</code> update O(log N), <code>ZREVRANK</code> exact rank O(log N), <code>ZREVRANGE 0 99</code> top-100 — all three core operations are native. The alternative, SQL <code>ORDER BY score DESC LIMIT 100</code> with an index, serves top-100 well but "my rank" needs <code>COUNT(*) WHERE score &gt; mine</code>, an index scan over potentially millions of rows per request.</p>
+<p><strong>Sharding beyond one node.</strong> If players reached 500M, one ZSET is ~65 GB and write-hot. Shard by player hash into S sorted sets: updates stay O(log N/S), but global top-100 requires merging S top-100s (fine, cached), and exact global rank requires summing <code>ZCOUNT score &gt; mine</code> across all shards — S queries per rank lookup, parallelisable, ~ms each.</p>
+<p><strong>Read scaling and freshness.</strong> Top-100 changes constantly but nobody can tell if it is 1 second stale: cache with 1 s TTL plus request coalescing, cutting origin reads to ~1/s per scope. "My rank" is personal, uncacheable at CDN, but a 1–2 s Redis-side cache per player absorbs refresh spam.</p>
+<p><strong>Season rollover.</strong> Freeze writes at season end (events carry <code>season_id</code>; late events for a closed season are rejected or credited to the new season per product rule — decide explicitly), snapshot boards, award prizes from the snapshot (never from live mutable state), then start empty boards. Keep last season's board read-only for a week so players can view final rank.</p>
+<p><strong>Cheating and corrections.</strong> Score events are signed by game servers; the writer validates delta bounds (a single event cannot add more than the game's maximum). Admin adjustments are compensating events in the log, not silent Redis edits, so replay stays truthful. Banned players are removed from boards (<code>ZREM</code>) and their events flagged; ranks below shift up automatically.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Redis sorted sets</td><td>Exact rank, real-time, ≤ ~100M members/board</td><td>Memory cost; persistence is replay-based</td></tr>
+<tr><td>Postgres + index</td><td>Small boards, top-k only</td><td>Arbitrary rank queries at scale</td></tr>
+<tr><td>Approximate (histogram/quantiles)</td><td>Billions of players, "top x%" suffices</td><td>No exact rank or neighbours</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>10x writes (100k/s sustained): shard boards by player hash; writers scale with Kafka partitions. Redis primary failure: promote replica (seconds of possibly lost increments, recovered by replaying Kafka from last offset — dedupe makes replay safe). Kafka lag during a final: scores appear late but never wrong; surface lag metric and shed friend-board computation first.</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Event stream</td><td>MSK/Kinesis</td><td>Pub/Sub</td><td>Event Hubs</td></tr>
+<tr><td>Sorted sets</td><td>ElastiCache Redis</td><td>Memorystore Redis</td><td>Azure Managed Redis</td></tr>
+<tr><td>Event log</td><td>Aurora PostgreSQL</td><td>Cloud SQL/AlloyDB</td><td>Azure SQL</td></tr>
+<tr><td>API + cache</td><td>ECS + CloudFront</td><td>Cloud Run + Cloud CDN</td><td>Container Apps + Front Door</td></tr>
+<tr><td>Archive</td><td>S3</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>SQL <code>COUNT WHERE score &gt; mine</code> per rank lookup.</li>
+<li>No tie-break rule, so equal scores order by player id and users notice.</li>
+<li>Incrementing Redis without a durable, deduped event log — a crash loses scores permanently.</li>
+<li>Materialising per-user friend boards.</li>
+<li>Awarding prizes from live state while late events still arrive.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0004-design-a-notification-system.html'>&larr; Design a Notification System</a><a class='next' href='0006-design-an-api-gateway.html'>Design an API Gateway &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Rank among friends only?</strong> Fetch friend ids (≤ ~500), pipeline <code>ZSCORE</code> for each, sort in the API — sub-ms in Redis, no extra storage.</p>
+<p><strong>Percentile ("top 2%")?</strong> <code>ZREVRANK / ZCARD</code>; cheap and often what the UI actually needs for mid-ranked players.</p>
+<p><strong>Multiple score types (weekly, all-time, per-mode)?</strong> One sorted set per board; writes fan out to each (3–5 ZINCRBYs per event, still fine at 10k/s). Beyond ~20 boards, derive secondary boards from the event log in batch.</p>
+<p><strong>Memory cost concern at 50M members?</strong> ~6.5 GB per board in Redis; prune inactive players (no event in 30 days) to a cold store and re-add on return — their rank is recomputed from stored score.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements incl. tie-breaks/seasons (15), capacity and memory maths (20), sorted-set operations mapping (25), sharding and exact-rank cost (15), durability/replay and anti-cheat (15), caching/freshness (10).</p>
+<p>Closing: "The hard operation is not top-100, it is exact rank for any of 50M players, so the core is a Redis sorted set per board — ZINCRBY for updates, ZREVRANK for rank, both O(log N) — fed by a deduped, durable event log in Postgres via Kafka so Redis can always be rebuilt by replay. Tie-breaks are encoded into the score, top-100 is cached for one second, friend boards are computed on read, and seasons snapshot before prizes are awarded.</p></article><nav class='pager'><a href='0004-design-a-notification-system.html'>&larr; Design a Notification System</a><a class='next' href='0006-design-an-api-gateway.html'>Design an API Gateway &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

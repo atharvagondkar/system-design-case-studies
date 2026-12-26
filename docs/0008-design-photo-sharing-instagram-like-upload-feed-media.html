@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-photo-sharing-instagram-like-upload-feed-media">Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Users upload photos (and short videos), follow accounts, and scroll a home feed of followed accounts' posts plus recommended content. Core flows: upload with filters/caption, feed read, profile grid, like/comment, follow/unfollow. This case focuses on media upload/storage/delivery and feed assembly; ranking quality is covered by the recommendation case.</p>
+<p>Non-functional: upload must feel instant (resumable, progress, post appears immediately for the author), feed p95 &lt; 300 ms, images served at device-appropriate resolution from CDN, and durability of originals — losing a user's photos is unforgivable. Availability over strict consistency: a like count off by a few, or a post appearing seconds late in followers' feeds, is fine.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 500M DAU, 100M uploads/day. Average original photo 3 MB → ingest 300 TB/day ≈ 3.5 GB/s average, ~10 GB/s peak. That number kills any design where uploads pass through app servers synchronously: clients upload directly to object storage via pre-signed URLs. Each upload spawns derivatives: thumbnail 150px (~15 KB), feed 1080px (~250 KB), full 2048px (~800 KB), plus WebP/AVIF variants — call it ~1.5 MB of derivatives per photo. Storage growth: (3 + 1.5) MB × 100M/day = 450 TB/day; with replication/erasure coding overhead ~1.4x, ~630 TB/day of raw capacity.</p>
+<p>Feed reads: 500M DAU × 20 feed loads/day = 10B reads/day ≈ 116k/s average, 400k/s peak. Each feed page returns ~20 post metadata records (~1 KB each) = 20 KB, so metadata egress at peak ≈ 8 GB/s — cacheable and shardable, but the image bytes dwarf it: a session viewing 100 images at 250 KB = 25 MB/user/day; 500M users → 12.5 PB/day of image egress, ~1.2 Tbps average.</p>
+<p>Metadata: posts table grows 100M rows/day; likes at, say, 5B/day are the write-heavy part — counters must be sharded/approximate, not row updates on the post.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/uploads:initiate {content_type, size, sha256} -&gt; {upload_id, presigned_put_url}
+POST /v1/posts {upload_id, caption, location?} -&gt; 201 {post_id, status:"processing"}
+GET  /v1/feed?cursor=... -&gt; [{post_id, author, media:[{w,h,url}], like_count, ...}]
+POST /v1/posts/{id}/like   (idempotent per user)</code></pre>
+<pre><code>users(id, handle, follower_count, following_count)
+follows(follower_id, followee_id, created_at)  -- sharded by follower_id
+posts(id, author_id, caption, media_id, created_at, status)  -- sharded by author_id
+media(id, owner_id, original_key, derivatives JSONB, width, height, blurhash)
+likes(post_id, user_id)  -- sharded by post_id; counts via sharded counters + cache
+feed_inbox(user_id, post_id, author_id, ts)  -- materialised for most users</code></pre>
+<p>IDs are time-ordered (Snowflake-style) so feed ordering and cursor pagination fall out of the id.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --presigned PUT--&gt; object storage (originals)
+Client -&gt; API -&gt; posts DB -&gt; Kafka post_created
+  -&gt; media workers (derivatives, moderation) -&gt; CDN
+  -&gt; fan-out workers -&gt; followers' feed_inbox (skip celebrities)
+Feed read -&gt; inbox + celebrity pull -&gt; hydrate -&gt; ranked merge</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Client --presigned PUT--&gt; object storage (originals)
+Client --create post--&gt; API --&gt; posts DB --&gt; Kafka "post_created"
+Media workers: resize/transcode, blurhash, moderation scan --&gt; derivatives --&gt; CDN
+Fan-out workers: push post_id into followers' feed_inbox (skip celebrity authors)
+Feed read: API --&gt; feed_inbox (recent ids) + pull celebrity posts --&gt; hydrate
+           metadata from cache/DB --&gt; ranked merge --&gt; response (media via CDN URLs)
+Likes/comments --&gt; sharded stores + counter aggregation --&gt; cache</code></pre>
+<p>Upload flow detail: client requests a pre-signed URL, PUTs directly to storage (multipart/resumable for video), then creates the post referencing the upload. The post is visible to the author immediately with a client-side preview; followers see it once derivatives and moderation pass (seconds).</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Feed fan-out: push vs pull.</strong> Fan-out-on-write: a post from an author with 500 followers writes 500 inbox rows — cheap, feed reads are one indexed query. An author with 50M followers writing 50M rows per post is not cheap and most followers will not open the app today. Hybrid, the industry answer: push for authors below a threshold (e.g. &lt; 100k followers), pull for celebrities at read time and merge. Threshold tuned by cost: write cost per post vs read cost per follower-view.</p>
+<p><strong>Ranking vs chronology.</strong> Even a "following" feed is ranked: candidate generation from inbox + celebrity pull + recommendations, then scoring (affinity, recency, predicted engagement) in a ranking service with a strict latency budget (~50 ms) and fallback to chronological on timeout. Keep this case's focus on plumbing: candidates and hydration must be fast enough that ranking has budget left.</p>
+<p><strong>Media pipeline.</strong> Derivatives generated once, served forever via CDN with immutable URLs (content-hash in path). Choose format by client capability (AVIF &gt; WebP &gt; JPEG) via URL variants, not <code>Vary</code> negotiation, for cache efficiency. Blurhash/placeholder in metadata so the feed renders instantly.</p>
+<p><strong>Counters.</strong> Like counts: write like row (dedupe), increment sharded counter (post_id + shard 0..15), aggregate into cache periodically; display approximate counts ("12.4k") so small lag is invisible. Exact counts computed on demand only for the author's analytics.</p>
+<p><strong>Privacy.</strong> Private accounts: follow requires approval; media URLs are signed with short expiry, and CDN checks signature — otherwise a "private" photo URL is guessable/shareable forever. Blocking and story close-friends lists are enforced at candidate generation, not filtered after ranking (which leaks via counts).</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Fan-out-on-write for all</td><td>Small follow graphs, read-heavy</td><td>Celebrity posts melt writers</td></tr>
+<tr><td>Fan-out-on-read for all</td><td>Write-light, users follow few accounts</td><td>Feed read merges hundreds of timelines</td></tr>
+<tr><td>Hybrid push/pull (chosen)</td><td>Real social graphs with celebrities</td><td>Two code paths; merge complexity</td></tr>
+<tr><td>Chronological only</td><td>Simplicity, user trust</td><td>Engagement; spam floods feed</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Upload spike (event-driven): object storage absorbs it; media workers autoscale from queue depth, derivatives for new posts prioritised over reprocessing. Fan-out lag: feed is eventually consistent; author's own post pinned via read-your-write path. CDN or region failure: media URLs are multi-CDN capable; metadata served from regional replicas. A celebrity post going viral: pull-path reads are cached per author (their recent posts list is one hot cache key, replicated).</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Media storage</td><td>S3 (+ Glacier for originals)</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
+<tr><td>CDN</td><td>CloudFront</td><td>Cloud CDN/Media CDN</td><td>Front Door</td></tr>
+<tr><td>Metadata DB</td><td>DynamoDB / Aurora sharded</td><td>Bigtable/Spanner</td><td>Cosmos DB</td></tr>
+<tr><td>Queues/stream</td><td>MSK/Kinesis + SQS</td><td>Pub/Sub</td><td>Event Hubs/Service Bus</td></tr>
+<tr><td>Media processing</td><td>ECS/Lambda + MediaConvert</td><td>Cloud Run + Transcoder API</td><td>Container Apps + partner/self-hosted transcoding (FFmpeg)</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Uploads proxied through app servers (bandwidth and memory blow up).</li>
+<li>Fan-out-on-write for celebrity accounts.</li>
+<li>Synchronous derivative generation before the post exists.</li>
+<li>Unsigned CDN URLs for private-account media.</li>
+<li>Exact like counters updated on one hot row.</li>
+<li>Serving original 3 MB images to phones on mobile data.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0007-design-a-cdn-content-delivery-network.html'>&larr; Design a CDN (Content Delivery Network)</a><a class='next' href='0009-design-chat-messaging-whatsapp-like.html'>Design Chat / Messaging (WhatsApp-like) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Stories (24 h ephemeral)?</strong> Separate store with TTL, view-tracking per viewer, fan-out to followers' story trays (ids only); media deleted after expiry, with legal-hold exceptions.</p>
+<p><strong>Explore/recommendations feed?</strong> Candidate generation from embeddings/interest graph, separate from following feed; cold-start via popular-by-region. Ranking case covers depth.</p>
+<p><strong>How do you handle a post reported for abuse?</strong> Report → priority moderation queue → takedown sets status, purges CDN, removes from inboxes lazily (filtered at hydration by status check in cache).</p>
+<p><strong>Data residency for media?</strong> Pin originals/derivatives to region buckets by user home region; CDN still global for public content, signed URLs region-checked for private.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements and consistency stance (15), capacity maths — ingest, storage, egress (25), upload/media pipeline (20), hybrid fan-out (20), counters/privacy/moderation (10), failure handling (10).</p>
+<p>Closing: "Uploads go straight to object storage on pre-signed URLs — 300 TB a day never touches an app server — and an async pipeline makes derivatives, blurhashes and moderation decisions before distribution. Feeds are hybrid fan-out: push into inboxes for normal authors, pull-and-merge for celebrities, with time-ordered ids making pagination trivial. Media is immutable and CDN-served at device resolution in modern formats, private media is signed, and like counts are sharded and approximate.</p></article><nav class='pager'><a href='0007-design-a-cdn-content-delivery-network.html'>&larr; Design a CDN (Content Delivery Network)</a><a class='next' href='0009-design-chat-messaging-whatsapp-like.html'>Design Chat / Messaging (WhatsApp-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

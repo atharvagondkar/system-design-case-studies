@@ -116,74 +116,79 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-api-gateway">Design an API Gateway</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an API Gateway</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Single entry point for ~200 backend services: routing by path/host, TLS termination, authentication (API keys, OAuth JWT validation), per-client rate limiting and quotas, request/response transformation (header injection, version routing), retries/timeouts/circuit breaking per upstream, and unified access logging/metrics/tracing. Developers self-serve route config via Git; changes roll out in under a minute without dropping connections.</p>
+<p>Non-functional: added latency p99 &lt; 10 ms (target &lt; 5 ms), 99.99% availability — the gateway is on every request's path, so its failure is total failure. It must not become a monolith where one team's plugin breaks everyone: config is declarative, plugins are sandboxed and budgeted.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 100,000 requests/s peak across all services, average request 2 KB, response 10 KB. Bandwidth through the gateway: 100k × 12 KB = 1.2 GB/s ≈ 10 Gbps — this sizes NICs and load-balancer capacity, and argues for multiple gateway nodes across AZs rather than one big box.</p>
+<p>Connection maths matters as much as requests: 2M concurrent client connections (mobile apps with keep-alive) across 8 nodes = 250k sockets/node — file-descriptor limits, ephemeral ports to upstreams, and memory per connection (~10–50 KB buffers) must be tuned; 250k × 30 KB = 7.5 GB just for connection state. Logging: 100k req/s × 500 B access log = 50 MB/s = 4.3 TB/day — sample or aggregate; shipping every log line synchronously would cost more than the proxying.</p>
+<p>Config size: 200 services × routes/policies ≈ a few MB — trivially held in memory on every node, pushed via xDS-style streaming from a control plane.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>route: {host: api.example.com, path: /v1/orders/*, upstream: orders-svc,
+        auth: oauth2, scopes: [orders:read], rate_limit: {per_key: 1000/min},
+        timeout_ms: 3000, retries: 2, circuit_breaker: {error_pct: 50, window: 30s}}</code></pre>
+<pre><code>Control plane DB: services, routes, consumers(api keys), policies, config versions
+Data plane memory: compiled routing table (trie by host+path), JWKS cache,
+                   rate-limit counters (local + Redis for strict quotas)</code></pre>
+<p>Admin API is GitOps-first: config in Git, CI validates (schema, conflicting routes, missing auth on non-public routes), control plane compiles and pushes versioned config; data plane acknowledges version, enabling canary config rollout to one node/AZ first.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Clients -&gt; anycast/LB -&gt; gateway nodes (per AZ)
+  pipeline: TLS -&gt; route -&gt; authN/Z -&gt; rate limit -&gt; transform
+         -&gt; upstream pool (health, retry, circuit-break) -&gt; response
+Control plane --xDS config push--&gt; gateway nodes (not in req path)
+Redis: shared counters/key cache;  logs/traces -&gt; async pipeline</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Clients --&gt; DNS/anycast --&gt; L4/L7 load balancer --&gt; gateway nodes (per AZ)
+   gateway node pipeline: TLS -&gt; route match -&gt; authN/Z -&gt; rate limit
+                          -&gt; transform -&gt; upstream pool (LB, health checks)
+                          -&gt; retry/circuit-break -&gt; response, access log (async)
+Control plane --xDS push--&gt; gateway nodes;  config from Git via CI
+Redis cluster: shared rate-limit/quota counters, API-key cache
+Observability: metrics + traces (W3C traceparent) + sampled logs --&gt; pipeline</code></pre>
+<p>The data plane is stateless except caches and local counters; any node can serve any request, which is what makes AZ evacuation and rolling upgrades boring. The control plane is deliberately not in the request path: if it dies, gateways keep serving last-known config indefinitely.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Auth at the edge.</strong> Validate JWTs locally: cache the issuer's JWKS, verify signature/expiry/scopes in-process (~50–100 µs), no per-request call to the auth service. API keys: hash lookup in local cache backed by Redis/DB, with negative caching and fast revocation via pub/sub invalidation (revocation SLA, e.g. &lt; 60 s, stated explicitly). mTLS for partner/B2B traffic.</p>
+<p><strong>Routing and versioning.</strong> Host+path trie lookup is O(path segments). Version routing by path (<code>/v1/</code>, <code>/v2/</code>) or header with weighted splits for canaries (1% → new version, auto-rollback on error-rate breach). Header-based versioning is cleaner URLs but harder to cache/debug; path versioning is what I would default to for a public API.</p>
+<p><strong>Resilience per upstream.</strong> Timeouts budgeted end-to-end (client deadline propagated; gateway timeout &lt; client timeout, upstream timeout &lt; gateway). Retries only on idempotent methods or with idempotency keys, max 2, with jitter and a retry budget (retries ≤ 10% of requests) so a failing upstream is not retry-stormed. Circuit breaker per upstream+AZ: open at 50% errors over 30 s, half-open probes after cooldown.</p>
+<p><strong>Rate limiting and quotas.</strong> Two tiers: local token buckets per node for coarse protection (approximate, zero latency), Redis-backed exact counters for contractual quotas. Return standard <code>429 + Retry-After</code>. Also global concurrency caps per consumer to stop one client monopolising upstream pools.</p>
+<p><strong>Transformations, kept on a leash.</strong> Header add/remove, path rewrite, and protocol translation (REST→gRPC transcoding) are fine. Arbitrary scripting plugins are how gateways become unmaintainable monoliths; allow WASM/Lua plugins only with CPU/time budgets, sandboxing, and per-plugin error isolation (plugin crash = route error, not node crash).</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Managed (AWS API Gateway, Apigee, Azure APIM)</td><td>Standard REST, cloud-native, small team</td><td>Per-request cost at 100k/s, latency, plugin limits, lock-in</td></tr>
+<tr><td>Self-hosted Envoy/Kong/APISIX</td><td>Scale, control, multi-cloud, gRPC/WS</td><td>You operate the critical path</td></tr>
+<tr><td>Library/sidecar per service (mesh)</td><td>East-west traffic, per-service policy</td><td>No single north-south entry; config sprawl</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scale horizontally behind the LB; autoscale on connections and CPU with pre-warming for known peaks (cold nodes + TLS handshake storms are slow). AZ loss: remaining AZs absorb traffic if provisioned ≤ 60%. Bad config push: versioned canary + automatic rollback on 5xx spike; config validation in CI rejects unauthenticated public routes. Redis loss: rate limiting degrades to local buckets (fail open for limits, never for auth).</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Managed gateway</td><td>API Gateway / ALB</td><td>Apigee / Cloud Endpoints</td><td>API Management</td></tr>
+<tr><td>Self-hosted data plane</td><td>EKS + NLB/ALB</td><td>GKE + Cloud Load Balancing</td><td>AKS + Front Door/App Gateway</td></tr>
+<tr><td>Counters/cache</td><td>ElastiCache Redis</td><td>Memorystore Redis</td><td>Azure Managed Redis</td></tr>
+<tr><td>Config/control</td><td>EKS + DynamoDB, AppConfig</td><td>GKE + Firestore/Spanner</td><td>AKS + Cosmos DB, App Configuration</td></tr>
+<tr><td>Observability</td><td>CloudWatch, X-Ray</td><td>Cloud Monitoring/Trace</td><td>Azure Monitor, App Insights</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Business logic creeping into gateway plugins until deploys are terrifying.</li>
+<li>No per-upstream bulkheads: one slow service exhausts all connections.</li>
+<li>Retrying non-idempotent POSTs and double-charging customers.</li>
+<li>Trusting client-supplied identity headers.</li>
+<li>Synchronous full access logging at 100k req/s.</li>
+<li>Control plane in the request path, or config pushes with no canary/rollback.</li>
+<li>Timeouts longer at the gateway than the client's, wasting work on abandoned requests.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0005-design-a-real-time-leaderboard.html'>&larr; Design a Real-Time Leaderboard</a><a class='next' href='0007-design-a-cdn-content-delivery-network.html'>Design a CDN (Content Delivery Network) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>WebSockets/gRPC through the gateway?</strong> Envoy-class proxies handle both; long-lived connections need connection draining on deploy and per-connection (not per-request) limits and auth revalidation on token expiry.</p>
+<p><strong>How do you roll out a breaking config change?</strong> Versioned config, canary to one AZ, compare error/latency dashboards, auto-rollback on threshold breach; routes support dual-running old/new upstream during migration.</p>
+<p><strong>Multi-region active-active?</strong> Gateway fleet per region, anycast/GeoDNS steering, config replicated globally, quotas split by region with periodic reconciliation — exact global quotas across regions cost latency nobody should pay per request.</p>
+<p><strong>What metrics page you?</strong> Gateway-added latency p99, 5xx by upstream, circuit-breaker state changes, config version skew across nodes, connection saturation per node.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements and isolation properties (15), capacity/connection maths (20), auth and routing design (20), resilience — timeouts, retries, breakers, bulkheads (25), config control plane and rollout (10), failure degradation (10).</p>
+<p>Closing: "Stateless Envoy-class nodes in every AZ, config compiled from Git and pushed by a control plane that is never in the request path. Auth is validated locally against cached JWKS, rate limits are local buckets with Redis only for contractual quotas, and every upstream gets its own connection pool, timeout budget, retry budget and circuit breaker so one failing service cannot take the edge with it. At 100k requests a second that is 10 Gbps and 2M connections, which is why I provision for an AZ loss at 60% utilisation.</p></article><nav class='pager'><a href='0005-design-a-real-time-leaderboard.html'>&larr; Design a Real-Time Leaderboard</a><a class='next' href='0007-design-a-cdn-content-delivery-network.html'>Design a CDN (Content Delivery Network) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

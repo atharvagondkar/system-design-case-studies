@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-analytics-logging-pipeline">Design an Analytics / Logging Pipeline</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an Analytics / Logging Pipeline</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Collect product analytics events and application logs from web/mobile/backend, make them queryable for dashboards (near real time, &lt; 1 min), ad-hoc analysis (SQL over months), and ML features. Schema governance: events have names/properties, versioned, validated; bad events quarantined, not silently dropped or crashing ingestion. Privacy: PII minimisation, consent flags, deletion requests honoured in stored data.</p>
+<p>Targets: ingestion availability 99.95% (clients buffer and retry), no acknowledged event loss, query p95 &lt; 10 s for dashboard aggregates, cost per GB ingested is a first-class metric.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 10B events/day, average 500 B JSON → 5 TB/day raw, ~58 MB/s average, 300 MB/s peak. Columnar compression (Parquet) typically 5–10x on analytics data → 0.5–1 TB/day stored. Retention: hot/queryable 13 months → ~250 TB columnar; raw archive in object storage cheap. Logs separately: 50 TB/day text from services, mostly DEBUG/INFO noise — sample/filter at source (keep WARN+, sample INFO 1–10%, always keep errors with trace ids) or logging cost exceeds product infra.</p>
+<p>Streaming aggregation: dashboard metrics (DAU, funnel steps) computed in stream processor with state per dimension — cardinality is the risk: dimensions like user_id × event × country explode state; use sketches (HyperLogLog for uniques, Count-Min for heavy hitters) where exactness is not needed.</p>
+<p>Query load: 10k dashboard queries/day + ad-hoc; pre-aggregated rollups (minute/hour/day cubes) serve dashboards, raw columnar scans serve exploration with partition pruning by date/event.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/events  [{event:"checkout_completed", ts, user_id, session_id,
+                   properties:{amount_minor:..., currency:"INR"}, consent:{analytics:true}}]
+Client SDK: batch (50 events / 10 s), retry with backoff, offline queue on mobile</code></pre>
+<pre><code>Event envelope: event_id (uuid), event_name, schema_version, ts_client, ts_server,
+  user_id/device_id, session_id, properties (typed per schema), context (app, os, geo coarse)
+Storage: partitioned by date/event_name; columns per property (typed) + raw JSON overflow
+Rollups: metric cubes by minute/hour/day x dimensions; sketches for uniques
+Schema registry: event definitions, property types, owners, deprecation</code></pre>
+<p>Server timestamp is authoritative for ordering/partitioning; client ts kept for analysis with skew bounds (reject/clamp absurd values).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Clients/svcs -&gt; ingestion API (auth, consent, validate) -&gt; Kafka
+  -&gt; stream processors --+-- rollups/sketches -&gt; dashboard store
+                         +-- sessionisation/funnels -&gt; derived topics
+  -&gt; Parquet sink (partitioned) -&gt; lakehouse SQL
+Invalid events -&gt; quarantine + schema alerts; logs filtered/sampled</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Clients/services -&gt; ingestion API (auth, validate, enrich coarse geo, consent filter)
+  -&gt; Kafka (partitioned by user_id) -&gt; stream processors:
+       |- real-time rollups/sketches -&gt; serving store (dashboards)
+       |- sessionisation/funnels -&gt; derived topics
+  -&gt; sink to object storage Parquet (partitioned) -&gt; warehouse/lakehouse SQL
+  -&gt; quarantine topic for invalid events + schema violation alerts
+Logs: agents -&gt; filter/sample -&gt; log store (hot 7-30d) + archive; trace_id joins</code></pre>
+<p>Kafka decouples ingestion spikes from processing; replay from Kafka (retention days) fixes processing bugs, replay from raw archive fixes older ones — raw events are the source of truth, everything else is derived.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Schema governance.</strong> Registry with compatibility rules; ingestion validates types, required properties, enum values; violations quarantined with reason and alerted to owning team (data quality SLO per event). Property naming conventions and a tracking plan reviewed like API changes. Free-form properties allowed in overflow column but unqueryable at scale until promoted to typed columns — freedom with a price tag.</p>
+<p><strong>Exactly-once-ish counting.</strong> Clients retry → duplicates. event_id dedupe in stream processor within window (e.g. 24 h state, Bloom + exact store) and warehouse dedupe on merge for late data. Late events (mobile offline for days): accepted into correct date partition with late-arrival handling; dashboards show freshness/watermark, restate rollups for late windows within policy (e.g. 7 days).</p>
+<p><strong>Sessionisation and identity.</strong> Sessions by 30-min inactivity gap computed in stream with state per user; identity stitching anonymous device_id → user_id on login, applied as mapping table joined at query/processing time, with care: retroactive stitching changes historical funnels — version the identity graph. Cross-device attribution windows defined explicitly.</p>
+<p><strong>Privacy and deletion.</strong> Consent flags enforced at ingestion (drop or anonymise), PII properties blocklisted by schema (no emails/passwords in properties), IP truncated, geo coarse. Deletion requests: crypto-shredding per user key or partition-level delete jobs in lakehouse (Iceberg/Delta row deletes) + rollup exclusion; state honestly that aggregates/sketches cannot un-count a user, hence minimise PII in them.</p>
+<p><strong>Cost engineering.</strong> Columnar + partition pruning + rollups; query guardrails (scan limits, timeouts, result caching); log sampling; tiered storage (hot SSD serving store, object storage lake). Show teams their ingestion volume/cost — cardinality and event spam follow incentives.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Kafka + lakehouse (chosen)</td><td>Scale, replay, SQL freedom</td><td>Many moving parts to operate</td></tr>
+<tr><td>Managed analytics (Amplitude/Mixpanel/GA)</td><td>Product analytics fast</td><td>Cost at 10B/day, raw data access, privacy</td></tr>
+<tr><td>Warehouse streaming inserts only</td><td>Simpler, moderate volume</td><td>Real-time dashboards, cost per query</td></tr>
+<tr><td>Logs into search cluster (ELK)</td><td>Log search UX</td><td>Cost at 50 TB/day; analytics joins</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Ingestion scales statelessly; Kafka partitions by user for ordering/session state. Stream processor lag: dashboards show watermark; scale stateful operators with keyed state backends and checkpointing. Poison events quarantined, never stall partitions. Schema registry outage: ingestion uses cached schemas, fail-open with quarantine on unknown. Region failure: clients buffer (SDK queue), ingestion multi-region with regional Kafka + replication to central lake.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ingestion/stream</td><td>API GW/ALB + MSK + Flink</td><td>Cloud Run + Pub/Sub + Dataflow</td><td>Container Apps + Event Hubs + Stream Analytics</td></tr>
+<tr><td>Lakehouse</td><td>S3 + Iceberg/Glue + Athena/Redshift</td><td>Cloud Storage + BigQuery</td><td>ADLS + Delta/Fabric</td></tr>
+<tr><td>Serving rollups</td><td>DynamoDB/ElastiCache + OpenSearch</td><td>Bigtable + Memorystore</td><td>Cosmos DB + Azure Managed Redis</td></tr>
+<tr><td>Logs</td><td>CloudWatch Logs/OpenSearch</td><td>Cloud Logging</td><td>Log Analytics</td></tr>
+<tr><td>Schema registry</td><td>Glue Schema Registry</td><td>Pub/Sub schemas</td><td>Schema Registry</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>No schema governance: <code>userId</code>, <code>user_id</code>, <code>uid</code> and amounts as strings.</li>
+<li>Counting duplicates from client retries as real conversions.</li>
+<li>PII in event properties, discovered during a compliance audit.</li>
+<li>Cardinality explosion in streaming state (per-user × per-URL).</li>
+<li>Dashboards scanning raw tables; query cost surprise.</li>
+<li>Client timestamps trusted for partitioning (clock skew, fraud).</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>&larr; Design Pub/Sub for Live Updates (Fan-out to Millions)</a><a class='next' href='0020-design-ads-click-aggregation-billing-counters.html'>Design Ads Click Aggregation &amp; Billing Counters &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Real-time funnel vs batch truth mismatch?</strong> Watermarks, late-data policy, and reconciliation jobs comparing stream rollups to warehouse recomputation; publish data-quality dashboard.</p>
+<p><strong>A/B test analysis integration?</strong> Exposure events joined to outcomes by user with assignment logs; guard against sample-ratio mismatch checks in pipeline.</p>
+<p><strong>Mobile offline events arriving a week late?</strong> Accept with original ts, restate partitions/rollups within window, flag beyond-window as archive-only.</p>
+<p><strong>Log-trace-metric correlation?</strong> trace_id in logs and events, exemplars from metrics to traces; sampling keeps error traces preferentially (tail sampling).</p>
+<p><strong>Backfill after a bug?</strong> Replay raw archive through fixed processor into versioned tables; swap views atomically.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/privacy (15), volume/compression/state maths (20), ingestion/schema/dedupe (25), stream rollups + lakehouse query design (20), identity/sessionisation (10), cost/failure handling (10).</p>
+<p>Closing: "Events are validated against a schema registry at ingestion, deduped by event id, and landed raw as the source of truth in Kafka and then columnar object storage. Stream processors maintain rollups and sketches for minute-fresh dashboards; SQL over partitioned Parquet answers everything else, with replay fixing processing bugs. Consent and PII rules are enforced before storage, late mobile events restate within a stated window, and cardinality and query-scan guardrails keep cost proportional to value."</p></article><nav class='pager'><a href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>&larr; Design Pub/Sub for Live Updates (Fan-out to Millions)</a><a class='next' href='0020-design-ads-click-aggregation-billing-counters.html'>Design Ads Click Aggregation &amp; Billing Counters &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

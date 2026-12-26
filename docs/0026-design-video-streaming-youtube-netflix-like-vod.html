@@ -116,74 +116,95 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-video-streaming-youtube-netflix-like-vod">Design Video Streaming (YouTube / Netflix-like VOD)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Video Streaming (YouTube / Netflix-like VOD)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Upload videos, transcode to adaptive bitrate ladder, stream VOD to web/mobile/TV with instant start, seek, resume across devices; browse/search/recommendations surface; captions, thumbnails, content moderation/copyright matching. Live streaming is a separate case. Out of scope: creator monetisation depth, DRM specifics beyond licensing flow.</p>
+<p>Targets: playback start p95 &lt; 2 s, rebuffer ratio &lt; 0.5%, availability 99.99% for playback of popular content, upload processing: watchable preview in minutes, full ladder within an hour for typical videos.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 500M DAU watching 1 hour/day average at 5 Mbps average bitrate → egress = 500M × 3,600 s × 5 Mbps / 8 ≈ 1.1 EB/day ≈ 104 Tbps average, peak ~250 Tbps. No origin serves that; CDN with &gt;95% byte hit ratio and ISP-embedded caches is the architecture. Storage: uploads 1M videos/day × 10 min × 100 MB original = 100 TB/day ingest — unrealistic for most platforms, so scale down: 100k uploads/day × 500 MB = 50 TB/day originals. Ladder: 6 renditions (144p–4K) × codecs (H.264 + VP9/AV1) total maybe 1.5x original size in derivatives. Catalogue storage grows PBs/month; cold originals to archive tiers, popular derivatives on CDN SSD.</p>
+<p>Transcoding compute: 100k videos/day × 10 min = 1M video-minutes/day; transcoding 1080p at ~2x realtime per core-class worker per rendition… total compute is a fleet-sizing exercise: chunked parallel transcoding (split video into GOP-aligned chunks, transcode in parallel, stitch) cuts wall-clock for a 10-min video to ~1–2 min.</p>
+<p>Viewing concentration: top 1% videos take majority of watch time — cache admission and pre-positioning follow that curve.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/uploads:initiate {size, title} -&gt; resumable upload URL(s)
+POST /v1/videos {upload_id, metadata, visibility} -&gt; video_id, status: processing
+GET /v1/videos/{id}/playback -&gt; {manifest_url (HLS/DASH), captions, drm_license_url}
+POST /v1/watch-progress {video_id, position_s} (throttled)
+GET /v1/home, /v1/search?q</code></pre>
+<pre><code>videos(id, owner_id, title, description, status, visibility, duration, created_at)
+renditions(video_id, codec, resolution, bitrate, manifest_ref, size)
+chunks/segments in object storage; manifests reference segment URLs (CDN)
+watch_history(user_id, video_id, position, updated_at); subscriptions, likes, comments
+copyright_fingerprints, moderation_labels per video</code></pre>
+<p>Segments immutable, content-addressed URLs; manifest is the only mutable pointer (versioned).</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Upload -&gt; object storage (resumable, chunked) -&gt; processing pipeline:
+  probe -&gt; split chunks -&gt; parallel transcode ladder + thumbnails + captions (ASR)
+  -&gt; moderation + copyright match -&gt; package HLS/DASH manifests -&gt; publish
+Playback: client -&gt; manifest (API/CDN) -&gt; segments from CDN edge (shield -&gt; origin)
+  adaptive bitrate: player measures throughput, switches rendition per segment
+Discovery: metadata/search index, recommendation candidates, home feed service
+Progress/events -&gt; Kafka -&gt; history, analytics, recommendations features</code></pre>
+<p>Per-title encoding: analyse complexity, choose ladder per video (animation needs lower bitrate than sports); AV1/VP9 save 30–50% bandwidth vs H.264 at higher encode cost — encode AV1 for popular/predicted-popular, H.264 for everything (compatibility), VP9 middle.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Creator upload: resumable chunks] -&gt; [Object storage: originals]
+                                            |
+                                            v
+                              [Probe -&gt; GOP-aligned chunk split]
+                                            |
+              +-----------------------------+----------------------+
+              v                             v                      v
+     [Parallel transcode ladder]   [Thumbnails + ASR captions]  |
+     [360p preview first; AV1      [Moderation + copyright     |
+      only if popularity pays]      fingerprint match]         |
+              +-----------------------------+----------------------+
+                                            v
+                              [HLS/DASH manifests, versioned]
+                                            |
+[Player: ABR per segment] &lt;- [CDN edge &lt;- origin shield &lt;- segments]
+[Watch events] -&gt; [History/resume, recommendations, view counting]</code></pre>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Adaptive streaming.</strong> HLS/DASH segments 2–6 s; player ABR algorithm balances throughput estimate, buffer health, switch smoothness; start at conservative rendition for fast start, ramp up. Low-latency vs stability trade-off by segment duration. CDN cache key per segment; range requests for seek. Signed URLs/cookies for paid/private content; DRM (Widevine/FairPlay/PlayReady) license service for premium catalogue.</p>
+<p><strong>Processing pipeline.</strong> DAG workflow with retries per chunk; priority queues (creator with large audience / predicted viral first, preview rendition 360p first so video is watchable fast). Thumbnail extraction + selection, sprite sheets for seek preview, ASR captions + translation, loudness normalisation. Copyright fingerprint matching against reference database before publish (block/monetise/track policies); moderation classifiers + human review queue for borderline.</p>
+<p><strong>CDN strategy.</strong> Multi-CDN steering by performance/cost, origin shield tier, pre-positioning predicted hits (new release from big creator pushed to edges), cache admission for long tail (first view from shield, admit to edge on repeat). Egress cost dominates P&amp;L: codec efficiency, ABR tuning (not over-serving bitrate beyond screen size), and download/offline quality caps are product decisions with direct margin impact.</p>
+<p><strong>Discovery and watch state.</strong> Home feed = recommendation funnel (candidates from subscriptions, history embeddings, trending; ranking by predicted watch time/satisfaction with diversity and freshness). Search index over titles/descriptions/captions. Resume position synced with conflict rule (latest device wins, finished = reset). View counting deduped/validated for creator analytics and ads.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Build pipeline + multi-CDN (chosen)</td><td>Scale, cost control</td><td>Transcode/CDN ops burden</td></tr>
+<tr><td>Managed video platform (Mux/Cloudflare Stream)</td><td>Fast launch, moderate volume</td><td>Cost at 100 Tbps, control</td></tr>
+<tr><td>Single codec/resolution MP4</td><td>Tiny audience</td><td>Bandwidth, device fit, seek</td></tr>
+<tr><td>Peer-assisted delivery</td><td>Egress cost extreme</td><td>Complexity, ISP/NAT reality, rights</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Viral video: CDN absorbs; origin shield coalesces segment fetches; pre-warm on velocity detection. Transcode backlog: priority by predicted views, shed AV1 encodes first, preview renditions protected. CDN failure: multi-CDN failover via DNS/steering, manifests reference switchable hosts. Region failure: playback from other regions' CDN; uploads queue. Corrupt segment/rendition: manifest version rollback, re-encode chunk.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Storage/CDN</td><td>S3 + CloudFront</td><td>Cloud Storage + Media CDN</td><td>Blob + Front Door</td></tr>
+<tr><td>Transcoding</td><td>MediaConvert / ECS GPU-CPU fleet</td><td>Transcoder API / GKE</td><td>partner encoder / AKS</td></tr>
+<tr><td>Metadata/search</td><td>DynamoDB + OpenSearch</td><td>Bigtable + Vertex AI Search</td><td>Cosmos DB + AI Search</td></tr>
+<tr><td>Events</td><td>MSK/Kinesis</td><td>Pub/Sub</td><td>Event Hubs</td></tr>
+<tr><td>DRM/licenses</td><td>SPEKE partner / MediaPackage</td><td>Widevine via partner</td><td>PlayReady/Widevine partners</td></tr>
+</tbody></table></div>
+<p>Service check: Azure Media Services was retired on 30 June 2024, so the Azure column uses a partner encoder on AKS rather than a first-party transcoder (Microsoft Azure updates, https://azure.microsoft.com/updates/retirement-notice-azure-media-services-is-being-retired-on-30-june-2024/); HLS itself is documented in IETF RFC 8216 (https://www.rfc-editor.org/rfc/rfc8216).</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Serving original files; no ladder/ABR.</li>
+<li>Transcoding whole video serially; hours to publish.</li>
+<li>CDN cache key including signed query params per user (hit ratio zero).</li>
+<li>AV1 for everything regardless of popularity/encode cost.</li>
+<li>Copyright/moderation after publish at scale.</li>
+<li>Counting every segment fetch as a view.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0025-design-web-search-crawler-index-ranking.html'>&larr; Design Web Search: Crawler + Index + Ranking</a><a class='next' href='0027-design-a-payments-ledger-double-entry.html'>Design a Payments Ledger (Double-Entry) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Live-to-VOD?</strong> Live ingest records segments; VOD manifest published from same segments minutes after stream ends (separate live case for ingest).</p>
+<p><strong>Offline downloads?</strong> Encrypted rendition download with license expiry, device limits, quality caps by plan.</p>
+<p><strong>Shorts vertical feed?</strong> Prefetch next videos' first segments, aggressive cache, ranking by completion; same pipeline, different player economics.</p>
+<p><strong>Creator analytics freshness?</strong> Stream aggregation minute-level for views/watch time, batch finalisation; revenue numbers labelled estimates until settled.</p>
+<p><strong>4K HDR premium tier?</strong> Higher ladder + DRM + device capability checks; bandwidth cost priced into plan.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/playback targets (15), egress/storage/transcode maths (25), chunked pipeline + per-title ladder (20), ABR/CDN strategy (25), moderation/copyright/discovery (10), failure handling (5).</p>
+<p>Closing: "Uploads land in object storage and a chunked parallel pipeline transcodes a per-title ladder — preview first, AV1 where popularity justifies encode cost — with moderation and copyright checks before publish. Playback is HLS/DASH segments from a multi-CDN with shield tier and pre-positioning, because at a hundred terabits a second the CDN hit ratio is the business. Players adapt bitrate per segment, manifests are versioned pointers to immutable segments, and watch state syncs across devices."</p></article><nav class='pager'><a href='0025-design-web-search-crawler-index-ranking.html'>&larr; Design Web Search: Crawler + Index + Ranking</a><a class='next' href='0027-design-a-payments-ledger-double-entry.html'>Design a Payments Ledger (Double-Entry) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

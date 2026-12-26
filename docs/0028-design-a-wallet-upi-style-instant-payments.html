@@ -116,74 +116,94 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-wallet-upi-style-instant-payments">Design a Wallet / UPI-Style Instant Payments</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Wallet / UPI-Style Instant Payments</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Users pay merchants/people instantly from bank account or wallet balance via alias (phone/VPA-style id), QR codes, collect requests; PIN/biometric authorisation; real-time confirmation to both parties; transaction history, dispute/refund flow; limits per user/bank; works on low-end phones and flaky networks. Interoperability: switch routes between payer bank, payee bank, and apps — design our PSP/app + switch-facing layer, not the national switch itself.</p>
+<p>Targets: payment completion p95 &lt; 5 s end-to-end, success rate &gt; 99% excluding user/bank declines, no double debit on retries, status enquiry resolves ambiguity (never leave user unsure if money moved).</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume our app processes 50M payments/day: average 580/s, peak 5,000/s (festival/salary-day spikes 3x). Each payment = multiple hops (app → PSP → switch → payer bank → switch → payee bank → notifications). Our state per payment ~2 KB across records/logs; 50M × 2 KB = 100 GB/day. Status checks/retries multiply API calls 3–5x during incidents — design for 25k API req/s peak with idempotency everywhere.</p>
+<p>Latency budget: app→PSP 300 ms, switch routing 500 ms, payer bank debit+PIN verify 1.5 s, payee credit 1 s, notifications async. Bank latency variance dominates; timeouts per hop with status-enquiry fallback rather than blind retry (retrying a debit is how double debits happen).</p>
+<p>Wallet float: if wallet balances held, total float is regulated (escrow/trust account, reconciliation daily); wallet-to-wallet transfers are ledger entries (previous case), wallet-to-bank goes through payout rails.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/payments {payee_alias|qr_payload, amount_minor, idempotency_key, note}
+ -&gt; {txn_id, status: processing|success|failed, auth_required}
+POST /v1/payments/{id}/authorize {pin_block (encrypted)}  # or SDK-collected
+GET /v1/payments/{id}  (status enquiry)
+POST /v1/collect-requests {payer_alias, amount, expiry}
+GET /v1/history?cursor</code></pre>
+<pre><code>users(id, phone, kyc_tier, status); bank_accounts(id, user_id, bank_code, masked_acct, is_primary)
+aliases(alias PK, user_id, account_id)  -- VPA-style, resolvable via switch directory
+transactions(id, idempotency_key UNIQUE, payer_user, payee_alias, amount_minor,
+  status, switch_ref, payer_bank_ref, payee_bank_ref, failure_code, created_at)
+wallet_ledger: double-entry accounts per user + escrow/settlement accounts
+limits(user/bank tier, per_txn_cap, daily_cap, velocity counters in Redis)</code></pre>
+<p>PIN never touches our servers in plaintext: collected by certified SDK/keypad, encrypted to bank/switch keys (PIN block), we forward opaque blob.</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>App --(TLS, device binding)--&gt; PSP API: auth, limits, fraud checks, create txn (idempotent)
+  -&gt; switch client: resolve alias, route debit to payer bank (PIN block forwarded)
+  -&gt; payer bank debits -&gt; switch -&gt; payee bank credits -&gt; final status
+  -&gt; notifications (push/SMS) to payer &amp; payee; history/ledger updates
+Status enquiry + reconciliation jobs resolve pending/unknown transactions
+Wallet path: ledger debit/credit internal; load/withdraw via bank rails + escrow recon</code></pre>
+<p>Transaction state machine: initiated → auth_pending → debit_pending → credit_pending → success/failed/reversed; every transition persisted before external call (write-ahead intent) so crashes recover by enquiry, not guesswork.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Payer app] --alias/QR + idempotency key--&gt; [PSP API: auth, limits, fraud]
+     | encrypted PIN block (never plaintext)        | write-ahead txn state
+     v                                              v
+[Certified PIN SDK] -----------------------&gt; [Switch client]
+                                                    | resolve VPA alias
+                                                    v
+                              [Payer bank: debit] -&gt; [Switch] -&gt; [Payee bank]
+                                                    |                    |
+     [Push/SMS both parties] &lt;---- final status ----+---- credit --------+
+[Timeout?] -&gt; [Status enquiry by original ref] -&gt; success / auto-reversal
+              (never blind re-debit)
+[Wallet path] -&gt; [Double-entry ledger] &lt;-&gt; [Escrow float, daily recon]</code></pre>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Ambiguity and exactly-once money movement.</strong> Network timeout after debit request: outcome unknown. Rule: never re-debit; run status enquiry with switch/bank using original reference until definitive success/failure; auto-reversal if debit succeeded but credit failed beyond window. Idempotency key from app (per payment intent) dedupes double-tap/retry. User UX shows "processing — do not pay again" with proactive final notification; support tooling sees full hop timeline.</p>
+<p><strong>Fraud and risk.</strong> Account takeover (SIM swap, device change → cooling period/lower limits), social-engineering scams (collect-request fraud: user tricked into approving debit — clear UI distinguishing pay vs collect, warnings for first-time payee/large amount), mule accounts (velocity, fan-in/fan-out patterns), QR tampering (signed QR payloads, payee name confirmation from directory before PIN). Risk engine scores pre-debit; step-up or hold for review within regulatory timelines.</p>
+<p><strong>Limits and compliance.</strong> KYC tiers drive wallet/payment limits; per-bank/per-user velocity caps in Redis counters checked atomically; sanctions/AML screening, transaction monitoring, suspicious-transaction reporting pipelines. Data localisation and audit retention per regulator. Escrow reconciliation for wallet float daily; breaks halt wallet loads until resolved.</p>
+<p><strong>Availability engineering.</strong> Bank/switch degradation is routine: per-bank circuit breakers and success-rate dashboards, queue-and-inform vs fail-fast by failure type, status-enquiry capacity reserved during incidents (enquiry storms exceed payment volume). Multi-region active-passive for transaction core (strong consistency over availability for debit path), active-active for read/history.</p>
+<p><strong>Merchant payments.</strong> Static QR (alias only) vs dynamic QR (amount+order id signed); merchant confirmation via webhook + soundbox/push; settlement reports, refunds to source, dispute chargeback-like flow per scheme rules. Offline/low-connectivity: deferred payment intents with clear risk caps, or USSD channel where market requires.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Bank-rail instant (UPI-style, chosen)</td><td>Interoperability, no float, instant settlement</td><td>Bank/switch dependence, scheme rules</td></tr>
+<tr><td>Closed wallet only</td><td>Full control, offline ledger speed</td><td>Acceptance limited, float regulation</td></tr>
+<tr><td>Card rails</td><td>Global acceptance, credit</td><td>Cost, settlement delay, chargebacks</td></tr>
+<tr><td>Account-to-account via aggregator</td><td>Faster launch</td><td>Margin, control, incident visibility</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless API scales; transaction DB sharded by user with strong consistency per transaction. Switch outage: payments fail fast with clear messaging, collect requests queue, no debit attempts blind. Payer bank slow: timeouts + enquiry, success-rate routing advice to user (try another account). Fraud attack wave: tighten velocity limits, step-up auth, temporary payee-category blocks. Reconciliation breaks (debit without credit): auto-reversal SLA, ops alerts, customer proactive refund.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>API compute</td><td>EKS/ECS in-region</td><td>GKE/Cloud Run in-region</td><td>AKS/Container Apps in-region</td></tr>
+<tr><td>Transaction DB</td><td>Aurora PostgreSQL</td><td>AlloyDB/Spanner</td><td>Azure SQL</td></tr>
+<tr><td>Limits/cache</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+<tr><td>Events/notifications</td><td>MSK + SNS</td><td>Pub/Sub + FCM</td><td>Event Hubs + Notification Hubs</td></tr>
+<tr><td>Keys/HSM</td><td>CloudHSM/KMS</td><td>Cloud HSM/KMS</td><td>Managed HSM/Key Vault</td></tr>
+</tbody></table></div>
+<p>Note: data-residency rules may dictate in-country regions and certified HSMs for PIN/key material.</p>
+<p>Scheme check: NPCI describes UPI participants as payer/payee PSPs and remitter/beneficiary banks around a virtual address, matching the alias flow above (NPCI, https://www.npci.org.in/product/upi); scheme limits and dispute timelines change by circular, so verify current NPCI rules before launch.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Blind retry of debit after timeout → double debit.</li>
+<li>PIN handled by app servers instead of certified encrypted block.</li>
+<li>Collect request UX indistinguishable from receiving money.</li>
+<li>No status-enquiry path; users told to "wait and check bank".</li>
+<li>Wallet float not reconciled daily against escrow.</li>
+<li>Limits checked non-atomically under concurrency.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0027-design-a-payments-ledger-double-entry.html'>&larr; Design a Payments Ledger (Double-Entry)</a><a class='next' href='0029-design-a-distributed-cache-redis-like.html'>Design a Distributed Cache (Redis-like) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Refund to source?</strong> New credit transaction referencing original, scheme timelines, status visible; partial refunds for merchants.</p>
+<p><strong>International remittance extension?</strong> FX quote lock, correspondent/partner payout, compliance screening both ends; latency expectations reset honestly.</p>
+<p><strong>Recurring payments/mandates?</strong> Mandate registration with payer auth, pre-debit notification, revocation; execution as scheduled debit with retries per scheme.</p>
+<p><strong>Feature-phone channel?</strong> USSD/IVR front-end to same transaction core, session security and limits adjusted.</p>
+<p><strong>Success-rate optimisation?</strong> Per-bank routing/health, retry only on safe failure codes, user guidance to alternate account, bank-wise decline analytics shared with partners.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/latency budget (15), capacity/ambiguity maths (15), state machine + enquiry/reversal (30), fraud/limits/compliance (20), wallet float/reconciliation (10), failure handling (10).</p>
+<p>Closing: "Every payment is a persisted state machine with an idempotency key; intent is written before any external hop, PIN blocks stay encrypted end to end, and timeouts resolve by status enquiry and auto-reversal — never by re-debiting. Alias resolution, per-bank circuit breakers and success-rate monitoring handle the reality that banks and switches degrade, while velocity limits, collect-request warnings and signed QRs fight fraud. Wallet money, where offered, sits in reconciled escrow behind a double-entry ledger."</p></article><nav class='pager'><a href='0027-design-a-payments-ledger-double-entry.html'>&larr; Design a Payments Ledger (Double-Entry)</a><a class='next' href='0029-design-a-distributed-cache-redis-like.html'>Design a Distributed Cache (Redis-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

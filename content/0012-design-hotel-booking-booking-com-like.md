@@ -5,83 +5,123 @@ order: 12
 ---
 # Design Hotel Booking (Booking.com-like)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Search hotels by destination/dates/guests with filters (price, stars, amenities, free cancellation), view property/room details, book a room type for date range with instant confirmation or request-to-book, cancel/modify per policy, manage bookings. Inventory comes from hotels via channel managers/extranet and from own allotments; rates vary by date, room, occupancy, cancellation policy, and customer segment (member/mobile prices).
 
-## Prompt
+Targets: search p95 < 500 ms, booking confirmation correct — no confirmed booking without inventory held; overbooking handled by policy, not accidents. Availability: search 99.99%, booking 99.95%. Price shown in search may be cached minutes; price at booking revalidated with supplier before charging.
 
-You are the system design lead facing this situation: **Design Hotel Booking (Booking.com-like)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 50M searches/day ≈ 580/s average, 5,000/s peak (holiday planning spikes 3x). Each search scans a destination: a city may have 5,000 properties × 10 room types × 30 nights of rates. Precompute nightly rate/availability per room type: properties 2M worldwide × 10 room types × 365 nights = 7.3B rate rows — too many to keep fully hot; keep 180-day horizon for active properties and compress: 2M × 10 × 180 = 3.6B cells × ~20 B (price, allotment, restrictions) = 72 GB in a columnar/in-memory store, sharded by destination. Feasible; the update stream is the challenge: channel managers push rate/availability changes constantly, say 100M updates/day ≈ 1,160/s average, bursty per supplier.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Bookings: 2M/day ≈ 23/s average, 200/s peak — trivial throughput, extreme correctness per transaction. Search:booking ratio ~25:1; most searches are anonymous price checks, heavily cacheable by (destination, dates, guests) with short TTL.
 
-## Structure
+Images: 2M properties × 30 photos × 300 KB = 18 TB originals; CDN-served derivatives dominate egress but are standard.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+GET /v1/search?dest=GOA&checkin&checkout&guests=2&filters -> [{property, room_offers, total_price}]
+GET /v1/properties/{id}?dates&guests
+POST /v1/bookings {offer_id, guest, payment_token, idempotency_key} -> confirmed|pending
+POST /v1/bookings/{id}/cancel -> refund per policy
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+properties(id, destination_id, name, geo, stars, amenities, policies)
+room_types(id, property_id, name, max_guests, bed_config)
+rate_calendar(room_type_id, night, price_minor, allotment, min_stay, closed)
+offers: signed token encoding room_type, dates, price, policy, expiry (minutes)
+bookings(id, user_id, property_id, room_type_id, checkin, checkout, status,
+         total_minor, cancellation_policy_snapshot, supplier_ref, idempotency_key)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+An `offer_id` is a short-lived signed snapshot so booking revalidates against exactly what was shown; if supplier price changed, fail with fresh offer rather than silently charging more.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Supplier feeds/extranet -> ingestion (normalise) -> rate store
+Search -> cache (dest+dates) -> geo index + rate/availability
+  -> ranking (price, quality, conversion) -> results
+Booking -> revalidate offer -> hold rooms -> payment/guarantee
+  -> confirm with supplier -> booking record + notifications
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Supplier feeds/extranet -> ingestion (normalise, dedupe) -> rate/availability store
+Search -> cache (dest+dates) -> search service: geo/destination index + rate store
+       -> ranking (price, quality, conversion, margin) -> results
+Booking -> revalidate offer with supplier/allotment -> hold inventory
+        -> payment (prepay or pay-at-property guarantee) -> confirm with supplier
+        -> booking record + notifications; cancellation reverses per policy
+```
+
+Two inventory models coexist: allotment (we hold N rooms, decrement ourselves, instant confirm) and free-sale via supplier API (query/book in real time, slower, may fail). Search merges both; booking path differs by source, hidden behind offer type.
+
+## Deep dives
+
+**Availability search.** Query pattern is destination + date range: index properties by destination/geo cell; for each candidate room type check every night in range (allotment > 0, not closed, min-stay satisfied, occupancy fits). Precompute per room type a 180-night bitmap of sellable nights + nightly prices in arrays; range check is bitmap AND + price sum — fast in memory. Filters (pool, breakfast, free cancellation) as bitmaps/facet indexes. Ranking blends price, review score, distance, conversion history, and margin — with sponsored placement labelled.
+
+**Booking correctness.** Allotment: transactional decrement per night (`allotment>=1` for all nights, all-or-nothing across nights — one transaction locking room_type rows in night order to avoid deadlock). Supplier free-sale: hold/confirm API with supplier reference; timeout ambiguity resolved by querying supplier by our idempotency reference before retrying, never blind rebook. Payment: prepay (charge now), pay-at-property (card guarantee, possible pre-authorisation), or partial deposit; cancellation policy snapshot stored on booking (free until T, then first-night fee, etc.) and refund executed per snapshot, not current policy.
+
+**Overbooking and relocation.** Hotels themselves overbook; supplier confirmations can still fail at check-in ("walked" guest). System support: overbooking allowance per property based on historical no-show/cancellation, alerts when allotment goes negative, relocation workflow (alternative property + compensation) as an ops tool. Distinguish our bug (sold beyond allotment) from supplier overbooking in metrics and contracts.
+
+**Rate parity and caching.** Prices differ by channel/segment legitimately (member, mobile, geo). Cache keys include segment; search cache TTL 1–5 min for prices, longer for property content. Stale price that fails revalidation is a conversion killer — track revalidation failure rate per supplier and demote suppliers whose cached prices routinely lie.
+
+**Content and reviews.** Property content (photos, amenities, descriptions) versioned from suppliers + own curation; reviews only from completed stays, moderated, aggregated with recency weighting. Duplicate property detection across suppliers (same hotel, multiple feeds) via geo+name matching — showing it twice with different prices destroys trust.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Own allotments only | Instant confirm, price control | Capital/commitment; limited supply |
+| Supplier API free-sale only | Huge supply, no commitment | Latency, failure modes, price drift |
+| Hybrid (chosen) | Coverage + reliability where it matters | Two booking paths, dedupe complexity |
+| Metasearch (redirect out) | No booking ops | No conversion control/data |
+
+## Scaling and failure handling
+
+Search scales with destination-sharded replicas + cache; a viral destination (festival city) is a hot shard — replicate read-heavy destinations. Supplier feed outage: serve last rates with freshness timestamps, demote stale suppliers, stop selling allotment-expired inventory. Booking supplier timeout: booking stays pending, reconciler polls supplier, user informed with deadline; never charge for unconfirmed prepay (authorise, capture on confirm). Payment failure after inventory hold: release hold immediately.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Compute | EKS + ALB | GKE + Cloud LB | AKS + Front Door |
+| Search/rate store | OpenSearch + ElastiCache | Agent Search (formerly Vertex AI Search) + Memorystore | Azure AI Search + Azure Managed Redis |
+| Bookings DB | Aurora PostgreSQL | AlloyDB/Spanner | Azure SQL |
+| Feeds/events | MSK + S3 | Pub/Sub + Cloud Storage | Event Hubs + Blob |
+| Media | S3 + CloudFront | Cloud Storage + CDN | Blob + Front Door |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Selling nights independently and confirming partial stays.
+- Charging before supplier confirmation on prepay.
+- Blind retry after supplier timeout → duplicate bookings.
+- Search cache key ignoring segment/dates → wrong prices.
+- Cancellation refund using today's policy instead of snapshot.
+- Duplicate properties from multiple suppliers.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Modify dates?** Cancel-and-rebook under the hood with price difference settlement, preserving original policy terms where required; atomicity via hold new before releasing old.
 
-## Rubric
+**Group bookings (20 rooms)?** Allotment check ×20 per night, partial-confirm rules, separate supplier negotiation flow; do not let one group drain public allotment silently.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Currency/taxes display?** Store price components (base, taxes, fees) per night in property currency; display conversion with rate timestamp; charge currency explicit at booking.
 
-## 60-90 second closing
+**No-show handling?** Policy-driven charge, allotment released for remaining nights after first-night no-show per supplier rules, guest notified.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Ranking fairness to small properties?** Exploration slots, conversion normalised by impressions (position bias), quality signals beyond review count.
+
+## Rubric and closing
+
+Rubric: requirements/inventory models (15), capacity incl. rate-calendar maths (20), search availability design (20), booking correctness across nights/suppliers (25), payments/cancellation snapshots (10), failure/reconciliation (10).
+
+Closing: "Search is a precomputation problem — nightly rate and availability bitmaps for billions of room-nights, sharded by destination and cached by dates and segment. Booking is a correctness problem — all-or-nothing allotment decrement across nights, or supplier hold/confirm with idempotency references and reconciliation instead of blind retries. Offers are signed snapshots revalidated before charging, cancellation refunds follow the policy snapshot on the booking, and stale suppliers get demoted when their prices stop matching reality."

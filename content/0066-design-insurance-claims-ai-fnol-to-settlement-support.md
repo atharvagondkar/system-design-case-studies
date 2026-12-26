@@ -3,85 +3,112 @@ title: Design Insurance Claims AI (FNOL to Settlement Support)
 group: AI System Design
 order: 66
 ---
+
 # Design Insurance Claims AI (FNOL to Settlement Support)
 
-> Lens: FDPM, FDE
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+An insurer wants AI support from first notice of loss (FNOL) to settlement: intake across app/phone/email, coverage verification, damage assessment from photos, fraud scoring, reserving support and adjuster copiloting. Regulated decisions and claimant trust set the limits.
 
-## Prompt
+**Objective.** North-star: cycle time FNOL-to-first-payment for simple claims from 9 days to 2 days (hypothetical). Guardrails: leakage (overpayment) not above baseline, fraud referral precision >=0.60, no fully automated denial — denials always human-decided with reasons.
 
-You are the system design lead facing this situation: **Design Insurance Claims AI (FNOL to Settlement Support)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which lines first?** Motor and home contents — high volume, photo-rich; exclude bodily injury initially.
+- **What can auto-approve?** Low-value, low-fraud-score, coverage-clear claims under a threshold (e.g. $1,500) with post-payment audit.
+- **What data exists?** Policy admin, prior claims, repairer network rates, weather/event feeds.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design Insurance Claims AI (FNOL to Settlement Support)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Claims | 14,000/day, 62% motor (hypothetical) | Storm days spike 5x in affected regions |
+| Photos | 6.2 per claim avg = 87k images/day | Damage model inference batched, 4 s/image budget |
+| Auto-approve share | 38% of claims under threshold and clean | 5,320/day straight-through with audit sampling |
+| Adjuster queue | Remaining 8,680/day | Copilot summary cuts handling 38 min to 24 min |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+FNOL (app/call/email) -> structured intake + missing-info prompts
+  -> coverage engine (deterministic rules decide; LLM explains)
+  -> damage vision (confidence per panel) + fraud score (rules+GBM)
+     |- clean + under threshold -> auto-approve (audit-sampled)
+     |- else -> adjuster copilot queue (never auto-deny on fraud)
+Reserve recommender -> adjuster confirms -> payment via core system
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design Insurance Claims AI (FNOL to Settlement Support)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Intake normalises app forms, call transcripts and emails into a structured FNOL with entity extraction (policy, vehicle, incident time/place) and missing-info prompts.
+- Coverage engine checks policy status, endorsements, excess and exclusions deterministically against policy admin — the LLM explains, rules decide.
+- Damage vision model estimates repair scope from photos with confidence per panel/part; low confidence routes to human estimator or repairer inspection.
+- Fraud score blends rules (velocity, prior claims, network links) with gradient-boosted model; score bands route to SIU, never auto-deny.
+- Reserve recommender proposes case reserve from similar closed claims; adjuster confirms. Payment rail releases approved amounts with duplicate-payment checks.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Point-in-time feature store prevents leakage (e.g. repairer invoice must not inform FNOL fraud features). Photo labels come from final repair invoices, not initial estimates, so the vision model learns true cost. Claimant communications are generated from approved templates with claim-specific facts inserted and checked; tone and vulnerability flags (bereavement, financial distress) change handling path.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Offline: damage estimate MAPE <18% on held-out settled claims; fraud model AUC and precision@referral-capacity; coverage-rule test suite of 2,000 scenarios must pass 100%. Online: leakage audits on 3% of auto-approved claims, cycle time, complaint rate, overturned decisions. Fairness slices by region, age band and channel; pricing-adjacent features reviewed for proxy discrimination.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Inference and vision ~$0.95/claim x 14k = $13.3k/day. Adjuster time saved 14 min x 8,680 x $0.85/min = $103k/day. Leakage control is the swing factor: 1% leakage on $18M daily claim payments = $180k/day, dwarfing AI cost — hence audit sampling and threshold discipline before expanding auto-approval.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Begin with motor claims: structured FNOL, deterministic coverage, photo damage estimation, auto-approve under $1,500 with 3% leakage audit. Phase 1: shadow scoring on closed claims to validate damage MAPE and fraud precision at referral capacity. Phase 2: live auto-approval for the clean segment; gate on leakage audit and complaint rate, not cycle time alone. Phase 3: home contents and higher thresholds only if leakage stays at or below baseline for a full quarter including a storm event. Denials remain human-decided throughout, with rule-trace explanations.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Rules-only straight-through processing: wins where claim mix is simple and photo assessment adds little; loses on unstructured intake and damage estimation.
+- Outsource to a claims TPA with AI tooling: wins for surge capacity; loses data control, leakage visibility and claimant experience ownership.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Storm surge: intake scales horizontally, vision fleet autoscales, but repairer capacity and adjusters do not — triage by vulnerability and habitability, proactive status messages cut inbound calls ~30%. Regional data residency for claim records; payment controls remain synchronous and strongly consistent while analytics lag.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Connect for calls, Rekognition/custom vision on SageMaker, Step Functions for claim workflow. GCP: Customer Engagement Suite / CCaaS, Agent Platform (formerly Vertex AI) vision, BigQuery leakage analytics. Azure: Communication Services, Document Intelligence for invoices, Azure OpenAI for summaries. Core policy/claims systems stay system-of-record; AI writes through APIs with idempotency keys.
+
+## Traps that fail this case
+
+- Auto-denying on a fraud score — legally and reputationally toxic.
+- Training damage models on estimates instead of settled invoices.
+- Leakage features that peek at post-FNOL data, inflating offline fraud AUC.
+- Optimising cycle time by under-reserving, then suffering reserve strengthening later.
+
+## Interview follow-ups
+
+**Photos are staged or recycled — detection?** Perceptual hash against prior claims, EXIF/time consistency, and damage-geometry plausibility; suspicion routes to SIU with evidence, claimant sees a neutral request for more info.
+
+**How do you explain a coverage decision?** Rule trace rendered in plain language with policy clause references; adjuster approves wording for adverse outcomes.
+
+**What if the fraud model drifts after a storm?** Segment metrics by event vs attritional claims; thresholds frozen during declared events, reviewed after.
+
+**How are vulnerable claimants handled?** Vulnerability signals switch to human-led path, longer deadlines, no automated chasing messages.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Rules decide coverage, models estimate and prioritise, humans own denials and complex settlements. The economics hinge on leakage and cycle time, not inference cost, so audit sampling and threshold governance are first-class parts of the architecture.

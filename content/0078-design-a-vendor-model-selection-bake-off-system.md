@@ -3,85 +3,112 @@ title: Design a Vendor / Model Selection Bake-Off System
 group: AI System Design
 order: 78
 ---
+
 # Design a Vendor / Model Selection Bake-Off System
 
-> Lens: AI PM, FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+Procurement and product must choose among vendor AI models/platforms with a defensible bake-off: representative evals, blind scoring, total cost, latency, data terms, exit risk — producing a decision executives and engineers both trust.
 
-## Prompt
+**Objective.** North-star: selection decision in 6 weeks with measured quality/cost/latency per candidate on customer-representative tasks (hypothetical). Guardrails: eval set frozen before vendor access, blind scoring where human judgement is used, TCO includes integration and exit costs.
 
-You are the system design lead facing this situation: **Design a Vendor / Model Selection Bake-Off System**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which tasks define quality?** Top 5 production use cases weighted by volume and risk; generic benchmarks are context, not criteria.
+- **Hard constraints first?** Data residency, retention/training terms, security certifications, deployment model — failures eliminate before scoring.
+- **Decision weights agreed upfront?** Quality 40%, TCO 25%, latency/reliability 15%, terms/exit 20% (example) signed by stakeholders before results.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design a Vendor / Model Selection Bake-Off System” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Candidates | 5 vendors/models after constraint screen (hypothetical) |  |
+| Eval set | 3,200 tasks from production-like cases, frozen and hashed | Plus 400 adversarial/edge cases |
+| Human scoring | Blinded pairwise on 800 outputs, 3 raters each | Inter-rater agreement reported |
+| Load test | Each candidate at projected peak 900 req/s | Latency/error under sustained load, not single calls |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Constraint screen -> 5 candidate vendors/models
+Eval harness: identical prompts via adapters -> deterministic checks
+  + calibrated judges + blinded human raters (agreement reported)
+TCO model: usage at projected volume + integration + egress + exit
+Reliability probe (sustained load, error injection) + terms review
+Decision pack: weighted scorecard + sensitivity (when winner flips)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design a Vendor / Model Selection Bake-Off System” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Eval harness runs identical prompts/context through vendor adapters; outputs scored by deterministic checks, calibrated judge models and blinded human raters.
+- TCO model: token/compute pricing at projected volumes with growth scenarios, integration engineering, support tiers, egress, and exit/migration cost amortised.
+- Reliability probe: sustained load, error injection, rate-limit behaviour, status history review, and reference calls with two customers per finalist.
+- Terms review: data retention, training use, sub-processors, IP/indemnity, price-change caps, termination and data-return clauses scored by legal/procurement.
+- Decision pack: weighted scorecard with sensitivity analysis (which weight changes flip the winner), risks and mitigation, negotiation levers.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Eval tasks sampled from real workflows with PII removed and consent checked; near-duplicates of public benchmarks excluded to reduce contamination advantage. Judge models calibrated per task against human labels; vendor-identifying formatting stripped before human scoring. Pricing modelled at p50/p90 volume scenarios because per-token prices mislead when tokenisers and verbosity differ — cost per completed task is the unit.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Bake-off quality itself is evaluated: rater agreement kappa reported, eval-set coverage vs production mix checked, results replicated on a held-out 20% slice to detect overfitting to the visible set. Post-selection: 90-day production scorecard comparing promised vs actual quality/cost/latency, feeding renewal leverage.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Bake-off cost ~$85k (engineering, rater time, vendor usage) against a 3-year contract modelled at $4.8M TCO spread between best and worst finalist. Sensitivity: winner flips only if quality weight drops below 25% or volume grows 3x — decision robust to reasonable disagreement, stated explicitly in the pack.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Run the bake-off with frozen representative evals and pre-signed decision weights. Phase 1: constraint screen (residency, retention, certifications) eliminating non-compliant candidates before scoring. Phase 2: eval harness, blinded human scoring, sustained load tests and TCO modelling at volume scenarios. Phase 3: decision pack with sensitivity analysis, reference calls and negotiation using measured gaps. Contract must include model-change notification, price caps and exit/data-return terms; 90-day post-selection scorecard verifies promises.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Benchmark-leaderboard selection: wins on speed; loses representativeness, terms review and negotiating leverage.
+- Single-vendor pilot without bake-off: wins where incumbent integration dominates; loses price discipline and exit options — acceptable only with contractual price caps and termination rights.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Harness parallelises across candidates; rate limits negotiated for eval windows. The framework scales to re-runs: quarterly challenger evals on refreshed production samples keep incumbent honest and catch model-version regressions. Contract includes model-change notification and re-eval rights.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+Evaluate in the target estate: AWS Bedrock models, GCP Agent Platform (formerly Vertex AI), Azure OpenAI, plus direct APIs where allowed — deployment topology affects latency, residency and egress cost. Keep adapters thin so re-running the bake-off is days, not a new project.
+
+## Traps that fail this case
+
+- Vendors tuning to a leaked or shared eval set.
+- Comparing per-token prices across different tokenisers and verbosity.
+- Human scoring unblinded, importing brand bias.
+- Ignoring exit cost until renewal leverage is gone.
+
+## Interview follow-ups
+
+**Top two candidates within noise on quality — decide how?** Weight TCO, terms and reliability; run held-out slice and reference calls; consider dual-vendor for critical path.
+
+**Vendor offers steep discount for 3-year lock-in?** Price the option value of exit; require price caps, model-change rights and termination for convenience thresholds.
+
+**Eval winner fails security review late?** Constraint screen runs first precisely to prevent this; finalist backup kept warm until contract signature.
+
+**How often re-run?** Quarterly challenger checks on refreshed samples; full bake-off at renewal or after major model releases.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+A bake-off is an evidence machine: frozen representative evals, blind scoring, cost per completed task, terms and exit priced in. Sensitivity analysis shows whether the decision is robust or a coin flip — executives deserve to know which.

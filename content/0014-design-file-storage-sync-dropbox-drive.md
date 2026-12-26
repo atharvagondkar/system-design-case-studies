@@ -5,83 +5,119 @@ order: 14
 ---
 # Design File Storage & Sync (Dropbox / Drive)
 
-> Lens: none (Core)
+> Hypothetical teaching numbers throughout.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Upload/download files from desktop/mobile/web, automatic sync across a user's devices, folder sharing with permissions (view/edit), version history (30 days+), trash/restore, offline edits reconciled on reconnect, large files (up to 100 GB) resumable, delta sync so editing 1 MB of a 1 GB file uploads ~1 MB. Out of scope: real-time co-editing (separate case), full-text search depth (metadata + basic content index only).
 
-## Prompt
+Targets: durability 11 nines for stored data (object-store class), sync propagation p95 < 10 s for small changes when online, no silent data loss on conflicts — conflict copies over overwrites. Bandwidth efficiency is a feature: dedupe and delta sync directly cut cost.
 
-You are the system design lead facing this situation: **Design File Storage & Sync (Dropbox / Drive)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 100M users, 10M DAU syncing, average stored 20 GB/user → 2 EB logical. With dedupe (identical blocks across users/files) maybe 40% saving → 1.2 EB physical before erasure-coding overhead (~1.4x) → ~1.7 EB raw. That is hyperscale; the design must be block-based and content-addressed from day one.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Changes: 10M DAU × 50 file changes/day = 500M metadata operations/day ≈ 5,800/s average, 30k/s peak — metadata service is a serious distributed DB workload. Upload bytes: 500M changes × average delta 200 KB = 100 TB/day ≈ 9.3 Gbps average ingress; downloads similar or higher. Block size choice: 4 MB blocks (Dropbox-style) — a 1 GB file = 256 blocks; block index per file version stored as manifest. Smaller blocks improve delta efficiency, worsen metadata (a 100 GB file at 256 KB blocks = 400k block refs per version).
 
-## Structure
+Metadata: files/folders/versions/shares — billions of rows; shard by user/namespace id. Block store: content-addressed by SHA-256 hash; block index maps hash → storage locations + refcount.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/files:upload-session {path, size, block_hashes:[...]}
+ -> {missing_blocks:[indices], upload_urls}     # client uploads only missing blocks
+POST /v1/files:commit {session, parent_version} -> {file_id, version, conflict?}
+GET  /v1/changes?cursor=... -> ordered namespace changes since cursor (long-poll)
+GET  /v1/files/{id}/download -> signed URLs per block / assembled stream
+POST /v1/shares {file_id, grantee, role}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+namespaces(id, owner_id, type: personal|shared)
+nodes(id, namespace_id, parent_id, name, type, current_version, deleted_at)
+versions(file_id, version_no, manifest_ref, size, author, ts)  -- manifest = block hash list
+blocks(hash PK, size, locations, refcount)
+shares(namespace_or_node_id, user_id, role)
+change_log(namespace_id, seq, node_id, change_type, version)  -- sync cursor source
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Diagram
 
-## Alternate solutions
+```text
+Client sync: watch FS -> chunk+hash -> ask missing blocks
+  -> upload blocks direct (presigned) -> commit manifest (atomic)
+Metadata svc (shard by namespace): versions, shares, change log
+Change notify (long-poll/WS) -> devices pull missing blocks
+Block store: content-addressed, erasure-coded, replicated
+```
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+## Architecture
 
-## Scaling
+```text
+Client sync engine: watch FS -> chunk+hash -> ask server missing blocks
+   -> upload blocks direct to block store (presigned) -> commit manifest
+Metadata service (sharded by namespace): versions, shares, change log, conflict check
+Notification: long-poll/websocket per device -> pull changes -> download missing blocks
+Block store: content-addressed, erasure-coded, cross-region replication for durability
+Web/API: same metadata + block services; preview/thumbnail workers async
+```
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Commit is the atomic moment: blocks uploaded first (orphans garbage-collected), then manifest commit with parent-version check creates the new version and appends to change log in one metadata transaction.
+
+## Deep dives
+
+**Chunking and dedupe.** Fixed 4 MB blocks are simple; content-defined chunking (rolling hash boundaries) survives insertions shifting all subsequent bytes — a 1-byte insert at the start of a 1 GB file invalidates every fixed block after it, but only ~1 content-defined chunk. Use content-defined chunking with target 1–4 MB, min/max bounds. Dedupe within user always; cross-user dedupe saves storage but leaks existence ("this file already exists") — a privacy/security concern for known-file confirmation attacks; mitigate by only deduping blocks the client proves possession of via hash challenge, and consider per-user encryption keys making cross-user dedupe impossible (product decision: E2EE vs dedupe/search).
+
+**Sync protocol and conflicts.** Each namespace has a monotonic change sequence; devices keep a cursor, long-poll for changes, apply in order. Offline edits: client commits with parent_version it based on; if server version moved, server accepts as new version but flags conflict — client creates "file (conflicted copy)" for the losing branch rather than merging binaries. Rename/move are metadata ops with node ids stable across paths, so moving a folder does not re-upload content. Deletes are tombstones propagated via change log, purged after trash retention.
+
+**Sharing and permissions.** Shared folder = namespace with member roles; permission checks on every metadata op and block download URL issuance (signed, short-lived, scoped to file version). Revoking access stops future sync; already-downloaded local copies cannot be clawed back — state honestly. Link sharing: capability URLs with optional password/expiry, view-only by default, download-disable is advisory (screenshots exist).
+
+**Version history and storage cost.** Every version's manifest retained; blocks refcounted across versions/users; GC deletes zero-ref blocks after grace period. Old versions of frequently edited large files dominate cost: tier cold blocks to cheaper storage, cap version retention by plan, and store manifests compactly (delta-encoded block lists).
+
+**Client engine realities.** Filesystem watching misses events → periodic rescan reconciliation. Partial downloads resume by block. Bandwidth throttling, LAN sync between devices on same network (peer transfer with server coordination) for large files. Sync status UX (syncing/synced/conflict) driven by change-log cursor lag — users forgive slowness, not uncertainty about whether a file is safe.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Block-level content-addressed (chosen) | Delta sync, dedupe, large files | Client + metadata complexity |
+| Whole-file upload (simple Drive clone) | Small files, MVP | Bandwidth, large-file pain |
+| Object storage + git-like versioning | Developer tools | Consumer UX, sharing model |
+| E2EE zero-knowledge | Privacy positioning | No web preview/search/dedupe; key loss = data loss |
+
+## Scaling and failure handling
+
+Metadata shard hot namespace (company-wide shared folder): split change log reads via replicas, cache permission checks briefly. Block store node loss: erasure coding reconstructs; durability via cross-AZ/region placement. Metadata DB failure: sync pauses, clients queue changes locally — offline-first design means outage is delay, not loss. Corrupt block detection: hash verified on download and by background scrubbing; repair from replicas. GC bug deleting live blocks is the catastrophic failure: grace periods, refcount audits, and soft-delete quarantine before physical removal.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Block storage | S3 (Intelligent-Tiering/Glacier) | Cloud Storage (Nearline/Archive) | Blob (Cool/Archive) |
+| Metadata DB | DynamoDB/Aurora sharded | Bigtable/Spanner | Cosmos DB |
+| Change notifications | AppSync/WebSocket via ALB, SQS | Pub/Sub + Cloud Run WS | SignalR/Service Bus |
+| Preview workers | Lambda/ECS | Cloud Run | Container Apps/Functions |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Whole-file re-upload on every save.
+- Path as identity: rename breaks sharing/history.
+- Last-writer-wins silently destroying offline edits.
+- Refcount GC without grace period/quarantine.
+- Signed download URLs that never expire or ignore revocation.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Real-time co-editing added?** Separate OT/CRDT service for documents; file sync remains for everything else; do not force one model on both.
 
-## Rubric
+**Search inside files?** Async indexing pipeline extracting text; index sharded by user with permission filtering at query time; E2EE variant makes this client-side only.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Ransomware mass-encryption sync?** Version history is the recovery; anomaly detection (mass change rate) pauses sync and alerts; immutable version retention window.
 
-## 60-90 second closing
+**Migrating a user between regions (residency)?** Namespace metadata + blocks replicated to new home region, cutover by cursor, old copies deleted per policy with audit log.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Rubric and closing
+
+Rubric: requirements/conflict stance (15), capacity incl. dedupe/metadata maths (20), chunking/delta/dedupe (25), sync protocol and conflicts (20), sharing/permissions (10), durability/GC safety (10).
+
+Closing: "Files are content-defined chunks addressed by hash; clients upload only missing blocks directly to the block store, then commit a manifest atomically against a parent version. Namespaces carry a monotonic change log that devices follow by cursor, renames are metadata-only, and conflicting offline edits become conflict copies instead of silent loss. Sharing is namespace membership with short-lived signed block URLs, versions are retained manifests over refcounted blocks, and garbage collection quarantines before it deletes. Delta sync and dedupe are not optimisations here — at exabyte scale they are the cost model."

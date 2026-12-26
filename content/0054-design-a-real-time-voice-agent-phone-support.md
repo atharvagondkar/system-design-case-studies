@@ -5,83 +5,122 @@ order: 54
 ---
 # Design a Real-Time Voice Agent (Phone Support)
 
-> Lens: AI PM, AI Engineer
+> Hypothetical teaching numbers for case 54; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a phone voice agent for customer support: answers calls, understands speech, resolves common intents (order status, refunds, appointments), transfers to humans with context. Objective: response latency under 800 ms from end of user speech to start of agent speech, containment 50% of calls without human, CSAT not below human baseline for contained calls. Constraints: telephony audio is 8 kHz and noisy; users interrupt (barge-in); accents and code-switching are common; regulated disclosures must be spoken verbatim; calls are recorded with consent rules by region.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design a Real-Time Voice Agent (Phone Support)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Volume? Assume 100k calls/day, avg 4 minutes, peak concurrency 2,000 calls.
+- Intents? Assume top 20 intents are 70% of volume; long tail transfers to human.
+- Languages? Assume 3 languages at launch, detection in first utterance.
+- Systems access? Order/CRM APIs with read and limited write (refund up to cap, reschedule).
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Concurrency: 100k calls x 4 min = 400k call-min/day; peak factor ~7x avg
+  -> ~2,000 concurrent calls at peak
+Latency budget (end of speech -> first agent audio):
+  endpointing/VAD 200 ms + ASR final 150 ms + LLM TTFT 300 ms
+  + TTS first chunk 150 ms = 800 ms; every stage streaming, none batch
+ASR: streaming, partial transcripts; GPU per ~100 concurrent streams (small model)
+  -> 20 GPUs ASR peak; TTS similar order; LLM: 2,000 calls, ~6 turns,
+  300 out tokens/turn -> modest token load, latency is the constraint
+Telephony: 2,000 concurrent x 64 kbps = 128 Mbps media; SIP trunk capacity
+  and CPS (calls/s) limits sized with carrier
+Cost/call: telephony + ASR/TTS/LLM ~ $0.15-0.40/min vs human $0.80-1.50/min
+  (hypothetical) -> containment economics work if CSAT holds
+```
 
-## Structure
+Latency is a pipeline property: batch ASR or waiting for full LLM response before TTS each independently blow the budget.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+Telephony: SIP trunk / CPaaS webhook -> media stream (WebSocket, mulaw/PCM)
+POST /v1/calls {caller, called_number, region} -> session, consent script
+WS   /v1/calls/{id}/media  audio frames in, audio frames out, barge-in events
+POST /v1/calls/{id}/transfer {queue, summary, transcript_ref, intent, auth_state}
+Tools: get_order, issue_refund(cap), reschedule, verify_identity -- idempotent
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+calls(call_id, caller_hash, started_at, ended_at, language, intent, contained, csat)
+turns(call_id, seq, speaker, transcript, asr_confidence, latency_ms, tool_calls JSONB)
+consents(call_id, recording_consent, disclosure_version, ts)
+transfers(call_id, queue, reason, summary_ref, wait_ms)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Transcripts and recordings retained per region policy; PII (card numbers) redacted in transcript and never stored in audio analytics.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Caller -> SIP/WebRTC media gateway -> streaming ASR (partials)
+  VAD + semantic endpointing -> dialogue manager (LLM + tools;
+  regulated steps = deterministic scripts) -> streaming TTS
+Barge-in: user speech stops TTS, becomes new turn with context
+Latency budget: 200+150+300+150 = 800ms to first agent audio
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Media gateway terminates SIP/WebRTC, streams audio to session service. Streaming ASR emits partials; voice activity detection plus semantic endpointing decides turn end (silence alone cuts off slow speakers). Dialogue manager is an LLM with structured tools and a state machine for regulated flows: identity verification, disclosures, and payment steps are deterministic scripts the LLM cannot improvise. LLM streams tokens to streaming TTS sentence-by-sentence; first audio starts while later sentences generate. Barge-in: user speech during agent audio stops TTS immediately, ASR captures interruption, dialogue treats it as new turn with context of what was already said.
 
-## Deployment — AWS / Google Cloud / Azure
+Tool calls execute with timeouts and spoken fillers ("let me check that") only when latency requires; results are summarised for speech (short sentences, numbers read naturally, no markdown). Authentication: caller ID plus knowledge/OTP step-up before account actions; refund/write caps with human approval beyond. Escalation triggers: low ASR confidence repeatedly, sentiment/frustration signals, out-of-scope intent, user asks for human — transfer includes summary, transcript, auth state, and intent so the customer does not repeat themselves.
 
-| Layer | AWS | Google Cloud | Azure |
+Quality: call sampling with human review, intent-level containment and CSAT, ASR word-error rate by accent/language slice, latency percentiles per pipeline stage. Prompt/model changes canary by percentage of calls with automatic rollback on containment/CSAT/latency regression.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Cascaded ASR-LLM-TTS streaming (recommended) | Control, tools, languages, auditability | Latency engineering per stage |
+| Speech-to-speech native model | Natural prosody, lowest latency potential | Tool/state control, disclosure verbatim, debugging |
+| DTMF/IVR + human agents | Tiny volume, simple intents | Containment and CSAT at scale |
+
+Hybrid path: cascade now, speech-to-speech for small talk segments if evals prove control is retained.
+
+## Scaling and failure handling
+
+Session services stateless per call with state in fast store; media and inference scale by concurrent calls. ASR/TTS/LLM provider failure fails over to secondary with voice change acceptable, silence not. Peak overflow queues with callback offer rather than busy tone. A bad deploy rolls back by call-percentage flag; in-flight calls finish on old version. Carrier/trunk failure reroutes numbers to backup provider.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Telephony | Amazon Connect / SIP trunk partner | Telephony partner + GKE media | Azure Communication Services |
+| ASR/TTS | Transcribe/Polly or self-hosted GPU | Speech-to-Text/Text-to-Speech | Azure Speech |
+| LLM/tools | Bedrock + Lambda tools | Agent Platform (formerly Vertex AI) + Cloud Run | Azure OpenAI + Functions |
+| Recordings | S3 with Object Lock | GCS retention | Blob immutability |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Regional deployment near callers; media latency is physics, keep ASR/LLM/TTS in-region.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Batch pipeline stages; each adds seconds, conversation feels broken.
+- Silence-only endpointing cutting off elderly or hesitant speakers.
+- LLM improvising regulated disclosures or refund promises beyond cap.
+- Transfer without context; customer repeats everything, CSAT dies.
+- Measuring containment alone; agent that traps users "contains" and enrages.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Latency p95 is 1.6 s.** Stage breakdown first: endpointing wait, ASR final, LLM TTFT, TTS first chunk. Usually endpointing and non-streaming TTS; fix with semantic endpointing and sentence streaming.
+
+**ASR fails on a regional accent slice.** Slice WER monitoring finds it; add training/fine-tune data, language/accent model routing, and confirmation prompts for low-confidence entities like names/numbers.
+
+**User interrupts constantly.** Barge-in must stop audio within ~100 ms and treat interruption as turn; check echo cancellation so agent does not interrupt itself.
+
+**Refund fraud via voice agent.** Auth step-up, caps, velocity limits per account, anomaly detection on refund intents; voice is a channel, not a weaker policy.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Latency pipeline budget 25; dialogue/state/tool design 25; escalation and CSAT/containment balance 20; capacity/cost maths 15; compliance/recording 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"A fully streaming cascade: media gateway, streaming ASR with semantic endpointing, LLM dialogue with deterministic scripts for identity and disclosures, sentence-streamed TTS, and barge-in that stops audio instantly. The 800 ms budget is allocated per stage — 200 endpointing, 150 ASR, 300 LLM first token, 150 TTS — because any batch stage breaks conversation. Containment is measured with CSAT and transfer quality, humans receive summary plus auth state, and at a hypothetical 2,000 concurrent calls the fleet is sized by concurrency and latency, not tokens."

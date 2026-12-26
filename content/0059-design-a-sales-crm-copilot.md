@@ -5,83 +5,131 @@ order: 59
 ---
 # Design a Sales / CRM Copilot
 
-> Lens: AI PM, FDPM
+> Hypothetical teaching numbers for case 59; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a copilot for sales reps inside the CRM: account research, call preparation and summaries, follow-up drafts, pipeline risk signals, forecast assistance. Objective: rep time on admin/research down 40%, CRM data completeness up, forecast accuracy improved without reps gaming the system. Constraints: CRM data is incomplete and stale; emails/calls contain sensitive customer information; reps will not use tools that feel like surveillance; generated outreach must not spam or misrepresent.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design a Sales / CRM Copilot**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Scale? Assume 2,000 reps, 200k accounts, 20k calls/day recorded with consent, 100k emails/day.
+- CRM? Assume Salesforce-class CRM as system of record; copilot reads/writes via APIs with rep permissions.
+- Data sources? CRM, email/calendar (opt-in), call recordings, product usage, public web/company data.
+- Success metric? Admin time saved, meeting-to-opportunity conversion, forecast error, CRM field completeness.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Calls: 20k/day x 30 min = 10k hours audio/day; transcription at 20x realtime
+  = 500 GPU/CPU-hours/day batch, streaming summaries for live assist subset
+Summaries/drafts: 20k call summaries + 50k email drafts/day = 70k LLM calls
+  context per call summary: transcript 6k tokens -> 120M in tokens/day
+Account research: 10k briefs/day x retrieval over CRM+web (8k context)
+Pipeline signals: nightly scoring of 50k open opportunities, trivial compute,
+  hard part is label quality (won/lost reasons)
+Storage: transcripts 20k x 40 KB = 800 MB/day; recordings retained per consent
+Time saving: 2,000 reps x 1.5 hr admin/day x 40% = 1,200 hrs/day
+  (hypothetical value at $60/hr loaded = $72k/day)
+```
 
-## Structure
+Transcription and summarisation are batch economics; trust and CRM write-back quality decide adoption.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/copilot/account-brief {account_id, rep_id} -> brief with citations
+POST /v1/copilot/call-summary {call_id} -> summary, action_items[], crm_updates_proposed[]
+POST /v1/copilot/draft-email {opportunity_id, purpose, tone} -> draft (rep sends)
+GET  /v1/copilot/pipeline-risks?rep_id= -> at-risk opps with reasons
+POST /v1/copilot/crm-updates/{id}/apply {accepted_fields[]}  -- rep-approved writes
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+accounts(account_id, name, owner_rep, segment, last_activity_at, health_score)
+opportunities(opp_id, account_id, stage, amount, close_date, risk_score, risk_reasons JSONB)
+call_summaries(call_id, opp_id, summary_ref, action_items JSONB, consent_state)
+proposed_updates(update_id, rep_id, entity, field, old_value, new_value, source_ref, state)
+copilot_usage(rep_id, feature, accepted, edited, ts)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+CRM writes are proposed, never silent: rep approves field changes extracted from calls/emails, with source quote attached.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+Data layer syncs CRM objects, email/calendar metadata and content (rep opt-in, customer consent rules), call recordings/transcripts, product-usage signals, and licensed company data into a permission-scoped index: a rep's copilot sees only accounts they can access in CRM, enforced at retrieval. Entity resolution links emails/calls to accounts/opportunities with confidence; uncertain links ask the rep.
 
-## Scaling
+Features: pre-call brief (account history, open opps, recent emails/calls, usage signals, news) with citations to sources; live/post-call summary with action items and proposed CRM updates; follow-up email drafts grounded in call content, rep edits and sends from own mailbox; pipeline risk model combining stage age, activity recency, stakeholder engagement, usage trend, and call sentiment, with reason codes reps can dispute; forecast roll-up showing rep commit versus model estimate with variance explanation for managers.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Adoption design: copilot embedded where reps work (CRM sidebar, email client, calendar), one-click accept/edit, visible time saved, no manager surveillance views of individual prompt activity; aggregate adoption/quality metrics only. Outreach guardrails: no auto-send, suppression lists honoured, claims about product capabilities grounded in approved content library, personalisation from real account data not fabricated familiarity.
 
-## Deployment — AWS / Google Cloud / Azure
+Quality: summary accuracy sampled by reps/managers, CRM completeness before/after, forecast error by segment, draft acceptance/edit rate; model/prompt canary by rep cohort.
 
-| Layer | AWS | Google Cloud | Azure |
+## Diagram
+
+```text
+[CRM: system of record] --sync, rep permissions--> [Permission-scoped index]
+[Email/calendar opt-in] -------------------------->        ^
+[Calls + consent] -> [Transcription] -> [Summaries]        |
+[Product usage + company data] ----------------------------+
+                                                           |
+[Rep in CRM/email/calendar] -> [Copilot: briefs with citations,
+                                follow-up drafts (rep sends),
+                                pipeline risk + reason codes]
+                                                           |
+                          [Proposed CRM updates + source quote]
+                                                           |
+                                          rep approves --> [CRM write]
+[Managers] <- aggregate adoption/forecast variance only (no prompt view)
+```
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Embedded copilot, proposed CRM writes (recommended) | Adoption, data quality, trust | CRM too customised to integrate |
+| Standalone AI sales tool | Fast pilot | Another tab, data silo, permissions drift |
+| Fully autonomous SDR agent | High-volume outbound, low ACV | Enterprise trust, spam/misrepresentation risk |
+
+## Scaling and failure handling
+
+Batch transcription/summarisation queues with priority for same-day calls; brief generation cached per account with invalidation on new activity. CRM API rate limits respected via sync layer and bulk APIs; copilot degrades to read-only briefs if write APIs fail. Recording consent by region enforced before transcription; deletion propagates to transcripts/index.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Services | ECS/EKS | GKE/Cloud Run | AKS/Container Apps |
+| Transcription | Transcribe/self-hosted Whisper GPU | Speech-to-Text/self-hosted | Azure Speech/self-hosted |
+| LLM/retrieval | Bedrock + OpenSearch | Vertex AI + Vector Search | Azure OpenAI + AI Search |
+| CRM integration | Salesforce APIs via AppFlow/custom | Salesforce APIs custom | Salesforce/Dynamics APIs custom |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+CRM remains system of record; copilot index is a derived, rebuildable view.
+
+API check: CRM reads/writes go through Salesforce's versioned REST API resources, so pin an API version and track its release cycle rather than coding to an unversioned endpoint (Salesforce Developers, https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html).
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Silent CRM writes from call extraction; wrong close dates poison forecast and trust.
+- Surveillance framing: managers reading rep prompts kills adoption instantly.
+- Briefs citing web data without source/date; rep quotes stale funding news to customer.
+- Auto-sent outreach with fabricated personalisation.
+- Permissions by index copy drifting from CRM sharing rules.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Reps ignore pipeline risk flags.** Reason codes must be specific and disputable; measure flag precision against outcomes, tune thresholds per segment, show reps cases where flag helped.
+
+**Call summary invents a commitment.** Grounded extraction with source quotes for action items; low-confidence items marked; QA sampling and eval set from corrected summaries.
+
+**Forecast model and reps disagree.** Present both with variance drivers; manager review focuses on evidence (activity, stakeholders, usage), not forcing model number.
+
+**Customer asks for call data deletion.** Consent/deletion workflow removes recording, transcript, index entries, and derived summaries, with audit confirmation.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Adoption/trust design 25; permission-scoped data layer 20; proposed-write CRM quality 20; capacity/time-saving maths 15; forecast/risk explainability 20.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Embedded where reps work, permission-scoped to their CRM access, proposing rather than silently writing CRM updates with source quotes attached. Briefs cite sources, summaries extract action items with evidence, drafts are rep-sent, and pipeline risk flags carry disputable reason codes. At a hypothetical 2,000 reps, saving 40% of 1.5 admin hours a day is the headline, but adoption depends on the anti-surveillance stance: aggregate metrics for managers, individual control for reps."

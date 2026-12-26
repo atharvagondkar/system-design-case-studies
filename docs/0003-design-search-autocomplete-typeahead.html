@@ -116,74 +116,77 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-search-autocomplete-typeahead">Design Search Autocomplete (Typeahead)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Search Autocomplete (Typeahead)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
+<p>As a user types, after each keystroke (debounced ~50–100 ms, minimum 2–3 characters) return up to 10 completions ranked by popularity, personalised lightly (user's own past searches first), with typo tolerance for the last word. Freshness: trending queries (a breaking news term) should appear within ~5 minutes; the long-tail corpus can refresh daily.</p>
+<p>Out of scope: full search results, spell-correction of the submitted query, and voice input. Safety is in scope: completions must never suggest disallowed content, and a single user's private or rare query must never leak into another user's suggestions — that forces an aggregation threshold before a query enters the shared corpus.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 1B searches/day. Each search generates on average 4 prefix requests (typed characters after debounce and client-side caching of earlier prefixes). That is 4B autocomplete requests/day = 4B / 86,400 ≈ 46,000/s average, ~150,000/s peak.</p>
+<p>Corpus: distinct queries worth suggesting maybe 200M phrases after filtering (frequency ≥ threshold, e.g. ≥ 50 searches/day from distinct users). Storing each phrase (~30 B) with its top-10 completions precomputed per prefix is the key move: distinct prefixes of length 2–10 across 200M phrases might be ~500M, each holding 10 pointers — too much for RAM naively (500M × 10 × 8 B = 40 GB of pointers alone, before strings). Restrict precomputation to prefixes up to length ~6–8 and use a trie with top-k stored only at nodes near the root, falling back to subtree search for longer prefixes where branching is small.</p>
+<p>Update volume: query logs stream in at 1B/day ≈ 12,000/s; aggregating counts per query in a streaming job is cheap. Rebuilding the trie from aggregated counts is a batch job over 200M phrases — minutes to an hour on a modest cluster, done daily, with a small streaming overlay for trending terms.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/suggest?q=wea&amp;lang=en&amp;region=IN&amp;limit=10
+-&gt; {suggestions: [{text: "weather today", score: 0.93, type: "query"}, ...]}</code></pre>
+<pre><code>Trie node: children map, top_k: [(phrase_id, score)] (only depth &lt;= 8)
+Phrase table: phrase_id -&gt; text, global_count, last_seen, category flags
+User history: user_id -&gt; recent queries (separate store, merged at request time)
+Trending overlay: prefix -&gt; [(phrase, burst_score)] refreshed every minute</code></pre>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Query logs -&gt; Kafka -&gt; stream counts -&gt; daily trie snapshot -&gt; suggest
+Trending detector (5-min window) -------- overlay ------------^  servers
+Client keystroke -&gt; edge cache -&gt; suggest svc -&gt; trie (prefix shards)
+                                       + merge history/trending, filter
+                                       +-&gt; top 10 suggestions</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Query logs --&gt; Kafka --&gt; stream aggregator (counts, distinct-user estimate)
+                     --&gt; daily batch: filter, score, build trie snapshot
+                     --&gt; object storage --&gt; suggest servers load snapshot (atomic swap)
+Trending detector (5-min window vs baseline) --&gt; overlay pushed to suggest servers
+Client --keystroke--&gt; edge cache (popular prefixes) --&gt; suggest service
+                         |- trie lookup (in-memory, sharded by prefix)
+                         |- merge: user history + trending overlay
+                         |- safety filter --&gt; top 10</code></pre>
+<p>Suggest servers are stateless apart from the loaded snapshot; a new snapshot is loaded alongside the old and swapped atomically, so deploys and data refreshes never drop requests. Sharding by first 2–3 characters routes <code>wea</code> to one shard; popular prefixes (<code>a</code>, <code>the</code>, <code>how</code>) are replicated more heavily and also cached at the edge/CDN with a 60 s TTL, since their answers change slowly and they dominate volume.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Ranking.</strong> Score = weighted blend: log(global frequency), recency/trending boost, personalisation (user clicked this before), and context (region/language). Pure frequency makes suggestions stale and generic; pure recency lets spam in.</p>
+<p><strong>Trie vs inverted index.</strong> A trie gives O(prefix length) lookup and natural top-k precomputation. An n-gram/inverted index (like a search engine's) handles mid-phrase matching ("york" → "new york") and fuzzy matching better but is heavier per query.</p>
+<p><strong>Typo tolerance.</strong> Edit-distance-1 variants of the typed prefix explode combinatorially; instead, if exact prefix returns fewer than, say, 3 results, run a fuzzy lookup against a BK-tree or use a SymSpell-style deletion index over the vocabulary, then map corrected terms back to phrases. Only correct the last (incomplete) word, and rank fuzzy results below exact ones.</p>
+<p><strong>Privacy and safety.</strong> A query enters the shared corpus only after ≥ N distinct users (e.g. 50) searched it — preventing both personal-data leakage and one actor injecting a suggestion. Blocklists and a classifier filter disallowed completions at build time (cheaper and safer than per-request), with a runtime kill-list for fast takedown.</p>
+<p><strong>Client behaviour.</strong> Debounce, cancel in-flight requests when a new keystroke lands, cache prefix results in the client (backspacing should be instant and free), and render only if the response matches the current input — out-of-order responses showing stale suggestions is the classic visible bug.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>In-memory trie fleet</td><td>Latency-critical, huge QPS</td><td>Snapshot rebuild pipeline to operate</td></tr>
+<tr><td>Search engine (Elasticsearch completion suggester)</td><td>Small/medium scale, fuzzy needs</td><td>Cost and latency at 150k QPS; FST suggester limits</td></tr>
+<tr><td>Database prefix query (<code>LIKE 'wea%'</code>)</td><td>Prototype, &lt; 1k QPS</td><td>Collapses under keystroke volume; no ranking</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>10x QPS: edge caching absorbs popular prefixes (the head of the distribution is extremely concentrated — top 10k prefixes may be half of traffic); add suggest replicas per shard. Hot shard for prefix <code>a</code>: replicate and split by second character. Snapshot build failure: keep serving yesterday's trie — stale suggestions beat none. Trending overlay failure: degrade to static ranking.</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Suggest compute</td><td>ECS/EKS + ALB, CloudFront edge cache</td><td>GKE/Cloud Run + Cloud CDN</td><td>AKS/Container Apps + Front Door</td></tr>
+<tr><td>Log pipeline</td><td>Kinesis/MSK + EMR/Spark</td><td>Pub/Sub + Dataflow</td><td>Event Hubs + Databricks/Fabric</td></tr>
+<tr><td>Snapshot storage</td><td>S3</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
+<tr><td>User history</td><td>DynamoDB</td><td>Bigtable/Firestore</td><td>Cosmos DB</td></tr>
+<tr><td>Trending stream</td><td>Amazon Managed Service for Apache Flink / Flink on EMR</td><td>Dataflow streaming</td><td>Stream Analytics / Flink</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Querying the production search index per keystroke — 4x the search load for a feature that must be faster than search.</li>
+<li>Suggesting a query searched by one user to everyone (privacy leak, and how embarrassing suggestions happen).</li>
+<li>Ranking purely by all-time frequency, so nothing new ever surfaces.</li>
+<li>No client-side cancellation/caching, wasting most of the request budget.</li>
+<li>Forgetting languages/scripts: tokenisation, transliteration (Hinglish queries), and per-language tries.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0002-design-a-rate-limiter.html'>&larr; Design a Rate Limiter</a><a class='next' href='0004-design-a-notification-system.html'>Design a Notification System &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>How fresh can a breaking-news term be?</strong> The trending overlay compares last-5-minutes count vs baseline; a burst score crossing threshold injects it within ~1–2 minutes, still subject to the distinct-user floor lowered for verified-news entities.</p>
+<p><strong>Personalisation without slowing the hot path?</strong> Fetch user history in parallel with trie lookup (or cache it at the edge session), merge client-side or in the suggest service with a 5 ms budget; on timeout, return global results.</p>
+<p><strong>How do you measure quality?</strong> Suggestion CTR, keystrokes saved, and downstream search success; A/B test ranking weights, watching for filter-bubble effects where suggestions narrow what people search.</p>
+<p><strong>What if QPS doubles overnight?</strong> Edge cache hit-rate rises with concentration; autoscale suggest replicas; shed load by raising minimum prefix length from 2 to 3 characters (cuts requests sharply) before dropping the feature.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements and latency budget (15), capacity maths incl. 4x keystroke multiplier (20), trie design and top-k precomputation (25), ranking/freshness/privacy (20), client behaviour (10), failure degradation (10).</p>
+<p>Closing: "Autocomplete is 150k tiny lookups a second that must answer in under 20 ms, so I precompute: query logs are aggregated offline into a filtered, safety-checked trie with top-10 completions stored at shallow nodes, served from memory by stateless replicas sharded on prefix, with popular prefixes cached at the edge. A streaming trending overlay gives five-minute freshness, personal history merges at request time, and no query enters the shared corpus until fifty distinct users have searched it.</p></article><nav class='pager'><a href='0002-design-a-rate-limiter.html'>&larr; Design a Rate Limiter</a><a class='next' href='0004-design-a-notification-system.html'>Design a Notification System &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

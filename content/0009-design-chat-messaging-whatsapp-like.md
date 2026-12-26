@@ -5,83 +5,115 @@ order: 9
 ---
 # Design Chat / Messaging (WhatsApp-like)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+1:1 and group chat (up to 1,024 members), text/media/voice notes, delivery + read receipts, typing/presence, offline delivery, multi-device sync, end-to-end encryption (E2EE) for message content. Ordering within a conversation must be consistent for all participants; duplicates must not display twice. Out of scope: voice/video calls (separate media plane), channels/broadcast (pub/sub case).
 
-## Prompt
+Targets: send-to-delivered p95 < 500 ms when recipient online; message loss effectively zero once server acknowledges; presence may be stale by seconds. Availability over consistency for presence/typing; durability over latency for message storage.
 
-You are the system design lead facing this situation: **Design Chat / Messaging (WhatsApp-like)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 2B users, 500M DAU, 100B messages/day. Average 100B/86,400 ≈ 1.16M msg/s; peak ~3M/s. Average message 100 B text; with metadata/indexing ~500 B stored per recipient-copy. If stored once per conversation plus per-user inbox pointers: 100B × 500 B = 50 TB/day before replication; ×3 replication = 150 TB/day. Retention drives fleet size, so messages are deleted from servers after delivery to all devices where product policy allows (E2EE systems minimise server retention), keeping undelivered + recent sync window (e.g. 30 days) hot.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Connections: 500M DAU, ~200M concurrent sockets at peak. One server holds ~500k–1M idle WebSocket connections with tuned buffers (each ~10 KB state → 5–10 GB RAM per million). Fleet: 200M/750k ≈ 270 gateway servers minimum; provision ~600 across regions for headroom and AZ loss. Media: 10B media messages/day × 300 KB average = 3 PB/day upload — direct-to-object-storage with CDN download, never through chat servers; dedupe by content hash (forwarded videos stored once).
 
-## Structure
+Group fan-out: average group 10 members; a 1,024-member group message = 1,023 deliveries. Write amplification is the hidden cost: 100B messages × average 3 recipients ≈ 300B delivery operations/day.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```text
+WS: send {conv_id, client_msg_id, ciphertext, type} -> ack {server_msg_id, seq}
+WS push: {conv_id, seq, sender, ciphertext, ts}; receipts {conv_id, seq, state}
+REST: POST /groups, GET /conversations/{id}/messages?before_seq&limit (sync)
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+messages(conv_id, seq, msg_id, sender_id, ciphertext, ts, PRIMARY KEY(conv_id, seq))
+inbox(user_id, conv_id, last_seq, unread_count)       -- per-user conversation list
+devices(user_id, device_id, push_token, identity_key)  -- E2EE keys, per device
+group_members(group_id, user_id, role, joined_seq)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+`client_msg_id` (UUID from sender) makes sends idempotent; `seq` is a per-conversation sequence assigned by the server shard owning the conversation, giving total order per conversation without global ordering.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Client --WSS--> connection gateway (socket, auth, heartbeat)
+  -> chat svc (shard by conv): assign seq -> persist -> ack sender
+  -> fan-out: online? recipient gateway : store + push notify
+Media -> presigned upload -> object store/CDN (key+hash in message)
+Presence/typing -> ephemeral pub/sub (never persisted)
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Client --WSS--> connection gateway (holds socket, auth, heartbeat)
+   -> chat service (sharded by conv_id): assign seq, persist, ack sender
+   -> fan-out: recipient online? push via their gateway : store + push notification
+Media: client -> presigned upload -> object store/CDN; message carries media key+hash
+Presence/typing: ephemeral pub/sub, never persisted
+```
+
+Gateways are stateful only in sockets; a routing table (Redis) maps user_id → gateway node(s). Chat service shards by conversation so sequencing is single-writer per conversation. Persistence before ack: sender's single tick means "stored durably", double tick means "delivered to recipient device", blue means read — receipt semantics users actually understand.
+
+## Deep dives
+
+**E2EE (Signal-style).** Each device has identity + prekeys published to server; sender establishes session (X3DH) and ratchets keys per message (Double Ratchet), so server stores only ciphertext and cannot read content — which also means server-side search, spam content scanning, and message recovery are impossible by design; search is on-device, abuse handling relies on user reports with voluntarily forwarded plaintext. Group E2EE: sender-keys (one symmetric key per sender per group, distributed via pairwise channels) to avoid encrypting 1,023 copies. Multi-device: each device is its own endpoint; sender encrypts per recipient device or syncs via encrypted device-to-device channel.
+
+**Offline and sync.** Undelivered messages queue per device; on reconnect, client sends last-seen seq per conversation, server streams the gap. Push notifications (APNs/FCM) carry no content (or encrypted payload) — just "wake and sync" — because push providers are not trusted with plaintext and delivery is best-effort. Ordering edge: messages arriving while syncing must interleave by seq, handled by client buffering until gap fills.
+
+**Presence/typing at scale.** Presence is write-heavy and low-value when exact: heartbeat every 30 s from 200M clients = 6.7M updates/s if naively stored. Instead, gateway knows socket liveness; "online" is computed from connection table on demand, "last seen" updated at disconnect (one write), typing indicators are ephemeral pub/sub to conversation participants only, dropped under load. Privacy controls (hide last seen) enforced at read.
+
+**Hot groups and abuse.** A 1,024-member active group: fan-out 1k deliveries/message; shard fan-out workers, batch receipts (read receipts in large groups are aggregated or disabled — 1,023 blue ticks per message is receipt spam). Spam: rate limits per account/device, new-account sending caps, block/report flows, phone-number reputation; E2EE limits content-based detection, so metadata signals carry the load.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Server-stored plaintext (Slack-like) | Search, compliance, recovery | Privacy; breach impact |
+| E2EE (chosen) | Consumer trust, minimal retention | No server search/recovery; multi-device complexity |
+| Federated (Matrix/XMPP) | Openness, no single operator | Abuse control, consistent UX, scale ops |
+
+## Scaling and failure handling
+
+10x messages: shard chat service by conv_id (already), gateways scale by connections. Gateway death: clients reconnect with jittered backoff to another node; messages in flight are re-synced by seq, duplicates deduped by msg_id. Storage shard failure: replicas with synchronous ack for message writes (durability promise), async for receipts. Regional failure: conversations homed in a region fail over with data replication; accept minutes of send delay rather than split-brain sequencing.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Gateways/chat | EKS + NLB | GKE + Cloud LB | AKS + Front Door |
+| Message store | DynamoDB / Cassandra on EC2 | Bigtable | Cosmos DB |
+| Media | S3 + CloudFront | Cloud Storage + CDN | Blob + Front Door |
+| Routing/presence | ElastiCache Redis | Memorystore | Azure Managed Redis |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Global message ordering (unneeded, unscalable); order per conversation only.
+- Acking before durable storage; losing acknowledged messages.
+- Presence writes per heartbeat into a database.
+- Read receipts fan-out in huge groups.
+- Push notifications containing plaintext in an E2EE product.
+- No idempotency key: retry on flaky network double-sends.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Message editing/deletion?** New event referencing original msg_id, fanned out like a message; "delete for everyone" is time-boxed and best-effort on recipient devices — say so honestly.
 
-## Rubric
+**Disappearing messages?** TTL metadata in ciphertext envelope; clients delete, server deletes undelivered after TTL. Screenshots remain possible; it is hygiene, not security.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Backup/restore with E2EE?** Client-encrypted backup to cloud storage with user-held key/password-derived key; server cannot restore for you — the support cost of E2EE.
 
-## 60-90 second closing
+**How do you shard groups vs 1:1 uniformly?** Both are conversations with member lists; 1:1 is a group of two with special UX. One code path.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Exactly-once delivery?** Impossible end-to-end; at-least-once transport + idempotent dedupe by msg_id + seq gives effectively-once display.
+
+## Rubric and closing
+
+Rubric: requirements/receipt semantics (15), capacity — messages, sockets, fan-out (25), sequencing/idempotency (20), E2EE and its consequences (20), presence/offline sync (10), failure handling (10).
+
+Closing: "Conversations are sharded so each has a single sequencer; senders get an ack only after durable storage, and delivery/read ticks map to real device events. Gateways hold 200M sockets and route via a Redis table, media bypasses chat servers entirely, and presence is derived from live sockets instead of heartbeat writes. Content is end-to-end encrypted with per-device keys and sender-keys for groups, which buys privacy at the honest cost of server search and recovery. Duplicates are absorbed by client message ids, so the user sees effectively-once, in-order chat."

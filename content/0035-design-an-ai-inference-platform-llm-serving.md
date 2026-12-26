@@ -5,83 +5,120 @@ order: 35
 ---
 # Design an AI Inference Platform (LLM Serving)
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 35; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a multi-tenant platform serving several LLMs (chat, embeddings, rerankers) to internal product teams, with quotas, cost attribution, and SLOs per tenant. Objective: p95 time-to-first-token under 800 ms for interactive traffic, predictable cost per million tokens, no tenant able to starve others. Constraints: GPUs are scarce and expensive; models range from 8B to 70B parameters; some tenants need data residency; batch jobs must not hurt interactive latency.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design an AI Inference Platform (LLM Serving)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Traffic shape? Assume 30M requests/day, average 800 input and 300 output tokens, peak 3x average.
+- Model mix? Assume one 70B flagship, two 8B specialists, embedding and reranker models on CPU/small GPU.
+- Tenancy and isolation? 40 internal teams, per-team quota and billing, two regulated tenants pinned to a region.
+- Latency classes? Interactive streaming, nearline, and offline batch with separate queues.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Tokens/day: 30M x 1,100 = 33B tokens/day; output tokens 30M x 300 = 9B/day
+Peak output rate: 9B / 86,400 x 3 (peak factor) = ~312k output tokens/s
+70B model on H100-class GPU, continuous batching: ~2,500 output tok/s/GPU at
+  interactive latency -> flagship share 40% of tokens -> ~50 GPUs peak, ~90 with
+  headroom, redundancy, and residency pinning
+8B model: ~12k output tok/s/GPU -> specialist share 45% -> ~12 GPUs
+KV cache/token (70B GQA: 80 layers, 8 KV heads, head dim 128, fp16):
+  2 (K+V) x 80 x 8 x 128 x 2 bytes = ~328 KB/token (not hidden-size MHA)
+  1,100 tokens = ~360 MB/request; 40 concurrent = ~14 GB KV;
+  200k-context request = ~66 GB -> paged KV, prefix sharing, admission
+```
 
-## Structure
+KV cache, not FLOPs, is usually the binding constraint at long context; capacity plans that count only tokens/s overpromise concurrency.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/chat/completions {model, messages[], stream, max_tokens, tenant_key,
+                           priority, idempotency_key} -> SSE token stream
+POST /v1/embeddings       {model, inputs[]} -> {vectors[], usage}
+GET  /v1/usage?tenant=&window=      -> tokens, cost, latency percentiles
+POST /v1/models/{id}/deploy         {weights_ref, replicas, canary_pct}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+tenants(tenant_id, quota_tok_per_min, monthly_budget, allowed_models, region_pin)
+requests(request_id, tenant_id, model, in_tokens, out_tokens, ttft_ms, total_ms, status, ts)
+deployments(model_id, version, weights_ref, quantisation, replicas, state)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Usage records are written asynchronously from the serving path; billing must never add latency to token generation.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Client -> gateway (auth, token quota, routing by model tier)
+  -> model pools: continuous batching + paged KV cache
+     |- flagship 70B pool (prefix cache, speculative decoding)
+     |- 8B specialist pool      |- batch pool (spot, preemptible)
+Admission control on KV occupancy -> 429 + retry-after when full
+Per-request TTFT/token/cost records -> billing + capacity planning
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Gateway handles auth, tenant quota (token-bucket per tenant per model), request validation, and routing to a model pool. Each pool runs an inference engine with continuous batching and paged attention (vLLM/TensorRT-LLM class): requests join the running batch at each decode step instead of waiting for a fixed batch to finish, which is what makes GPU utilisation and latency compatible. Prefix caching reuses KV for shared system prompts — with a 600-token shared prompt across tenants of the same product, prefill cost drops sharply. Speculative decoding with a small draft model is enabled where acceptance rates justify it, measured per model pair.
 
-## Deployment — AWS / Google Cloud / Azure
+Scheduling separates latency classes: interactive requests preempt batch; batch runs on spare capacity and spot GPUs with checkpointed progress. Admission control rejects or queues when KV cache occupancy exceeds a threshold, returning 429 with retry-after rather than letting TTFT collapse for everyone. Autoscaling signals are queue depth and KV occupancy, not CPU; scale-up is slow (model load minutes), so keep warm headroom for the flagship and pre-warm before known launches. Model rollout is canary by tenant percentage with automatic rollback on error rate, TTFT, or output-quality smoke tests. Embeddings and rerankers run on separate cheaper pools so a chat spike cannot starve retrieval.
 
-| Layer | AWS | Google Cloud | Azure |
+Observability per request: TTFT, inter-token latency, tokens, cache hit, queue wait, tenant, model version. Cost attribution multiplies GPU-seconds by pool rate and allocates by tokens, published daily so teams see the price of a prompt change.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Self-hosted pools + gateway (recommended at this scale) | 33B tokens/day, residency, custom models | Utilisation low; GPU ops burden |
+| Managed APIs only | Spiky/low volume, fastest launch | Unit cost, data residency, rate-limit dependence |
+| Hybrid: self-host base load, burst to API | Peak factor high, flagship demand uncertain | Two quality/latency profiles to eval and support |
+
+Break-even rule of thumb: self-hosting wins when sustained utilisation exceeds roughly 40-50% of provisioned GPUs; below that, API pricing usually beats idle hardware.
+
+## Scaling and failure handling
+
+GPU node failure drains its requests; streaming clients get a resumable error with request_id, not a silent hang. Region loss: regulated tenants fail closed in-region, others reroute with quota protection so the surviving region is not stampeded. Hot model version: canary metrics gate promotion. Long-context abuse: per-tenant max context and token quotas, priced so 100k-token prompts are a deliberate purchase.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| GPU serving | EKS + EC2 GPU / SageMaker | GKE + A3/H100, Agent Platform (formerly Vertex AI) | AKS + ND-series, Azure ML |
+| Gateway/quotas | API Gateway + custom | Apigee / custom on GKE | APIM + custom |
+| Weights storage | S3 | GCS | Blob |
+| Metrics/billing | CloudWatch + Athena | Cloud Monitoring + BigQuery | Azure Monitor + Cost Mgmt |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Reserve capacity for base load (savings plans/committed use), spot for batch; GPU quota per region is a procurement task, not an afterthought.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Capacity planning on tokens/s while ignoring KV cache memory per concurrent request.
+- Fixed batching: either latency or utilisation dies; continuous batching is the point.
+- Autoscaling on CPU for GPU pools, or expecting scale-up in seconds when model load takes minutes.
+- One queue for interactive and batch; a backfill job becomes a latency incident.
+- No per-tenant quotas, so one team's retry storm becomes everyone's outage.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**TTFT p95 doubles after a deploy.** Compare canary versus control on queue wait, prefill time, and KV occupancy separately; usual causes are lost prefix-cache hits from a prompt change or a quantisation/config regression. Roll back first, diagnose second.
+
+**A tenant wants 200k context.** Price it: KV memory per request limits concurrency, so offer a dedicated long-context pool with its own quota and rate; suggest retrieval/chunking if the use case allows.
+
+**How do you cut cost 30%?** Raise utilisation via batch backfill, route easy requests to the 8B model with a classifier, quantise flagship weights (FP8) after eval, and expand prefix caching. Verify quality on eval sets per change.
+
+**GPU supply is cut 20% next quarter.** Protect interactive SLO, shed batch to APIs, tighten quotas by tenant priority, accelerate small-model routing; communicate token budgets before the cut lands.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Token/KV capacity maths 25; batching and scheduling design 25; tenancy, quotas, cost attribution 20; rollout and failure handling 15; build-versus-buy economics 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"A gateway enforcing per-tenant token quotas in front of model pools running continuous batching with paged KV cache, prefix sharing, and admission control based on KV occupancy — because at a hypothetical 33B tokens a day, memory, not FLOPs, limits concurrency. Interactive and batch traffic are separate classes, batch backfills spare and spot capacity, and every request emits TTFT, token, and cost records so teams see what their prompts cost. Self-host the base load, burst to managed APIs, and canary every model version with automatic rollback."

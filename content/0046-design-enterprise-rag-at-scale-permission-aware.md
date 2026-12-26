@@ -5,83 +5,117 @@ order: 46
 ---
 # Design Enterprise RAG at Scale (Permission-Aware)
 
-> Lens: AI PM, AI Engineer
+> Hypothetical teaching numbers for case 46; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design RAG over a company's documents (wiki, tickets, code, CRM notes, file shares) where every answer respects the asker's permissions and cites sources. Objective: answer accuracy measured on a labelled set, zero permission leaks, p95 answer start under 2 s. Constraints: ACLs live in source systems and change (people leave teams); documents include stale and contradictory versions; some sources are sensitive (HR, legal) with narrow audiences; users trust citations, so a wrong citation is worse than no answer.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design Enterprise RAG at Scale (Permission-Aware)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Corpus/users? Assume 5M documents, 30M chunks, 50k employees, 200k queries/day.
+- Sources and ACL model? Assume 12 connectors, group-based ACLs synced from IdP and source systems.
+- Freshness? Assume changes searchable in 15 minutes; permission revocation effective in 15 minutes.
+- Answer policy? Assume cite or refuse: no citation, no factual claim.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Chunks: 30M; vectors int8 1,024 dims = 30 GB; BM25 index ~120 GB; replicas x2
+Queries: 200k/day, peak ~15/s; retrieval top-100 hybrid, rerank to 8 passages
+  context per answer: 8 x 500 tokens = 4k tokens in, 500 out
+  LLM load peak: 15/s x 500 out over 10 s = 750 output tok/s (small)
+Embedding updates: 100k docs/day changed x 6 chunks = 600k embeddings/day
+ACL sync: 50k users x avg 40 groups = 2M memberships; group changes
+  ~5k/day must propagate to index filters within 15 min
+Eval set: 1,000 labelled Q/A with expected sources, refreshed quarterly
+```
 
-## Structure
+Throughput is modest; permission correctness and answer trust are the scale problems. ACL propagation lag is a security SLO, not a data-pipeline detail.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/ask {question, user_token, filters?} 
+  -> {answer, citations:[{doc_id, chunk_id, title, url, snippet}], refused?, trace_id}
+POST /v1/feedback {trace_id, rating, comment}
+GET  /v1/admin/coverage -> docs indexed by source, ACL sync lag, stale sources
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+documents(doc_id, source, title, url, version, updated_at, acl_groups[], sensitivity)
+chunks(chunk_id, doc_id, ordinal, text_ref, embedding_ref, acl_hash, valid_from, valid_to)
+acl_memberships(user_id, group_id, source, synced_at)
+query_traces(trace_id, user_id, question_hash, cited_chunk_ids, model, latency_ms, feedback)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Chunks carry acl_hash of their group set; query filter is membership intersection computed from the user's groups at query time, so revocation works without reindexing every chunk.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Connectors -> docs + ACLs (incremental; revocations = priority lane)
+  -> chunk/embed -> index segments with ACL metadata
+User -> IdP auth -> group resolution -> hybrid retrieval
+  (BM25+vector, ACL pre-filter in index) -> rerank -> context
+  -> LLM answer with per-claim citations -> verifier -> user
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Connectors per source pull documents and ACLs incrementally (change feeds/webhooks where available, polling with watermarks otherwise), normalise to a common document model, chunk structure-aware (headings, tables, ticket threads kept coherent), embed, and publish into index segments with ACL metadata. Deletions and ACL narrowing are tombstones with priority lane: a permission revocation jumps the ingestion queue ahead of new content.
 
-## Deployment — AWS / Google Cloud / Azure
+Query path: authenticate via IdP, resolve user's groups (cached minutes, invalidated on directory change events), hybrid retrieval (BM25 + vector) with ACL pre-filter inside the index, rerank, then context assembly with source diversity and recency weighting. Generation prompt requires citations per claim using chunk ids; a post-generation verifier checks each cited snippet supports the claim (entailment check with a small model plus exact-quote matching), and unsupported claims are removed or the answer is refused with a "not found in your accessible sources" response that does not reveal restricted documents exist.
 
-| Layer | AWS | Google Cloud | Azure |
+Contradictions and staleness: prefer newer authoritative sources by source-rank config; when top passages conflict, answer surfaces both with dates instead of silently picking one. Sensitive sources (HR/legal) are separate collections with stricter logging: queries against them are audit-logged, answers never cached across users. Answer cache key includes ACL hash, so cached answers cannot leak across permission sets.
+
+Quality loop: feedback and refusal analysis feed eval set growth; per-source coverage and freshness dashboards; weekly sampled human review of answers with citations.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Central index, ACL pre-filter (recommended) | Latency, consistent ranking, audit | Connector/ACL sync engineering |
+| Query-time federation to source search APIs | ACLs always live, no data copy | Ranking inconsistency, latency, source API limits |
+| Per-department siloed assistants | Fast pilots, narrow scope | Cross-department questions, duplicated ops |
+
+## Scaling and failure handling
+
+Index sharded by source/collection with replicas; connector failure shows stale-source banner in admin and down-ranks that source rather than answering from silently old data. ACL sync outage: fail closed for sensitive collections, serve others with last-known groups and alarm — decide per sensitivity in advance. LLM outage: return retrieved passages with citations as a search-results fallback. Permission leak incident: kill switch per collection, trace audit of who received what, root-cause in connector or filter before re-enabling.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Connectors/ingestion | ECS + SQS, Bedrock Managed Knowledge Base connectors where fit | GKE + Pub/Sub | AKS + Service Bus, AI Search indexers |
+| Index | OpenSearch | Agent Search (formerly Vertex AI Search) / custom | Azure AI Search |
+| LLM | Bedrock / self-hosted | Agent Platform (formerly Vertex AI) / Gemini | Azure OpenAI |
+| Identity | IAM Identity Center + IdP | Google Workspace/IdP federation | Entra ID |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Identity integration quality (group sync, conditional access) often decides the cloud more than model choice.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Post-filtering results by ACL: leaks counts, starves recall, and one bug exposes titles.
+- Caching answers without ACL in the key.
+- Citations generated by the LLM without verification; fabricated references destroy trust.
+- "No results" responses that confirm a restricted document exists.
+- Ingesting content fast but ACL changes slowly; revocation lag is the breach window.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Employee leaves a sensitive project; when do answers stop citing its docs?** Group removal propagates via directory event to query-time membership within minutes; chunks unchanged because filtering uses current groups. Verify with an access test in the eval suite.
+
+**Two wiki pages contradict on policy.** Source-rank and recency decide presentation; answer cites both, flags conflict, and routes feedback to content owners. Silently choosing is how wrong policy gets followed.
+
+**Accuracy is 70% on eval set; leadership wants 90%.** Error-analyse first: retrieval misses, chunking, stale docs, or generation. Usually retrieval recall and source coverage dominate; fix connectors/chunking before swapping LLMs.
+
+**Legal asks what an answer was based on last March.** Query traces store cited chunk ids and document versions; chunks are versioned with valid_from/to so historical answers are reproducible.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Permission architecture 30; retrieval and citation verification 25; freshness/ACL propagation 20; eval and quality loop 15; capacity realism 10.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Connectors ingest content and ACLs together, chunks carry permission metadata, and retrieval pre-filters by the asker's current groups inside the index — so revocation takes effect in minutes without reindexing. Answers cite chunk ids that a verifier checks against the claim, unsupported claims are cut, and refusals never reveal restricted documents. At a hypothetical 30M chunks and 200k queries a day, throughput is easy; permission correctness, citation trust, and a labelled eval set with weekly human review are the product."

@@ -116,74 +116,93 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-food-delivery-doordash-swiggy-like">Design Food Delivery (DoorDash / Swiggy-like)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Food Delivery (DoorDash / Swiggy-like)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Customers browse restaurants near them, order with customisations, pay, track order live; restaurants accept/prepare; delivery partners are assigned, navigate pickup→drop, complete with OTP/photo proof. Pricing: item prices, delivery fee by distance, surge/rain fees, offers. Cancellations/refunds by stage. Out of scope: restaurant POS depth, fleet vehicle routing optimisation beyond assignment heuristics.</p>
+<p>Targets: order placement correct (no paid order lost), assignment within ~1 min of restaurant acceptance, live tracking updates every 5–10 s, ETA honest within minutes. Peak: lunch/dinner spikes 5x average, rain events spike demand while supply drops.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 5M orders/day in a large market: average 58/s, peak 500/s orders. Browsing: 50M sessions/day, restaurant list queries 200M/day ≈ 2,300/s average, 15k/s peak — geo + menu caching problem. Location pings: 500k active riders × ping every 5 s = 100k writes/s of tiny updates; store latest location in memory/Redis (500k × 100 B = 50 MB) and sampled history for analytics — never write every ping to relational DB.</p>
+<p>Assignment: each order considers riders within ~3 km; in dense zones 500 candidate riders, scoring each (distance to restaurant, current load, direction) at 500 orders/s peak = 250k scores/s — trivial compute if candidate retrieval is geo-indexed (geohash cells), expensive if scanning all riders. Menus: 500k restaurants × 200 items = 100M items; menu reads cacheable, price/availability changes stream in.</p>
+<p>Tracking fan-out: each active order has customer (+restaurant) watching; 500k concurrent orders × update/5 s = 100k pushes/s — pub/sub gateway tier, coalesced.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/restaurants?lat&amp;lng&amp;filters -&gt; list with ETA, fee, rating, offers
+GET /v1/restaurants/{id}/menu
+POST /v1/orders {restaurant_id, items, address, payment, idempotency_key}
+GET /v1/orders/{id} + WS tracking {status, rider_location, eta}
+Rider app: POST /v1/rider/location; POST /v1/tasks/{id}/accept|picked|delivered
+Restaurant: POST /v1/orders/{id}/accept {prep_time} | reject</code></pre>
+<pre><code>restaurants(id, geo, open_hours, prep_time_avg, rating, commission_tier)
+menu_items(id, restaurant_id, name, price_minor, available, customisation_groups)
+orders(id, user_id, restaurant_id, status, totals, address_geo, eta, idempotency_key)
+order_items(order_id, item_id, qty, price_snapshot, customisations)
+riders(id, status, current_geo, vehicle, rating); assignments(order_id, rider_id, state)
+payments/refunds linked to order; offers/coupons with usage counters</code></pre>
+<p>Order status machine: placed → accepted → preparing → rider_assigned → picked_up → delivered; cancelled/refunded branches with stage rules.</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Customer app -&gt; API: discovery (geo index + menu cache), order service, payments
+Order placed -&gt; restaurant notification (app/POS) -&gt; accept + prep time
+Dispatch service: candidate riders (geo cells) -&gt; scoring -&gt; offer to rider (timeout)
+   -&gt; accept -&gt; assignment; decline/timeout -&gt; next candidate / batching pool
+Rider location stream -&gt; Redis latest + tracking pub/sub -&gt; customer/restaurant
+ETA service: prep estimate + travel time (maps/traffic) -&gt; quoted &amp; live ETA
+Events -&gt; analytics, fraud, rider earnings, restaurant settlements</code></pre>
+<p>Dispatch timing: assign rider so arrival at restaurant ≈ food ready time — too early wastes rider, too late food cools. Dispatch may trigger before acceptance for predicted prep, with cancellation cost accounted.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Customer app] -&gt; [Discovery: geo index + menu cache] -&gt; [Order svc]
+                                                              | idempotent
+[Rider app: GPS/5 s] -&gt; [Redis latest location]               v
+        ^                        |                   [Restaurant accept/prep]
+        |                        v                            |
+        +---- offer/accept -- [Dispatch: score ~3 km riders] &lt;-+
+                                 | batching cap, fairness
+                                 v
+                          [Assignment] -&gt; [Pickup -&gt; drop, OTP proof]
+[ETA svc: prep model + live traffic] -&gt; quoted/live ETA to customer
+[Payments/refunds/settlements] &lt;- order events -&gt; [Fraud + analytics]</code></pre>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Dispatch/assignment.</strong> Greedy nearest-rider fails systemically (steals rider needed for next order, ignores direction/batch). Score = pickup ETA + drop ETA + load penalty + batching bonus (second order same restaurant/route) − fairness terms (rider idle time, earnings balance). Offer model: sequential offers with 15–30 s timeout vs broadcast-first-accept (faster, cherry-picking, unfair). Batching/stacking orders improves rider utilisation and fee economics but risks food quality/lateness — cap stack by added delay per order (e.g. ≤ 8 min). Reassignment when rider stalls/cancels; surge incentives to pull supply into deficit zones.</p>
+<p><strong>ETA and prep prediction.</strong> Quoted ETA = prep prediction (restaurant historical by load/time/items, updated by accept-time prep quote) + rider travel (routing engine with live traffic) + buffer. Live ETA recomputed on events (accepted, picked) and rider movement. Honest ETAs with ranges beat optimistic precision; measure ETA error by stage to fix the worst predictor.</p>
+<p><strong>Discovery ranking.</strong> Geo-filtered (delivery radius/feasibility), ranked by rating, ETA, fee, offers, personalisation, and restaurant reliability (acceptance rate, prep accuracy). Closed/busy restaurants demoted or paused (kitchen capacity throttling: restaurant can pause orders; system auto-throttles when prep times blow out). Menu availability/price sync from POS; order revalidation at placement against current menu.</p>
+<p><strong>Payments, refunds, settlements.</strong> Prepaid + cash-on-delivery (rider cash reconciliation), refunds by cancellation stage (before accept full; after prep partial/none per policy), rider earnings per task with incentives, restaurant settlement cycles net of commission. Idempotency on order placement and payment; duplicate order from retry is a classic — dedupe key + cart fingerprint window.</p>
+<p><strong>Fraud and abuse.</strong> Fake orders/COD abuse (address/device velocity), rider GPS spoofing (impossible movement, emulator signals), restaurant fake-order collusion for offers, coupon abuse (account farming). Risk checks at order placement; earnings holds for anomalous patterns with appeal path.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Own rider fleet dispatch (chosen)</td><td>Control, tracking, utilisation</td><td>Fleet ops cost, supply management</td></tr>
+<tr><td>Restaurant self-delivery marketplace</td><td>Asset-light, suburbs</td><td>Tracking/ETA quality, accountability</td></tr>
+<tr><td>Aggregator + 3PL delivery</td><td>Fast launch</td><td>Margin, experience control</td></tr>
+<tr><td>Scheduled/pre-order focus</td><td>Predictable demand</td><td>Impulse market missed</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Dinner peak + rain: demand surge pricing/fees, rider incentives, order throttling per zone/restaurant, honest ETAs lengthen rather than accepting orders that will fail. Dispatch service degradation: fallback greedy nearest assignment. Location pipeline lag: tracking shows last known with timestamp. Payment provider failure: COD fallback where viable, orders held pre-acceptance. City-level isolation: geo-sharded services so one metro incident does not cascade.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Compute</td><td>EKS + ALB</td><td>GKE + Cloud LB</td><td>AKS + Front Door</td></tr>
+<tr><td>Geo/discovery</td><td>OpenSearch + ElastiCache</td><td>Vertex AI Search + Memorystore</td><td>Azure AI Search + Managed Redis</td></tr>
+<tr><td>Orders DB</td><td>Aurora PostgreSQL sharded</td><td>AlloyDB/Spanner</td><td>Azure SQL/Cosmos DB</td></tr>
+<tr><td>Location/tracking</td><td>ElastiCache + MSK + WebSocket gateways</td><td>Memorystore + Pub/Sub</td><td>Azure Managed Redis + Event Hubs + SignalR</td></tr>
+<tr><td>Maps/ETA</td><td>Amazon Location Service</td><td>Google Maps Platform</td><td>Azure Maps</td></tr>
+</tbody></table></div>
+<p>Service check: the AWS mapping row uses Amazon Location Service, whose current developer guide is at https://docs.aws.amazon.com/location/ ; routing/ETA quotas and traffic coverage there decide whether it can replace a dedicated maps provider per city.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Nearest-rider greedy dispatch with no batching/fairness.</li>
+<li>Every GPS ping written to relational DB.</li>
+<li>ETA = distance/speed ignoring prep and traffic.</li>
+<li>Accepting orders beyond kitchen/rider capacity, then failing late.</li>
+<li>No idempotency: double orders, double charges.</li>
+<li>Menu price trusted from client cart at checkout.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0022-design-a-stock-price-ticker-market-data-feed.html'>&larr; Design a Stock Price Ticker / Market Data Feed</a><a class='next' href='0024-design-ride-hailing-uber-like.html'>Design Ride-Hailing (Uber-like) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Grocery/quick commerce variant?</strong> Dark-store inventory, pick/pack stage, smaller radius, slot capacity; dispatch similar, inventory exactness harder.</p>
+<p><strong>Scheduled orders?</strong> Future dispatch pool, prep triggered by ETA back-calculation, rider pre-assignment window.</p>
+<p><strong>Rider earnings fairness?</strong> Minimum per-hour guarantees in some markets, transparent per-task breakup, idle-time compensation policy as dispatch input.</p>
+<p><strong>Restaurant goes offline mid-order?</strong> Escalation timers, support intervention, auto-cancel+refund if unaccepted beyond threshold.</p>
+<p><strong>Multi-city launch?</strong> City config (fees, radius, incentives), geo-sharded data, local supply ops dashboards.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/order lifecycle (15), capacity incl. location/tracking maths (20), dispatch scoring/batching (25), ETA/prep prediction (15), payments/fraud (15), peak/failure handling (10).</p>
+<p>Closing: "Discovery is geo-indexed and cached; orders run a strict status machine with idempotent placement and stage-based refunds. Dispatch scores candidate riders on pickup and drop ETAs, load, batching and fairness, timed so the rider meets the food as it is ready, while location pings land in Redis and fan out as coalesced tracking updates. ETAs combine predicted prep with live travel time and lengthen honestly under rain-peak load, with throttling protecting kitchens and riders from orders the system cannot fulfil."</p></article><nav class='pager'><a href='0022-design-a-stock-price-ticker-market-data-feed.html'>&larr; Design a Stock Price Ticker / Market Data Feed</a><a class='next' href='0024-design-ride-hailing-uber-like.html'>Design Ride-Hailing (Uber-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

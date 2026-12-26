@@ -116,74 +116,84 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-multiplayer-game-state-matchmaking">Design Multiplayer Game State &amp; Matchmaking</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Multiplayer Game State &amp; Matchmaking</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 40; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design matchmaking and authoritative game state for a 5v5 competitive game: queue, form fair matches quickly, run matches at fixed tick rate, handle disconnects/reconnects, ranked ratings, anti-cheat signals. Objective: p95 queue time under 60 s for median skill, server tick 64 Hz with simulation budget inside 15.6 ms, reconnect within 30 s without losing match state. Constraints: skill distribution is bell-shaped so top/bottom players wait longest; regions matter (ping over 80 ms ruins play); cheaters and smurfs poison both matches and ratings.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 10M DAU, peak 1.5M concurrent in match, 150k concurrent matches.</li>
+<li>Match format? 5v5, average match 35 minutes, ranked and casual queues.</li>
+<li>Platforms? PC/console cross-play with input-based pools optional.</li>
+<li>Rating system? Skill estimate with uncertainty (TrueSkill/Glicko class), visible rank derived.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Matches: 1.5M players / 10 = 150k concurrent matches; each on a game server
+  process; 4 matches per 8-core host -&gt; ~37.5k hosts peak (regional fleets)
+Tick: 64 Hz, state snapshot delta ~2 KB/player/tick worst case
+  egress per match: 10 players x 2 KB x 64 = 1.28 MB/s; fleet: 150k x 1.28
+  = 192 GB/s = 1.5 Tbps egress (delta compression + relevance culling cuts ~5x)
+Matchmaking: arrivals peak ~25k players/s into queues; pool scans must be
+  indexed by (region, mode, skill band), not linear over waiting players
+Queue maths: median band has 100x the population of top 0.1% band -&gt;
+  wait-time vs match-quality tradeoff must widen bands over time</code></pre>
+<p>Egress and host count say match servers are a regional fleet problem; matchmaking quality is a queueing problem. Separate the two systems.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/queue {player_id, mode, region_pref, party_id} -&gt; {ticket_id, eta_s}
+WS   /v1/queue/{ticket_id}  -&gt; match_found {match_id, server_addr, join_token}
+UDP game protocol: input commands (seq, buttons, view angles) client-&gt;server;
+  snapshots (tick, entity deltas, acked input seq) server-&gt;client
+POST /v1/matches/{id}/result {winner, player_stats[]}  (server-signed)</code></pre>
+<pre><code>players(player_id, rating_mu, rating_sigma, region, trust_score, account_age)
+queue_tickets(ticket_id, player_id, mode, skill_band, enqueued_at, party_id)
+matches(match_id, mode, region, server_id, started_at, state, result)
+match_players(match_id, player_id, team, stats JSONB, disconnects)</code></pre>
+<p>Ratings update only from server-signed results; clients never report their own outcomes.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Players -&gt; matchmaking queues (region, mode, skill-indexed)
+Matcher (1s tick): anchors + widening skill bands + ping check
+  -&gt; allocator reserves game server (regional fleet) -&gt; join tokens
+Clients send inputs only; server simulates authoritatively (64Hz)
+  -&gt; delta snapshots (relevance-culled) -&gt; clients
+Telemetry/replays -&gt; object storage; ratings updated post-match</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Matchmaking service maintains per-(region, mode) queues indexed by skill. A matcher runs every second: it takes longest-waiting players as anchors, searches expanding skill bands (band width grows with wait time, for example ±100 rating at 0 s to ±400 at 90 s), balances teams by rating sum and role preferences, and checks ping constraints to candidate server regions. Parties are matched as units with party-size parity preferred (a 5-stack should not face five solos). New players have high rating sigma, so they are matched with other high-sigma players and their rating moves fast; smurf detection uses performance-versus-rating divergence to accelerate placement.</p>
+<p>When a match forms, an allocator picks a game server from the regional fleet (Kubernetes/Agones-class orchestration), reserves it, and issues join tokens. Game server is authoritative: clients send inputs only, server simulates at 64 Hz, sends delta snapshots with relevance filtering (entities far or occluded update at lower rate). Client-side prediction plus server reconciliation hides latency for the local player; lag compensation rewinds hit registration by the shooter's ping, capped (for example 200 ms) to bound unfairness. Disconnect: server keeps player state, AI/backfill rules by mode, reconnect token valid for the match; repeated abandonment feeds trust score and queue penalties.</p>
+<p>Anti-cheat: server-side sanity checks (impossible movement/aim statistics), input-pattern analysis, replay capture for review, hardware/account bans with appeal path. Ranked integrity: rating updates use match outcome and expected win probability; dodging and win-trading detection on party graphs.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Authoritative dedicated servers (recommended)</td><td>Competitive integrity, ranked play</td><td>Cost: 37.5k hosts at peak</td></tr>
+<tr><td>Peer-to-peer / listen server</td><td>Casual co-op, tiny teams, cost-sensitive</td><td>Cheating, host advantage, NAT failures</td></tr>
+<tr><td>Lockstep deterministic simulation</td><td>RTS with many units, low bandwidth</td><td>One slow client stalls all; desync debugging</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Regional fleets autoscale on queue depth and match starts, with warm pools before peak hours; server crash migrates match state from periodic snapshots (every 5 s) to a standby or voids ranked result with no rating change. Matchmaker is sharded by region/mode; a shard failure pauses new matches in that pool, existing matches unaffected. Launch-day surge: queue admission with position/ETA rather than matchmaker collapse; casual modes degrade tick rate before ranked does.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Game servers</td><td>EC2 + GameLift / EKS Agones</td><td>GKE Agones, Compute Engine</td><td>AKS + PlayFab</td></tr>
+<tr><td>Matchmaking</td><td>ECS + ElastiCache</td><td>GKE + Memorystore</td><td>AKS + Redis</td></tr>
+<tr><td>Player/rating store</td><td>DynamoDB / Aurora</td><td>Spanner / Firestore</td><td>Cosmos DB</td></tr>
+<tr><td>Telemetry/replays</td><td>S3 + Kinesis</td><td>GCS + Pub/Sub</td><td>Blob + Event Hubs</td></tr>
+</tbody></table></div>
+<p>Choose regions by player ping maps, not by cloud preference; server placement is a gameplay decision.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Matching on visible rank instead of skill estimate with uncertainty; new and returning players poison lobbies.</li>
+<li>Fixed skill bands: top players wait forever or get unwinnable matches; bands must widen with wait.</li>
+<li>Trusting client-reported positions/hits; authoritative simulation is the anti-cheat foundation.</li>
+<li>Party-size blindness: coordinated stacks versus solos is a fairness bug players feel instantly.</li>
+<li>Rating updates from abandoned/voided matches without rules; farming and dodging follow.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Top-ranked players wait 8 minutes.</strong> Widen bands faster at extremes, allow cross-region with ping cap disclosed, schedule high-rank windows, and accept slightly wider skill spread with team balancing to keep expected win probability near 50%.</p>
+<p><strong>A region's fleet is at capacity during a tournament.</strong> Shed casual queues, spin burst capacity in adjacent region with ping warning, protect ranked; allocator priorities are policy, decided before the incident.</p>
+<p><strong>Cheating reports spike after a patch.</strong> Check server-side detection stats and replay samples, verify a validation hole did not open (new ability bypassing movement checks), ban wave with hardware signals, communicate actions taken.</p>
+<p><strong>Reconnect abuse: players disconnect to dodge losses.</strong> Abandonment counts as loss after grace period, escalating queue penalties, rating protection only for verified server-side failures.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Matchmaking quality/wait tradeoff 25; authoritative simulation and netcode 25; fleet capacity maths 20; rating and integrity 15; failure/reconnect handling 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0039-design-an-a-b-testing-experimentation-platform.html'>&larr; Design an A/B Testing / Experimentation Platform</a><a class='next' href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>Design a Multi-Cloud LLM / Agent Platform Deployment &rarr;</a></nav>
+<p>"Separate the queueing problem from the fleet problem. Matchmaking anchors on longest-waiting players, widens skill bands with wait time, balances teams and party sizes, and respects ping caps; allocation then places the match on an authoritative 64 Hz server that takes inputs only, predicts on the client, and reconciles against server truth. At a hypothetical 150k concurrent matches, delta snapshots and relevance culling keep egress survivable. Ratings move only on server-signed results, with uncertainty-aware placement so new and smurf accounts converge fast."</p></article><nav class='pager'><a href='0039-design-an-a-b-testing-experimentation-platform.html'>&larr; Design an A/B Testing / Experimentation Platform</a><a class='next' href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>Design a Multi-Cloud LLM / Agent Platform Deployment &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

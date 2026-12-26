@@ -3,85 +3,112 @@ title: Design AI Guardrails & Red-Team Platform
 group: AI System Design
 order: 71
 ---
+
 # Design AI Guardrails & Red-Team Platform
 
-> Lens: AI Engineer, AI PM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+An AI product needs a guardrails and red-team platform: input/output policy checks in production, plus continuous adversarial testing (jailbreaks, prompt injection, data exfiltration, harmful content) before and after release.
 
-## Prompt
+**Objective.** North-star: critical policy bypass rate under 0.1% on the adversarial suite, with false-refusal rate under 2% on benign traffic (hypothetical). Guardrails: guardrail added p95 latency under 120 ms; every production block logged with policy version and appeal path.
 
-You are the system design lead facing this situation: **Design AI Guardrails & Red-Team Platform**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which policies and severity tiers?** Illegal content and imminent harm hard-block; harassment, self-harm, medical/financial advice tiered with safe-completion options.
+- **Where do guardrails run?** Input screening, retrieval/tool-result screening, and output screening — injection often arrives via tools, not users.
+- **Who owns policy?** Trust & safety owns policy text; platform owns enforcement mechanics and measurement.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Capacity first for “Design AI Guardrails & Red-Team Platform”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Traffic | 12M requests/day through guardrails (hypothetical) | Peak 620 req/s |
+| Attack corpus | 85k adversarial cases across 14 categories | Refreshed weekly from incidents and research |
+| Benign eval set | 60k prompts incl. near-boundary legitimate uses | False-refusal measurement |
+| Human review | 0.3% of blocks sampled + all appeals | ~4,500 reviews/day at current block rate |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Request -> policy engine (versioned rules + thresholds)
+  -> fast classifiers screen all -> judge model on borderline band
+  -> deterministic rules (secrets formats, blocklists) -> allow/block
+Tool/retrieved content -> sanitiser (untrusted, provenance-tagged)
+Red-team service: mutated/multilingual/multi-turn attacks
+  -> successful bypasses auto-file as regression cases
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Read the “Design AI Guardrails & Red-Team Platform” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Policy engine compiles policy documents into versioned rules plus classifier thresholds; changes ship through review with eval diff attached, like code.
+- Layered classifiers: fast small models screen everything, larger judge model handles borderline band, deterministic rules catch known patterns (secrets formats, blocklisted entities).
+- Tool-result sanitiser treats retrieved/tool content as untrusted data: strips instruction-like payloads, tags provenance, and prevents tool output from escalating privileges.
+- Red-team service generates attacks via mutation, multilingual translation, encoding tricks and multi-turn strategies; successful bypasses auto-file as regression cases.
+- Incident loop: production bypass reports triaged within 24 h, added to corpus, fix verified against full suite before policy/model release.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Attack taxonomy maps to policy clauses so coverage gaps are visible (e.g. indirect injection via documents vs direct jailbreak). Benign near-boundary sets (medical questions, security research, journalism) prevent over-refusal creep. Multilingual attacks tested per language because guardrail quality drops sharply outside English. Judge models calibrated against human labels with agreement tracked; judge drift triggers re-labelling.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Release gates: bypass rate by severity, false-refusal rate, latency budget, all sliced by language and category; a fix that cuts bypasses but doubles false refusals fails. Continuous: sampled production blocks human-reviewed for precision; canary attack traffic injected hourly to detect silent guardrail failure. Quarterly external red-team engagement with findings tracked to closure.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Guardrail inference ~$0.0018/request x 12M = $21.6k/day; red-team generation and judging ~$4k/day; human review $3.8k/day. False refusals are the hidden cost: 1% of 12M = 120k frustrated requests/day, so threshold tuning trades reviewer/inference spend against user trust explicitly.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Deploy layered guardrails — input, tool-result and output — with the attack corpus as a release gate. Phase 1: policy compilation, fast classifiers and deterministic rules; measure bypass and false-refusal on frozen sets. Phase 2: judge model for borderline band, tool-result sanitiser, red-team generation loop feeding regression cases. Phase 3: multilingual expansion gated per language, quarterly external red-team. Any policy or model change ships with an eval diff showing bypass and false-refusal movement by category and language.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Single vendor moderation API: wins for standard categories and fast launch; loses on product-specific policy, injection defence and multilingual depth.
+- Model-only alignment (no external guardrails): wins on latency and simplicity; loses defence-in-depth — one jailbreak defeats the only layer, and policy updates require model releases.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Guardrails scale statelessly; classifier fleet sized for peak plus attack spikes (a viral jailbreak can 5x borderline traffic). Degradation policy: if judge model saturates, borderline band gets safe-completion or refusal for high-severity categories, never silent allow. Corpus and eval runs parallelise; suite must finish in under 2 h to gate releases.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Bedrock Guardrails as one layer plus custom classifiers on SageMaker, WAF for abuse patterns. GCP: Agent Platform (formerly Vertex AI) safety filters, Model Armor-style screening, Cloud Armor. Azure: AI Content Safety, Prompt Shields for injection, APIM policies. Keep policy definitions portable; provider filters are a layer, not the system of record.
+
+## Traps that fail this case
+
+- Testing only direct user jailbreaks while injection arrives via retrieved documents.
+- Tuning thresholds on attack set alone and shipping over-refusal.
+- Judge model from same family as generator, sharing blind spots.
+- Policy changes without eval diffs — nobody knows what regressed.
+
+## Interview follow-ups
+
+**A viral jailbreak spreads on social media — response clock?** Reproduce within hours, add to corpus, ship rule/classifier patch via expedited policy release, verify bypass rate returns under gate, post-incident review.
+
+**How do you avoid guardrails leaking system prompts via refusal style?** Uniform refusal templates, no policy-text echo, test extraction attacks in corpus.
+
+**Benign security researchers get blocked — remedy?** Verified-researcher tier with scoped allowances and audit, plus appeal overturns feeding benign set.
+
+**Multilingual gap found — launch block?** Per-language gates; a language failing bypass or false-refusal thresholds launches with stricter tiers or not at all.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Scope | Clarifying answers converted into hard constraints |
+| Numbers | Volumes, latency budgets and staffing computed step by step |
+| System | Components separated by trust and latency; audit everywhere |
+| Assurance | Offline/online evals with thresholds and slice checks |
+| Value | Dominant cost named; savings measured, not claimed |
+| Defence | Follow-ups answered with mechanisms, not slogans |
+
+## 60–90 second closing
+
+Guardrails are a measurement system with enforcement attached: layered checks, an ever-growing attack corpus, and false-refusal budgets keep safety and usability in one equation. Release gates, not intentions, decide whether a change ships.

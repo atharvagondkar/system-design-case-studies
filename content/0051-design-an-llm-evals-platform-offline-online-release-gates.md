@@ -5,83 +5,118 @@ order: 51
 ---
 # Design an LLM Evals Platform (Offline, Online, Release Gates)
 
-> Lens: AI PM, AI Engineer
+> Hypothetical teaching numbers for case 51; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design evals for LLM features across many teams: offline datasets and graders, CI release gates, online shadow/canary evaluation, human review queues. Objective: no model/prompt change ships without measured quality, safety, latency, and cost deltas; regressions caught before users see them; eval results comparable across versions. Constraints: graders include LLM judges that drift and can be gamed; datasets leak into training; human labelling is slow and expensive; teams want fast iteration, gates must not take days.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design an LLM Evals Platform (Offline, Online, Release Gates)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Scope? Assume 40 LLM features, 200 eval runs/day in CI, nightly full suites.
+- Dataset sizes? Assume per feature 500-5,000 cases, mix of golden, production-sampled, adversarial.
+- Graders? Deterministic checks, reference-based metrics, LLM judge with rubric, human review.
+- Gate policy? Block on safety/critical regressions; warn on small quality deltas with owner override logged.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+CI runs: 200/day x 1,000 cases avg = 200k generations/day for evals
+  at 2k in / 500 out tokens = 500M tokens/day eval traffic (batch-priced)
+Judge calls: 50% cases judged, judge model 1k in / 200 out
+  = 100k judge calls/day; judge cost can exceed generation cost if flagship
+Human review: 2% sample of production + all gate disputes
+  = ~500 reviews/day; at 3 min each = 25 reviewer-hours/day
+Dataset storage trivial; trace storage: 200k cases x 20 KB = 4 GB/day
+Statistical power: 1,000 cases, pass rate 85% -> SE ~1.1 pp;
+  detecting 1 pp regression needs ~4,000+ paired cases or paired analysis
+```
 
-## Structure
+Power maths sets dataset size: a 200-case suite cannot detect the regressions teams argue about, so paired comparisons and larger nightly suites are structural, not gold-plating.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/datasets {name, owner, cases_ref, version}     -- immutable versions
+POST /v1/eval-runs {feature, candidate_version, dataset_version, graders[]}
+GET  /v1/eval-runs/{id} -> scores by grader/slice, diffs vs baseline, gate verdict
+POST /v1/gates/check {feature, candidate} -> pass|warn|block with reasons (CI calls this)
+POST /v1/review-tasks {trace_ref, rubric} -> human queue
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+datasets(dataset_id, version, owner, case_count, source_mix, created_at, hash)
+eval_runs(run_id, feature, candidate_version, dataset_id, baseline_run_id, state, cost, started_at)
+case_results(run_id, case_id, output_ref, scores JSONB, grader_versions, latency_ms, tokens)
+gate_decisions(feature, candidate_version, verdict, reasons JSONB, override_by, ts)
+review_labels(task_id, reviewer, label, rubric_version, ts)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Grader versions are recorded with every score; a judge model upgrade re-baselines rather than silently shifting history.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Datasets: versioned snapshots (golden, prod-sampled, adversarial)
+  slice tags + contamination checks; failures mined into candidates
+Eval runner -> candidate endpoint (batch, cached) -> outputs/cost
+Graders: deterministic + reference metrics + calibrated LLM judge
+Release gate: paired comparison vs baseline, power-checked slices
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Dataset management: versioned, immutable snapshots with provenance (golden authored, production sampled with PII scrubbing, adversarial red-team), slice tags (language, difficulty, safety category), and contamination checks against training corpora. Production sampling pipeline continuously mines failures (thumbs-down, refusals, escalations) into candidate cases, human-verified before entering golden sets.
 
-## Deployment — AWS / Google Cloud / Azure
+Execution: eval runner fans cases to candidate endpoint in batch mode with caching (same candidate+case+grader is not re-run), records output, latency, tokens, cost. Graders run as versioned services: deterministic (schema, exact/regex, tool-call correctness), reference metrics where ground truth exists, LLM judge with rubric and calibration set, safety classifiers. Judge calibration: judge scores compared against human labels on a held set; judge drift or bias (verbosity, self-preference) monitored, judge model pinned per baseline.
 
-| Layer | AWS | Google Cloud | Azure |
+Gates in CI: candidate versus current production baseline on same dataset version, paired per-case diff, slice-level thresholds (safety slices zero-tolerance, quality slices statistical), latency/cost budgets. Verdict pass/warn/block with diff viewer showing regressed cases. Online: shadow traffic scoring (candidate answers logged, not shown), canary with live quality proxies (feedback rate, escalation, task completion), automatic rollback triggers. Human review queues prioritised by uncertainty and impact; reviewer agreement measured, rubric versioned.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Central platform, shared graders/datasets (recommended) | Many features, comparable gates | One feature: notebook evals suffice |
+| Per-team eval scripts | Speed, domain specificity | Incomparable results, judge drift unseen |
+| Buy eval vendor | Fast start, standard graders | Data sensitivity, custom tools/traces, cost at 200k cases/day |
+
+## Scaling and failure handling
+
+Batch execution on spare/spot GPU capacity with deadlines: CI gate suite sized for under 30 minutes via case sampling and caching, nightly full suite for depth. Judge outage degrades gate to deterministic graders plus warn, never silent pass. Dataset poisoning/contamination flagged by hash overlap with training sets. Flaky cases (non-deterministic candidate) run with fixed seeds/temperature where possible and variance reported.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Runner | EKS/Step Functions, Batch | GKE/Workflows, Batch | AKS/Container Apps Jobs |
+| Generation/judge | Bedrock/SageMaker | Agent Platform (formerly Vertex AI) | Azure OpenAI/Foundry |
+| Datasets/results | S3 + RDS/Athena | GCS + BigQuery | Blob + Azure Postgres/Fabric |
+| Review UI | ECS + Cognito | Cloud Run + Identity | Container Apps + Entra ID |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Datasets and grader definitions in git/object storage with hashes; platform must survive vendor change with history intact.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- LLM judge as sole grader, uncalibrated, upgraded silently; scores drift, gates lie.
+- Tiny datasets arguing over noise; power calculation absent.
+- Production data in eval sets without PII scrubbing or contamination checks.
+- Gate that only checks average score; safety slice regression hides inside improvement.
+- No online component: offline win, production loss, discovered by users.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Candidate improves average 2 pp but safety slice drops.** Block: slice thresholds are independent; diff viewer shows failing safety cases; owner fixes or seeks documented exception from safety owner, not self-override.
+
+**Judge scores rose after judge model upgrade, candidate unchanged.** Re-baseline: rerun baseline with new judge, compare paired; judge version pinned in gate config until re-baselined.
+
+**CI gate takes 3 hours, teams bypass it.** Sample cases for PR gate with power-aware subset, cache unchanged cases, parallelise; nightly full suite catches depth. Bypass requires logged override with expiry.
+
+**Production quality drops despite green gates.** Mine new failures into dataset, check distribution shift (new user segment/language), add online canary proxies; eval set is a living sample, not a monument.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Gate design and slice thresholds 25; grader calibration 20; dataset provenance/power 20; online shadow/canary 20; cost/latency of evals 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Versioned datasets with provenance, versioned graders including a calibrated LLM judge, paired candidate-versus-baseline runs, and CI gates with independent slice thresholds so safety regressions cannot hide inside average gains. A 1,000-case suite detects roughly 2-point swings, so PR gates sample smartly and nightly suites run deep; shadow and canary evaluation close the loop online. Every score records dataset, grader, and candidate versions, making results comparable and overrides auditable."

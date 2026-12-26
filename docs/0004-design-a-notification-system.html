@@ -116,74 +116,84 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-notification-system">Design a Notification System</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Notification System</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
+<h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
+<p>One internal API sends notifications across push (APNs/FCM), email, SMS, WhatsApp-style messaging and in-app inbox. Callers specify user, template, data, priority (transactional vs marketing) and an idempotency key; the system resolves user preferences and quiet hours, renders localised templates, routes to providers, retries transient failures, tracks delivery/open events, and honours opt-outs and frequency caps.</p>
+<p>Non-functional: transactional p95 from API call to provider handoff under 5 s (OTP under 2 s); no duplicate sends for the same idempotency key; at-least-once delivery attempt with dedupe, because exactly-once across external providers does not exist. Compliance: consent per channel, unsubscribe handling, and provider rules (SMS sender IDs, email authentication SPF/DKIM/DMARC) are requirements, not polish.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 500M notifications/day across channels: push 350M, email 100M, SMS 30M, in-app 20M. Average rate 500M / 86,400 ≈ 5,800/s. But traffic is spiky: a marketing campaign to 50M users in 10 minutes is 83,000/s, and a breaking-news push to 100M devices should land within minutes.</p>
+<p>Provider limits size the drain: FCM/APNs accept high throughput with per-app quotas; email sending reputation caps a domain/IP pool to, say, 50k–200k/hour per IP until warmed; SMS aggregators might allow 100–1,000 TPS per route. Storage: notification records (id, user, channel, template, status timeline) at ~1 KB each × 500M/day = 500 GB/day — keep hot status 30 days (15 TB, partitioned by day), archive aggregates beyond that, and store rendered bodies only where legally needed (re-render from template + data instead).</p>
+<p>Device tokens: 300M registered devices × ~200 B = 60 GB with indexes — a sharded KV store, with token invalidation handling as a first-class flow because stale tokens are the top cause of push "failures".</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/notifications
+{user_id, template_id, data:{...}, channels:["push","email"], priority:"transactional",
+ idempotency_key:"order-9821-shipped", send_after?, expires_at?}
+-&gt; 202 {notification_id, status:"queued"}
+GET /v1/notifications/{id} -&gt; per-channel status timeline
+POST /v1/users/{id}/preferences  {push:false, quiet_hours:"22:00-08:00", tz:"Asia/Kolkata"}</code></pre>
+<pre><code>notifications(id, user_id, template_id, priority, idempotency_key UNIQUE, created_at, expires_at)
+deliveries(notification_id, channel, provider, status, attempts, last_error, updated_at)
+devices(user_id, device_id, platform, token, app_version, last_seen, valid)
+preferences(user_id, channel, category, opted_in, quiet_hours, timezone)</code></pre>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Product svc -&gt; Notification API -&gt; priority queues (per channel)
+  -&gt; router (prefs, quiet hours, caps) -&gt; template render
+  -&gt; push workers -&gt; APNs/FCM   email workers -&gt; SES/IP pools
+  -&gt; SMS workers -&gt; aggregators
+Provider webhooks -&gt; status store + analytics;  DLQ -&gt; ops replay</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Product services --POST--&gt; Notification API (auth, validate, idempotency)
+   --&gt; priority queues (transactional / marketing, per channel)
+   --&gt; router: preferences, quiet hours, frequency caps, channel selection
+   --&gt; template rendering (localised) --&gt; provider workers
+        |- push workers --&gt; APNs / FCM
+        |- email workers --&gt; SES/SendGrid (IP pools by stream)
+        |- SMS workers --&gt; aggregators (multi-route)
+   --&gt; delivery events &lt;-- provider webhooks --&gt; status store + analytics
+Dead-letter queue --&gt; ops dashboard, replay tooling</code></pre>
+<p>Queues are the shock absorber and the priority mechanism: separate topics per priority × channel, workers scale per queue, and marketing workers are throttled or paused when transactional lag grows. The router is where policy lives — one place decides "user opted out of marketing email, it is 23:00 in their timezone, they already got 3 pushes today" — rather than every product team reimplementing it badly.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Channel selection and fallback.</strong> For an OTP: SMS primary, voice/WhatsApp fallback after 60 s without verification (the caller signals success, cancelling pending fallbacks). For order updates: push if the app is installed and token valid, else email/SMS.</p>
+<p><strong>Retries and provider failure.</strong> Classify errors: invalid token/address → mark device invalid, never retry; throttling (429) → backoff with jitter and reduce worker concurrency; provider 5xx → exponential backoff (1m, 5m, 30m) then DLQ; permanent rejection (unsubscribed, spam complaint) → update preferences/suppression list immediately. Multi-provider routing for SMS/email: health-based failover, but careful — failing over email to a cold IP pool destroys deliverability, so keep secondary pools warm with a slice of traffic.</p>
+<p><strong>Dedupe and ordering.</strong> Idempotency key unique constraint at ingestion kills caller retries. Provider-level duplicates can still occur when a send succeeds but the response times out; accept this rare duplicate for marketing, and for OTPs include the code's validity window so a duplicate is harmless.</p>
+<p><strong>Frequency caps and fatigue.</strong> Global per-user caps (e.g. marketing push ≤ 3/day, ≤ 10/week across campaigns) enforced in the router with counters in Redis. Without this, five product teams each sending "just one" campaign produce an uninstall spike that no single team sees coming. Track opt-out and uninstall rate per campaign as guardrails with automatic campaign pause thresholds.</p>
+<p><strong>Template and localisation.</strong> Templates versioned, rendered server-side with the user's locale; missing translation falls back to default language, never to raw placeholders. Pre-render validation rejects templates with unfilled variables before they reach millions of inboxes.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Build on queues + providers (this design)</td><td>Multi-channel, policy-heavy, high volume</td><td>Team must run deliverability ops</td></tr>
+<tr><td>Managed platform (Braze/CleverTap/OneSignal)</td><td>Marketing-led, speed over control</td><td>Cost at 500M/day, transactional latency control, data residency</td></tr>
+<tr><td>Each team sends directly via provider SDKs</td><td>Tiny scale, one channel</td><td>No caps, no dedupe, inconsistent opt-outs — compliance risk</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>10x burst: queues absorb, workers autoscale, marketing sheds first. Provider outage: circuit-break, reroute channel or provider, and surface lag dashboards per priority so support knows OTPs are delayed before users complain. Queue backlog age, not just depth, is the alerting metric — 1M messages 10 seconds old is fine; 10k messages 10 minutes old is an incident for transactional.</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>API + workers</td><td>ECS/Lambda + SQS/SNS</td><td>Cloud Run + Pub/Sub</td><td>Container Apps + Service Bus</td></tr>
+<tr><td>Email</td><td>SES (dedicated IPs)</td><td>SendGrid/Mailgun via marketplace</td><td>Azure Communication Services Email</td></tr>
+<tr><td>Push/SMS</td><td>SNS / AWS End User Messaging</td><td>FCM + aggregators</td><td>Notification Hubs, ACS SMS</td></tr>
+<tr><td>State</td><td>DynamoDB + ElastiCache</td><td>Firestore/Bigtable + Memorystore</td><td>Cosmos DB + Azure Managed Redis</td></tr>
+<tr><td>Events/analytics</td><td>Kinesis + S3/Athena</td><td>Pub/Sub + BigQuery</td><td>Event Hubs + Data Explorer</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>One shared queue where a marketing blast delays OTPs.</li>
+<li>Retrying invalid tokens forever and getting throttled by APNs/FCM.</li>
+<li>No idempotency, so a caller retry double-sends a payment alert.</li>
+<li>Ignoring quiet hours/timezones — 3 a.m. promotional pushes.</li>
+<li>Sending expired notifications late instead of dropping them.</li>
+<li>No suppression-list handling: emailing users who unsubscribed or complained, torching sender reputation.</li>
+<li>Treating "sent to provider" as "delivered" in metrics.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0003-design-search-autocomplete-typeahead.html'>&larr; Design Search Autocomplete (Typeahead)</a><a class='next' href='0005-design-a-real-time-leaderboard.html'>Design a Real-Time Leaderboard &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>How do you know a push was delivered?</strong> APNs/FCM confirm acceptance, not display; use delivery receipts where available, app-open/click events, and silent-push pings sparingly. Report "accepted" and "opened" as separate funnel stages, never conflated.</p>
+<p><strong>A campaign must reach 100M devices in 5 minutes.</strong> Pre-warm workers, fan out ingestion in parallel shards, use provider batch APIs, and accept that provider quotas set the floor — negotiate quota ahead of known events.</p>
+<p><strong>User has 3 devices; notify all or one?</strong> Transactional: all active devices with collapse keys. Marketing: most recently active device only, to reduce fatigue. In-app inbox is the durable record regardless.</p>
+<p><strong>Cost control?</strong> SMS is the expensive channel: route by country cost, prefer push/WhatsApp where consented, cap marketing SMS, and report cost per delivered notification by campaign.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements incl. priority separation (20), capacity and provider-limit maths (15), queue/router architecture (20), retries/dedupe/expiry semantics (20), preferences/caps/compliance (15), failure and deliverability handling (10).</p>
+<p>Closing: "One API, policy in one router, and queues separating transactional from marketing so a 50-million-user campaign can never delay an OTP. Ingestion absorbs 100k messages a second; per-channel workers drain at provider-safe rates with classified retries, dead-lettering, and token invalidation. Idempotency keys prevent duplicate sends, expiry timestamps drop stale messages instead of delivering them late, and per-user frequency caps plus quiet hours protect the channel from our own teams.</p></article><nav class='pager'><a href='0003-design-search-autocomplete-typeahead.html'>&larr; Design Search Autocomplete (Typeahead)</a><a class='next' href='0005-design-a-real-time-leaderboard.html'>Design a Real-Time Leaderboard &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

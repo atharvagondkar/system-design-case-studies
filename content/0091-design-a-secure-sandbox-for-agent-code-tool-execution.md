@@ -3,85 +3,112 @@ title: Design a Secure Sandbox for Agent Code/Tool Execution
 group: AI System Design
 order: 91
 ---
+
 # Design a Secure Sandbox for Agent Code/Tool Execution
 
-> Lens: AI Engineer
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+Agents need to execute code and tools safely: a secure sandbox platform with isolation, resource limits, network controls, secret handling and audit — fast enough that developers and agents actually use it.
 
-## Prompt
+**Objective.** North-star: sandbox start p95 under 2 s (warm) and zero escapes or cross-tenant data access in testing (hypothetical). Guardrails: default-deny network egress, CPU/memory/time limits enforced, secrets injected just-in-time and never logged.
 
-You are the system design lead facing this situation: **Design a Secure Sandbox for Agent Code/Tool Execution**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Threat model?** Untrusted model-generated code, prompt-injected instructions, malicious packages, data exfiltration attempts.
+- **Workload shapes?** Short scripts (seconds), data analysis (minutes), builds/tests (tens of minutes) — tiers with different limits.
+- **State needs?** Ephemeral by default; workspace persistence opt-in with encryption and retention limits.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Start from demand, not from a diagram for “Design a Secure Sandbox for Agent Code/Tool Execution”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Executions | 1.8M/day, peak 420 concurrent sandboxes (hypothetical) | Median runtime 11 s |
+| Resource tiers | 2 vCPU/4 GB default, up to 16 vCPU/64 GB | Hard timeouts 60 s to 30 min by tier |
+| Cold start | MicroVM snapshot restore p95 1.6 s | Warm pool sized to peak burst |
+| Egress | Allowlisted package registries/APIs only | All other egress denied and logged |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Agent task -> policy engine (mounts, egress allowlist, cgroups)
+  -> scheduler (warm pools per runtime, tier packing)
+  -> microVM/gVisor sandbox per execution (no shared-kernel trust)
+Secret broker: short-lived creds injected, redacted, revoked on exit
+Artefact service: outputs/diffs/logs (size caps, malware scan)
+Egress: allowlisted registries/APIs only; all else denied + logged
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Components for “Design a Secure Sandbox for Agent Code/Tool Execution” are split by latency and trust boundary; each box below has one job and a measurable failure mode.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Isolation via microVMs (Firecracker-style) or gVisor-class sandboxing per execution; no shared kernel trust between tenants for untrusted code.
+- Policy engine per tenant/task: filesystem mounts (read-only inputs, writable scratch), network allowlist, syscall filtering, resource cgroups.
+- Secret broker injects short-lived credentials via environment/file at start, redacts them from logs/output, revokes on exit.
+- Artefact service captures outputs, diffs and logs with size caps; malware scanning before artefacts re-enter trusted systems.
+- Scheduler packs sandboxes by tier, warm pools per runtime image, preemption of low-priority batch under load.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Images are signed, minimal and patched on cadence; package installation from allowlisted registries with hash pinning to reduce supply-chain risk. Prompt-injection assumption: code and tool instructions may be adversarial even when the user is benign, so policy derives from tenant/task config, not agent requests. Audit logs record code hash, inputs, egress attempts and outputs metadata for incident reconstruction without storing secrets.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Security testing: escape attempts, egress bypass, resource-exhaustion, fork bombs, crypto-mining patterns in CI and quarterly red-team. Reliability: start latency, execution success, scheduler fairness. Abuse detection: mining signatures, scanning behaviour, repeated egress denials trigger tenant review. Any confirmed escape halts new executions pending patch and disclosure process.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Compute: 420 concurrent x 2 vCPU avg at utilisation targets ~$54k/month plus warm-pool overhead 18% (hypothetical). MicroVM isolation costs ~12% performance vs containers — priced as insurance. Per-execution metering by tier enables chargeback and abuse economics (mining becomes unprofitable and visible).
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Build microVM sandboxing with default-deny egress and just-in-time secrets. Phase 1: isolation, policy engine, resource tiers and audit logging; escape/egress test suite in CI. Phase 2: warm pools for start latency, artefact scanning, abuse detection and per-tenant metering. Phase 3: multi-region placement and tier expansion gated on security retesting. Any confirmed escape halts new executions pending patch. Density optimisation never trades away isolation for untrusted code. Developer experience is measured alongside security: time from agent request to first output, error-message clarity for policy denials, and a documented allowlist-request path with response-time targets.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Plain containers with seccomp: wins on density/start time; loses kernel-shared isolation — acceptable only for trusted code.
+- Developer VMs per user: win on familiarity; lose elasticity, cost and policy consistency for agent-scale execution.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Warm pools per region/runtime absorb bursts; scheduler sheds batch tiers first. Image distribution via peer caching to avoid registry storms. Multi-region placement follows data residency of inputs; execution state never migrates mid-run. Failure of a host kills sandboxes cleanly with retry semantics for idempotent tasks.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Firecracker on EC2 bare metal, EKS orchestration, PrivateLink egress control. GCP: GKE Sandbox (gVisor), Cloud Run jobs for trusted tiers. Azure: AKS with Kata containers, Azure Firewall egress. Isolation technology and egress control matter more than cloud brand.
+
+## Traps that fail this case
+
+- Trusting agent-requested network access instead of tenant policy.
+- Secrets in environment dumps, logs or artefacts.
+- Containers marketed as sufficient isolation for adversarial code.
+- No resource limits — one fork bomb denies the fleet.
+
+## Interview follow-ups
+
+**Sandbox tries to reach metadata endpoint — what happens?** Blocked by network policy and IMDS hardening, attempt logged and alerted; repeated attempts suspend tenant keys pending review.
+
+**Legitimate task needs new external API?** Allowlist request workflow with owner approval, scoped per tenant/task, expiry by default.
+
+**Package install pulls malicious dependency?** Registry allowlist, hash pinning, install-time scanning, egress limits contain blast radius; incident process for affected artefacts.
+
+**Long build exceeds timeout?** Tier upgrade path with checkpointed workspace; timeouts never silently extended by agent request.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Framing | Objective plus guardrail metrics quantified up front |
+| Sizing | Exhibit arithmetic survives peak-factor and headroom checks |
+| Design | Data flow, stores and decision rights unambiguous |
+| Quality | Eval gates, drift/audit loops and rollback defined |
+| Cost | Unit economics tied to outcome, not raw usage |
+| Judgement | Alternates and failure handling argued with conditions |
+
+## 60–90 second closing
+
+Sandbox design assumes code is hostile and agents can be manipulated: microVM isolation, default-deny egress, just-in-time secrets and full audit. Start latency and density matter only after escape resistance is proven.

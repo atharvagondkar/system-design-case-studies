@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-ml-feature-store">Design an ML Feature Store</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an ML Feature Store</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 38; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a feature store serving online inference and offline training from the same definitions, so training-serving skew is eliminated by construction. Objective: p99 online read under 10 ms for a feature vector, point-in-time correct training sets generated in hours not days, feature freshness SLOs per feature. Constraints: features range from static attributes to 1-minute streaming aggregates; dozens of teams publish features; some features contain personal data with retention limits.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 300 features, 50 models, online reads 20k vectors/s peak, entities: user, merchant, device, item.</li>
+<li>Freshness classes? Assume batch daily, hourly, and streaming under 1 minute.</li>
+<li>Who writes features? Data/ML teams via declarative definitions, reviewed like code.</li>
+<li>Backfill needs? New feature needs 180 days of history for training.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Online reads: 20k/s x 300 features; fetching individually = 6M reads/s (too much)
+  -&gt; materialise per-entity feature vectors, one read per entity per request
+Vector size: 300 features x ~16 bytes avg = ~5 KB/entity; 100M users = 500 GB
+  online store, sharded, replicated x2 = 1 TB RAM/SSD tier
+Streaming updates: 50M events/day feeding aggregates = ~600/s avg, 5k/s peak
+Training set: 100M rows x 300 features = 30B values; columnar ~120 GB per dataset
+Backfill: 180 days x 50M events = 9B events replayed -&gt; batch compute, hours</code></pre>
+<p>The materialised-vector decision is the design: online serving reads one blob per entity, updated by whichever pipeline owns each feature, instead of joining 300 sources at request time.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/features            {name, entity, dtype, definition_sql|stream_expr,
+                              freshness_slo, owner, pii_class, ttl}
+GET  /v1/online/{entity}/{id}?features=a,b,c   -&gt; {values, as_of, stale_flags}
+POST /v1/training-sets      {entities_ref, feature_list, label_ref, as_of_range}
+     -&gt; dataset_uri with point-in-time joins applied
+GET  /v1/features/{name}/quality  -&gt; null rate, drift, freshness, lineage</code></pre>
+<pre><code>feature_definitions(name, version, entity, definition, owner, freshness_slo, pii_class)
+feature_values_online(entity_type, entity_id, vector_blob, updated_at, version_map)
+feature_history(entity_type, entity_id, feature, value, event_ts, ingestion_ts)
+materialisation_jobs(job_id, feature, window, state, rows_written, started_at)</code></pre>
+<p>History table is append-only with both event time and ingestion time; point-in-time joins use event time but only values ingested before the label timestamp when simulating production availability.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Feature definition (once, as code) --+-- batch engine -&gt; offline
+                                      |    lakehouse (history)
+                                      +-- stream engine -&gt; online KV
+                                           (materialised vectors)
+Training builder: entity/label spine + as-of joins -&gt; dataset+manifest
+Online read: one vector per entity (no 300-way join at request time)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>One definition, two executions. A feature is declared once (SQL for batch, stream expression for real-time, or a Python transform for both where the engine allows); the platform compiles it to the batch engine (Spark-class) for offline history and to the streaming engine (Flink-class) or scheduled materialiser for online values. Shared definition plus shared transform code is what removes skew; two hand-written implementations will drift no matter how careful the review.</p>
+<p>Offline store is a lakehouse table partitioned by date and entity, storing feature history for training-set generation. Training-set builder takes an entity/label spine (entity_id, label, label_ts) and performs as-of joins per feature, outputting columnar files with a manifest recording feature versions. Online store is a sharded key-value store holding materialised vectors; materialisation jobs merge updated features into the vector with per-feature timestamps so staleness is visible per feature, not per vector. Streaming features (velocity counts, last-event recency) update the online vector within a minute and also land in history for training.</p>
+<p>Governance: feature registry with owner, description, PII class, and deprecation flow; quality monitors check null rate, distribution drift (PSI), and freshness against SLO, alerting the owning team. Access control by PII class; retention jobs delete history past TTL and propagate to online vectors. Schema evolution: new feature version writes alongside old until models migrate; breaking changes require a new name, never silent redefinition.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Unified definitions, dual execution (recommended)</td><td>Many models, skew has bitten before</td><td>One model, one team: overhead not repaid</td></tr>
+<tr><td>Per-model pipelines + shared online cache</td><td>Fast start, few models</td><td>Skew and duplicated logic compound</td></tr>
+<tr><td>Buy managed feature store</td><td>Small team, standard sources</td><td>Streaming custom transforms, cost at 20k reads/s</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Online store shards by entity hash; hot entities (celebrity merchant) replicated and cached at serving tier. Materialisation lag: serving returns last value with stale flag; models are trained with missing/stale augmentation so degradation is graceful. Backfill storms are quota-limited so training-set generation does not starve daily materialisation. A bad feature deploy rolls back by version pointer; online vectors carry version_map so mixed versions are detectable.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Online store</td><td>DynamoDB / ElastiCache</td><td>Bigtable / Memorystore</td><td>Cosmos DB / Redis</td></tr>
+<tr><td>Offline lakehouse</td><td>S3 + Glue/Iceberg</td><td>GCS + BigQuery</td><td>ADLS + Fabric</td></tr>
+<tr><td>Streaming</td><td>MSK + Amazon Managed Service for Apache Flink</td><td>Pub/Sub + Dataflow</td><td>Event Hubs + Stream Analytics</td></tr>
+<tr><td>Batch compute</td><td>EMR / Glue</td><td>Dataproc / BigQuery</td><td>Fabric / Databricks</td></tr>
+</tbody></table></div>
+<p>Keep definitions in git, not in a vendor UI; the registry is code-reviewed.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Two implementations of the same feature (SQL for training, service code online) — skew guaranteed.</li>
+<li>Point-in-time joins using ingestion time only, leaking future information into training.</li>
+<li>Serving 300 individual feature reads per request instead of a materialised vector.</li>
+<li>No per-feature freshness: one stale streaming feature hides inside a fresh-looking vector.</li>
+<li>Redefining a feature in place; every model trained on the old meaning silently breaks.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Model performance drops in production but offline metrics were fine.</strong> First suspect skew: compare online-served values logged at inference against offline-recomputed values for the same entities/timestamps; diff by feature to find the drifting definition.</p>
+<p><strong>A team needs a feature with 5-second freshness.</strong> Streaming aggregate with state store, priced by state size; check whether the model actually gains from 5 s versus 1 min before paying for it.</p>
+<p><strong>Backfill for a new feature takes 3 days.</strong> Parallelise by date partition, sample entities for first training iteration, and cache intermediate aggregates; set backfill SLOs in the registry.</p>
+<p><strong>Personal data deletion request arrives.</strong> Retention/DSR job deletes history rows and online vector fields for the entity, with audit log; feature definitions carry PII class so scope is known in advance.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Skew elimination via single definition 25; point-in-time correctness 25; online serving maths 20; freshness/quality governance 15; failure and staleness handling 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0037-design-vector-search-rag-platform.html'>&larr; Design Vector Search / RAG Platform</a><a class='next' href='0039-design-an-a-b-testing-experimentation-platform.html'>Design an A/B Testing / Experimentation Platform &rarr;</a></nav>
+<p>"Declare each feature once and compile it to batch for history and streaming or scheduled materialisation for online vectors; serve one materialised blob per entity so 20k requests a second do not become 6M feature reads. Training sets are as-of joins against append-only history with event and ingestion timestamps, which is what makes them point-in-time correct. Per-feature freshness, drift monitors, and versioned definitions with owners keep 300 features from becoming 300 liabilities."</p></article><nav class='pager'><a href='0037-design-vector-search-rag-platform.html'>&larr; Design Vector Search / RAG Platform</a><a class='next' href='0039-design-an-a-b-testing-experimentation-platform.html'>Design an A/B Testing / Experimentation Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

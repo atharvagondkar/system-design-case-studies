@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-hotel-booking-booking-com-like">Design Hotel Booking (Booking.com-like)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Hotel Booking (Booking.com-like)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Search hotels by destination/dates/guests with filters (price, stars, amenities, free cancellation), view property/room details, book a room type for date range with instant confirmation or request-to-book, cancel/modify per policy, manage bookings. Inventory comes from hotels via channel managers/extranet and from own allotments; rates vary by date, room, occupancy, cancellation policy, and customer segment (member/mobile prices).</p>
+<p>Targets: search p95 &lt; 500 ms, booking confirmation correct — no confirmed booking without inventory held; overbooking handled by policy, not accidents. Availability: search 99.99%, booking 99.95%. Price shown in search may be cached minutes; price at booking revalidated with supplier before charging.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 50M searches/day ≈ 580/s average, 5,000/s peak (holiday planning spikes 3x). Each search scans a destination: a city may have 5,000 properties × 10 room types × 30 nights of rates. Precompute nightly rate/availability per room type: properties 2M worldwide × 10 room types × 365 nights = 7.3B rate rows — too many to keep fully hot; keep 180-day horizon for active properties and compress: 2M × 10 × 180 = 3.6B cells × ~20 B (price, allotment, restrictions) = 72 GB in a columnar/in-memory store, sharded by destination. Feasible; the update stream is the challenge: channel managers push rate/availability changes constantly, say 100M updates/day ≈ 1,160/s average, bursty per supplier.</p>
+<p>Bookings: 2M/day ≈ 23/s average, 200/s peak — trivial throughput, extreme correctness per transaction. Search:booking ratio ~25:1; most searches are anonymous price checks, heavily cacheable by (destination, dates, guests) with short TTL.</p>
+<p>Images: 2M properties × 30 photos × 300 KB = 18 TB originals; CDN-served derivatives dominate egress but are standard.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/search?dest=GOA&amp;checkin&amp;checkout&amp;guests=2&amp;filters -&gt; [{property, room_offers, total_price}]
+GET /v1/properties/{id}?dates&amp;guests
+POST /v1/bookings {offer_id, guest, payment_token, idempotency_key} -&gt; confirmed|pending
+POST /v1/bookings/{id}/cancel -&gt; refund per policy</code></pre>
+<pre><code>properties(id, destination_id, name, geo, stars, amenities, policies)
+room_types(id, property_id, name, max_guests, bed_config)
+rate_calendar(room_type_id, night, price_minor, allotment, min_stay, closed)
+offers: signed token encoding room_type, dates, price, policy, expiry (minutes)
+bookings(id, user_id, property_id, room_type_id, checkin, checkout, status,
+         total_minor, cancellation_policy_snapshot, supplier_ref, idempotency_key)</code></pre>
+<p>An <code>offer_id</code> is a short-lived signed snapshot so booking revalidates against exactly what was shown; if supplier price changed, fail with fresh offer rather than silently charging more.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Supplier feeds/extranet -&gt; ingestion (normalise) -&gt; rate store
+Search -&gt; cache (dest+dates) -&gt; geo index + rate/availability
+  -&gt; ranking (price, quality, conversion) -&gt; results
+Booking -&gt; revalidate offer -&gt; hold rooms -&gt; payment/guarantee
+  -&gt; confirm with supplier -&gt; booking record + notifications</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Supplier feeds/extranet -&gt; ingestion (normalise, dedupe) -&gt; rate/availability store
+Search -&gt; cache (dest+dates) -&gt; search service: geo/destination index + rate store
+       -&gt; ranking (price, quality, conversion, margin) -&gt; results
+Booking -&gt; revalidate offer with supplier/allotment -&gt; hold inventory
+        -&gt; payment (prepay or pay-at-property guarantee) -&gt; confirm with supplier
+        -&gt; booking record + notifications; cancellation reverses per policy</code></pre>
+<p>Two inventory models coexist: allotment (we hold N rooms, decrement ourselves, instant confirm) and free-sale via supplier API (query/book in real time, slower, may fail). Search merges both; booking path differs by source, hidden behind offer type.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Availability search.</strong> Query pattern is destination + date range: index properties by destination/geo cell; for each candidate room type check every night in range (allotment &gt; 0, not closed, min-stay satisfied, occupancy fits). Precompute per room type a 180-night bitmap of sellable nights + nightly prices in arrays; range check is bitmap AND + price sum — fast in memory. Filters (pool, breakfast, free cancellation) as bitmaps/facet indexes. Ranking blends price, review score, distance, conversion history, and margin — with sponsored placement labelled.</p>
+<p><strong>Booking correctness.</strong> Allotment: transactional decrement per night (<code>allotment&gt;=1</code> for all nights, all-or-nothing across nights — one transaction locking room_type rows in night order to avoid deadlock). Supplier free-sale: hold/confirm API with supplier reference; timeout ambiguity resolved by querying supplier by our idempotency reference before retrying, never blind rebook. Payment: prepay (charge now), pay-at-property (card guarantee, possible pre-authorisation), or partial deposit; cancellation policy snapshot stored on booking (free until T, then first-night fee, etc.) and refund executed per snapshot, not current policy.</p>
+<p><strong>Overbooking and relocation.</strong> Hotels themselves overbook; supplier confirmations can still fail at check-in ("walked" guest). System support: overbooking allowance per property based on historical no-show/cancellation, alerts when allotment goes negative, relocation workflow (alternative property + compensation) as an ops tool. Distinguish our bug (sold beyond allotment) from supplier overbooking in metrics and contracts.</p>
+<p><strong>Rate parity and caching.</strong> Prices differ by channel/segment legitimately (member, mobile, geo). Cache keys include segment; search cache TTL 1–5 min for prices, longer for property content. Stale price that fails revalidation is a conversion killer — track revalidation failure rate per supplier and demote suppliers whose cached prices routinely lie.</p>
+<p><strong>Content and reviews.</strong> Property content (photos, amenities, descriptions) versioned from suppliers + own curation; reviews only from completed stays, moderated, aggregated with recency weighting. Duplicate property detection across suppliers (same hotel, multiple feeds) via geo+name matching — showing it twice with different prices destroys trust.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Own allotments only</td><td>Instant confirm, price control</td><td>Capital/commitment; limited supply</td></tr>
+<tr><td>Supplier API free-sale only</td><td>Huge supply, no commitment</td><td>Latency, failure modes, price drift</td></tr>
+<tr><td>Hybrid (chosen)</td><td>Coverage + reliability where it matters</td><td>Two booking paths, dedupe complexity</td></tr>
+<tr><td>Metasearch (redirect out)</td><td>No booking ops</td><td>No conversion control/data</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Search scales with destination-sharded replicas + cache; a viral destination (festival city) is a hot shard — replicate read-heavy destinations. Supplier feed outage: serve last rates with freshness timestamps, demote stale suppliers, stop selling allotment-expired inventory. Booking supplier timeout: booking stays pending, reconciler polls supplier, user informed with deadline; never charge for unconfirmed prepay (authorise, capture on confirm). Payment failure after inventory hold: release hold immediately.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Compute</td><td>EKS + ALB</td><td>GKE + Cloud LB</td><td>AKS + Front Door</td></tr>
+<tr><td>Search/rate store</td><td>OpenSearch + ElastiCache</td><td>Agent Search (formerly Vertex AI Search) + Memorystore</td><td>Azure AI Search + Azure Managed Redis</td></tr>
+<tr><td>Bookings DB</td><td>Aurora PostgreSQL</td><td>AlloyDB/Spanner</td><td>Azure SQL</td></tr>
+<tr><td>Feeds/events</td><td>MSK + S3</td><td>Pub/Sub + Cloud Storage</td><td>Event Hubs + Blob</td></tr>
+<tr><td>Media</td><td>S3 + CloudFront</td><td>Cloud Storage + CDN</td><td>Blob + Front Door</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Selling nights independently and confirming partial stays.</li>
+<li>Charging before supplier confirmation on prepay.</li>
+<li>Blind retry after supplier timeout → duplicate bookings.</li>
+<li>Search cache key ignoring segment/dates → wrong prices.</li>
+<li>Cancellation refund using today's policy instead of snapshot.</li>
+<li>Duplicate properties from multiple suppliers.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0011-design-e-commerce-catalogue-cart-orders.html'>&larr; Design E-Commerce: Catalogue, Cart &amp; Orders</a><a class='next' href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>Design Ticket Booking (Concerts / Movies, Seat Selection) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Modify dates?</strong> Cancel-and-rebook under the hood with price difference settlement, preserving original policy terms where required; atomicity via hold new before releasing old.</p>
+<p><strong>Group bookings (20 rooms)?</strong> Allotment check ×20 per night, partial-confirm rules, separate supplier negotiation flow; do not let one group drain public allotment silently.</p>
+<p><strong>Currency/taxes display?</strong> Store price components (base, taxes, fees) per night in property currency; display conversion with rate timestamp; charge currency explicit at booking.</p>
+<p><strong>No-show handling?</strong> Policy-driven charge, allotment released for remaining nights after first-night no-show per supplier rules, guest notified.</p>
+<p><strong>Ranking fairness to small properties?</strong> Exploration slots, conversion normalised by impressions (position bias), quality signals beyond review count.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/inventory models (15), capacity incl. rate-calendar maths (20), search availability design (20), booking correctness across nights/suppliers (25), payments/cancellation snapshots (10), failure/reconciliation (10).</p>
+<p>Closing: "Search is a precomputation problem — nightly rate and availability bitmaps for billions of room-nights, sharded by destination and cached by dates and segment. Booking is a correctness problem — all-or-nothing allotment decrement across nights, or supplier hold/confirm with idempotency references and reconciliation instead of blind retries. Offers are signed snapshots revalidated before charging, cancellation refunds follow the policy snapshot on the booking, and stale suppliers get demoted when their prices stop matching reality."</p></article><nav class='pager'><a href='0011-design-e-commerce-catalogue-cart-orders.html'>&larr; Design E-Commerce: Catalogue, Cart &amp; Orders</a><a class='next' href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>Design Ticket Booking (Concerts / Movies, Seat Selection) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

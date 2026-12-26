@@ -116,74 +116,73 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-rate-limiter">Design a Rate Limiter</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Rate Limiter</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
+<h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
+<p>The limiter sits in front of a public API and enforces rules like: 1,000 requests/minute per API key, 100/minute per IP for unauthenticated traffic, 10 login attempts/5 minutes per account+IP, and a global ceiling per endpoint to protect a fragile downstream. It returns <code>429</code> with <code>Retry-After</code> and <code>X-RateLimit-Limit/Remaining/Reset</code> headers.</p>
+<p>Non-functional: the check adds under 2 ms p99 — it runs on every request, so it must be cheaper than the work it protects. Availability: if the limiter is down, fail open for ordinary API traffic (a limiter outage must not become a total outage) but fail closed for login/password-reset endpoints, where the limiter is a security control.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume the gateway sees 50,000 requests/s peak. Every request needs one limiter check (sometimes two: per-key and per-IP).</p>
+<p>State size: 2M active API keys + 20M IPs seen per day, but only keys active in the current window need counters. Say 5M live counters × ~100 B (key, count, expiry, overhead) = 500 MB. Trivial.</p>
+<p>That arithmetic drives the central design choice: a local in-memory pre-check plus periodic sync to Redis can cut Redis traffic 10–50x, at the price of bounded over-admission. With 20 gateway nodes each syncing every 100 ms, worst-case overshoot per key is roughly nodes × requests-in-sync-interval; for a 1,000/min key that is acceptable, for a 10-per-5-min login limit it is not — so strict rules go straight to Redis, loose rules use local counters.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>Rule:    {id, scope: api_key|ip|account|endpoint, limit, window_seconds,
+          algorithm: token_bucket|sliding_counter, action: reject|throttle|log_only}
+Check:   allow(key, rule) -&gt; {allowed, remaining, retry_after_ms}
+Headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After (on 429)</code></pre>
+<p>Rules live in a config store (etcd/Consul or a versioned DB table) and are pushed to gateway nodes; each node keeps the full rule set in memory (thousands of rules, not millions) and evaluates locally which rules apply before touching Redis.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client -&gt; gateway node --+-- local token buckets (loose rules)
+                         +-- strict rules -&gt; Redis Lua (atomic, sharded)
+                         +-- allowed? -&gt; upstream service
+Config service --versioned push--&gt; gateway nodes
+Limiter events -&gt; Kafka -&gt; abuse analytics / alerts</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Client --&gt; API gateway node
+             |- local token buckets (loose rules, synced async)
+             |- strict check --&gt; Redis cluster (Lua script, sharded by key)
+             |- rule config &lt;--- config service (push, versioned)
+           --&gt; upstream service (only if allowed)
+Limiter events --&gt; Kafka --&gt; abuse analytics / alerting (who is being limited, how often)</code></pre>
+<p>The strict check is a single Lua script in Redis so read-modify-write is atomic: refill tokens based on elapsed time, decrement if available, return remaining and retry-after. Doing this as separate GET/SET from the gateway races under concurrency and over-admits exactly when a client is hammering.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Algorithm choice.</strong> Fixed window (count per clock minute) is simplest but allows 2x burst at window boundaries — 1,000 at 12:00:59 plus 1,000 at 12:01:00. Sliding window log (store every timestamp) is exact but memory-heavy: 1,000 timestamps × 8 B per key, and trimming is O(n). Sliding window counter approximates with two fixed windows weighted by overlap: <code>estimate = prev_count × (1 - elapsed/window) + curr_count</code> — O(1) memory, error small when traffic is smooth, worse under bursty patterns. Token bucket (capacity B, refill r/s) allows controlled bursts up to B then enforces average r — the best fit for APIs, where a client batching 50 requests at once is legitimate. Leaky bucket smooths output to a constant rate, which suits protecting a downstream that cannot absorb bursts, but adds queueing delay to every request.</p>
+<p><strong>Where it runs.</strong> Client-side limiting is unenforceable. A standalone limiter service adds a network hop and a failure domain. Embedding in the gateway (library/sidecar) with Redis as shared state is the standard answer.</p>
+<p><strong>Distributed accuracy.</strong> With Redis sharded by key, all checks for one key hit one shard, so counts are exact for strict rules. The cost is cross-AZ latency if the shard leader is remote; pin gateway-to-shard affinity by region and accept per-region limits (e.g. limit split across regions by traffic share) rather than paying cross-region latency on every request.</p>
+<p><strong>Abuse beyond volume.</strong> Rate limiting by IP fails against distributed credential stuffing (10k IPs × 3 attempts each). Pair it with per-account limits, device fingerprint signals, and progressive challenges (CAPTCHA after N failures). The limiter is one layer; say so.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Redis + Lua token bucket</td><td>Exactness, shared state, moderate QPS</td><td>Redis becomes critical path; hot keys</td></tr>
+<tr><td>Local counters + gossip/sync</td><td>Extreme QPS, latency-critical</td><td>Bounded over-admission; complex tuning</td></tr>
+<tr><td>Managed (API Gateway usage plans, Cloud Armor, APIM policies)</td><td>Already on that cloud, simple rules</td><td>Coarse algorithms, per-request cost, lock-in</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>10x traffic (500k req/s): local pre-checks absorb most; Redis shards scale horizontally since keys hash evenly — except one giant customer whose key is hot; split that key into sub-buckets (<code>key#0..7</code>, limit/8 each) and sum approximately. Redis shard failure: fail open for API rules (log loudly), fail closed for auth rules, and keep local buckets running with last-known limits so behaviour degrades to per-node limiting rather than none.</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Gateway</td><td>API Gateway / ALB + WAF rate rules</td><td>Apigee / Cloud Load Balancing + Cloud Armor</td><td>API Management policies / Front Door WAF</td></tr>
+<tr><td>Shared counters</td><td>ElastiCache Redis cluster</td><td>Memorystore Redis</td><td>Azure Managed Redis</td></tr>
+<tr><td>Config distribution</td><td>AppConfig / Parameter Store</td><td>Firestore + Pub/Sub config push</td><td>App Configuration</td></tr>
+<tr><td>Analytics</td><td>Kinesis + Athena</td><td>Pub/Sub + BigQuery</td><td>Event Hubs + Data Explorer</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Fixed-window boundary bursts doubling the effective limit.</li>
+<li>GET-then-SET races instead of an atomic script.</li>
+<li>Failing closed on everything, turning a Redis blip into a full outage — or failing open on login.</li>
+<li>Limiting only by IP behind NAT (a university or mobile carrier shares one IP; you just blocked 10,000 legitimate users).</li>
+<li>Returning 429 without <code>Retry-After</code>, so well-behaved clients retry immediately and make it worse.</li>
+<li>Counting health checks and internal traffic against customer limits.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0001-design-a-url-shortener-tinyurl-bit-ly.html'>&larr; Design a URL Shortener (TinyURL / bit.ly)</a><a class='next' href='0003-design-search-autocomplete-typeahead.html'>Design Search Autocomplete (Typeahead) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>How do clients know their quota?</strong> The <code>X-RateLimit-*</code> headers on every response, plus a docs page; remaining is approximate under local-bucket mode and I would say so.</p>
+<p><strong>One customer legitimately needs 10x the standard limit?</strong> Per-key rule override in config, plus sub-bucketing their hot key; pricing tier maps to rule templates, not code changes.</p>
+<p><strong>How do you test a new rule safely?</strong> <code>log_only</code> mode first: evaluate and emit would-have-rejected events for a week, compare against expectations, then enforce.</p>
+<p><strong>DDoS at 10x normal volume?</strong> The limiter protects upstreams but the gateway itself needs edge absorption — CDN/WAF rate rules and anycast; application-layer limiting is not a DDoS defence.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements incl. fail-open/closed split (20), capacity and latency maths (15), algorithm comparison (25), atomicity and distribution (20), abuse layering (10), operability — config, log-only mode, headers (10).</p>
+<p>Closing: "I embed the check in the gateway: token buckets for API keys so legitimate bursts pass, sliding counters for IPs, exact sliding logs for the small login limits. Strict rules run as one atomic Lua script in a Redis cluster sharded by key; loose rules use local buckets synced asynchronously, trading ±5% accuracy for an order of magnitude less Redis traffic. The limiter fails open for normal traffic and closed for auth, every 429 carries Retry-After, and new rules ship in log-only mode first.</p></article><nav class='pager'><a href='0001-design-a-url-shortener-tinyurl-bit-ly.html'>&larr; Design a URL Shortener (TinyURL / bit.ly)</a><a class='next' href='0003-design-search-autocomplete-typeahead.html'>Design Search Autocomplete (Typeahead) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

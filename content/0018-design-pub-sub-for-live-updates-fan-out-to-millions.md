@@ -5,83 +5,120 @@ order: 18
 ---
 # Design Pub/Sub for Live Updates (Fan-out to Millions)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Publishers emit events on topics (match score, stock tick, breaking news, live comments); millions of subscribers receive updates in near real time over WebSocket/SSE/mobile push. Subscribers join/leave topics dynamically; slow consumers must not block publishers or other subscribers. Delivery: at-most-once for ephemeral updates (score ticks supersede), at-least-once with short replay for important events (goal alerts). Ordering per topic. Out of scope: durable event log/analytics (Kafka case), chat between users.
 
-## Prompt
+Targets: publish-to-subscriber p95 < 1 s, support 50M concurrent subscribers, topics from 1 subscriber to 20M (World Cup final), graceful degradation: drop/coalesce updates for slow clients rather than collapse.
 
-You are the system design lead facing this situation: **Design Pub/Sub for Live Updates (Fan-out to Millions)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 50M concurrent connections, average fan-out: 100k events/s published across topics, average subscribers per event 1,000 → deliveries = 100M/s. At 500 B per update, egress = 50 GB/s = 400 Gbps. That bandwidth, not CPU, is the bill and the bottleneck — hence update coalescing (send latest score 4x/s max per subscriber, not every tick), delta encoding, and binary framing.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Connections: 50M sockets; a tuned server holds ~500k–1M idle-mostly connections → 50–100 gateway servers minimum, provision 3x across regions for peaks/failures. Per-connection state must be tiny: subscriptions per user ~20 topics; subscription index = 50M × 20 = 1B entries — cannot centralise naively; shard by topic and by gateway.
 
-## Structure
+Hot topic: 20M subscribers, 10 updates/s → 200M deliveries/s for one topic = 100 GB/s egress. No single node fans that out; need a distribution tree: publisher → regional relays → gateway servers → clients, each relay replicating to many children, so origin sends O(relays) copies, not O(subscribers).
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```text
+WS connect (auth) -> subscribe {topics:[...]} / unsubscribe
+Server push: {topic, seq, ts, payload} ; heartbeat ping/pong
+REST publish: POST /v1/topics/{id}/events {payload, ttl, coalesce_key}
+Resume: connect with {topic: last_seq} -> replay missed (if retained) or snapshot
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Topic registry: topic_id, owner, retention (ring buffer size), coalescing policy
+Subscription routing: topic -> set of gateway nodes with subscribers (not per-user lists)
+Per-topic ring buffer: last N events / last T minutes for resume
+Connection state (gateway-local): user, topics, last_seq per topic, send queue
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Key abstraction: brokers track which gateways have subscribers for a topic, gateways track their own clients. Fan-out cost scales with gateways, not subscribers, until the last hop.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Publisher -> ingest API -> topic broker (seq, ring buffer)
+  -> distribution tree: regional relays -> gateway servers
+  -> per-client bounded queues (coalescing) -> WebSocket/SSE
+Background mobile -> push bridge (APNs/FCM), high priority only
+Gateways report aggregated topic interest upstream, not per user
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Publisher -> ingest API -> topic broker (assign seq, ring buffer)
+   -> distribution tree: regional relays -> gateway servers (subscribed topics only)
+   -> per-client send queues (bounded, coalescing) -> WebSocket/SSE clients
+Mobile background: push notification bridge (APNs/FCM) for high-priority topics
+Control plane: topic registry, gateway membership, subscription routing gossip
+```
+
+Gateways subscribe upstream only to topics their clients want; a gateway with zero subscribers for a topic receives nothing. Subscription changes propagate gateway→broker as aggregated interest (first subscriber joins topic, last leaves), not per-user churn.
+
+## Deep dives
+
+**Fan-out tree and hot topics.** Tree fan-out: broker → 20 regional relays → each → 50 gateways → each → 20k clients. Each level replicates; total copies still equals subscribers at last hop (unavoidable — bytes must reach clients), but no single node sources more than its children count. For mega-topics, pre-provision tree, use multicast-friendly placement (gateways in same AZ share relay), and coalesce aggressively. Alternative pull model (clients poll CDN-cached topic snapshot every few seconds) wins for huge audiences with seconds-level freshness — a score page polling a CDN is brutally efficient; push wins for latency and interactivity. Hybrid: push for engaged/foreground, CDN snapshot polling as fallback and for overflow.
+
+**Slow consumers and backpressure.** Per-client bounded send queue; policy per topic type: coalesce (replace pending update with newer — scores, prices), drop oldest (comments), or disconnect (client too slow to be useful; it can resume). Never let one client's TCP buffer stall a gateway's fan-out loop: non-blocking writes, per-connection byte budgets, evict chronic laggards. Publisher isolation: ingest acks after broker accepts, never waits for delivery.
+
+**Ordering, dedupe, resume.** Per-topic sequence numbers; clients detect gaps. Ring buffer retains e.g. last 1,000 events or 5 minutes per topic; reconnecting client sends last_seq, broker/gateway replays gap or sends snapshot + "resync" marker if gap too old. At-most-once topics skip replay; important topics retain longer. Duplicate delivery after reconnect deduped by seq on client.
+
+**Presence of interest and churn.** Flash crowds (goal scored, everyone opens app): connection storms — accept rate limiting, jittered client reconnect, pre-scaled gateway capacity for scheduled events, and admission control shedding to snapshot polling. Subscription churn aggregated at gateway; broker sees interest changes at gateway granularity.
+
+**Auth and topic access.** Subscribe authorised per topic (private topics: signed subscription tokens with expiry, checked at gateway, cached). Publisher auth separate; rate limits per publisher/topic; payload size caps. Revoking a user mid-connection: control message to gateways to drop subscriptions.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Push tree + WebSocket (chosen) | Sub-second, interactive, many topics | Connection fleet cost/complexity |
+| CDN snapshot polling | Mega-audience, seconds freshness OK | Latency; poll load if uncached |
+| Managed (Pusher/Ably/Firebase) | Speed, moderate scale | Cost at 50M connections; control |
+| Kafka + consumer per client | Durable replay needed | Connection fan-out not its job |
+
+## Scaling and failure handling
+
+Gateway death: clients reconnect (jitter) to other gateways, resume by seq; subscription interest re-registers in aggregate. Relay/broker failure: tree re-routes via alternate parents; brief duplicate/gap handled by seq. Region failure: clients steered to other regions, topics replicated with seq continuity per region (accept regional seq spaces with epoch). Load shedding order: reduce update frequency (coalesce harder), drop low-priority topics, shed to polling, protect connection acceptance for already-connected clients.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Gateways | EKS + NLB | GKE + Cloud LB | AKS + Front Door |
+| Broker/relay | EKS + MSK for ingest | GKE + Pub/Sub | AKS + Event Hubs |
+| Snapshot/CDN fallback | CloudFront + S3 | Cloud CDN + Storage | Front Door + Blob |
+| Push bridge | SNS / AWS End User Messaging | FCM | Notification Hubs |
+| Routing state | ElastiCache Redis | Memorystore | Azure Managed Redis |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Broker tracking per-user subscriptions centrally (1B-entry bottleneck).
+- Unbounded per-client queues; one slow phone OOMs a gateway.
+- Sending every tick to every subscriber with no coalescing.
+- Publisher blocked on subscriber delivery.
+- Reconnect storm without jitter after gateway restart.
+- No sequence numbers: gaps/duplicates undetectable.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Live comments with moderation?** Topic per stream, coalesce/drop policy, moderation filter before broker, slow-mode rate limits per user; replay short.
 
-## Rubric
+**Exactly-once alerts?** Persist alert events, per-user delivery tracking + push fallback; that is notification system territory — pub/sub carries the live copy.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Per-user private topics (order updates)?** Topic per user/order with signed tokens; fan-out tiny, routing still gateway-aggregated.
 
-## 60-90 second closing
+**Bandwidth cost reduction?** Delta encoding, binary protocol, coalescing, CDN polling for mega-topics, regional egress placement.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Ordering across topics?** Not guaranteed; embed timestamps/versions in payload if client must merge.
+
+## Rubric and closing
+
+Rubric: requirements/delivery classes (15), fan-out and bandwidth maths (25), tree distribution + gateway aggregation (25), backpressure/coalescing (15), resume/ordering (10), failure/shedding (10).
+
+Closing: "Brokers route by gateway interest, not per-user lists, and a distribution tree replicates hot topics region by region so no node sources 20M copies. Gateways hold the sockets, enforce per-client bounded queues, and coalesce superseded updates — a score tick replaces the pending one instead of queueing behind it. Per-topic sequences plus a short ring buffer make reconnects resumable, publishers never wait for subscribers, and when load exceeds push capacity we shed to CDN snapshot polling rather than fall over."

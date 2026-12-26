@@ -3,85 +3,112 @@ title: Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment
 group: AI System Design
 order: 76
 ---
+
 # Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment
 
-> Lens: FDPM, FDE
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A forward-deployed team must take an enterprise AI deployment from discovery to rollout: stakeholder mapping, use-case selection, data access, pilot design, integration, change management and scale-up across business units.
 
-## Prompt
+**Objective.** North-star: pilot proves agreed outcome metric in 10 weeks; rollout to 3 business units in 6 months with adoption above 70% of target users (hypothetical). Guardrails: security review passed before production data access; success criteria signed before pilot starts.
 
-You are the system design lead facing this situation: **Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Who owns the outcome and budget?** Named business sponsor with P&L metric; IT/security as partners, not gatekeepers discovered late.
+- **What data and systems are in scope?** Inventory sources, owners, access path and classification in week 1-2; data access is the usual critical path.
+- **What does the pilot have to prove, to whom?** Metric, threshold, sample size and decision date agreed in writing before building.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Start from demand, not from a diagram for “Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Discovery | Weeks 1-3: 25 stakeholder interviews, process mining on 6 candidate workflows (hypothetical) |  |
+| Pilot | 120 users, 1 business unit, 6 weeks live | Baseline metric measured 4 weeks prior |
+| Integration | 4 systems: IdP, CRM, document store, data warehouse | SSO + ACL mirroring mandatory |
+| Rollout | 3 BUs, 2,400 users by month 6 | Support model: champions per BU + vendor office hours |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Discovery (wks 1-3): observe workflows, baseline volume/error/cost
+  -> score use cases (value x feasibility x data readiness) -> pick 1
+Blueprint: customer-cloud architecture, data flows, eval + rollback
+  -> security review in week 3
+Pilot: thin slice, 120 users, real data, outcome+adoption metrics
+Scale factory: onboarding pack per BU (data, security, training)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Components for “Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment” are split by latency and trust boundary; each box below has one job and a measurable failure mode.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Discovery kit: workflow observation, volume/error/cost baseline per candidate use case, scored by value x feasibility x data readiness; pick one pilot, park the rest visibly.
+- Solution blueprint: architecture within customer cloud/VPC, data flows with classification, integration points, eval plan, and rollback — reviewed with security in week 3, not week 9.
+- Pilot build: thin vertical slice on real data for the 120-user cohort, instrumentation for outcome metric and adoption from day one.
+- Enablement: role-based training, champion network, in-workflow help, feedback channel with 48 h response SLA during pilot.
+- Scale factory: repeatable onboarding pack (data checklist, security pack, training, comms) so BU 2 and 3 take weeks, not quarters.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Eval set built from customer examples during discovery — the pilot is judged on their cases, not vendor demos. Baseline measurement uses existing system data where possible to avoid survey bias. Data access requests filed in week 1 with classification and retention terms; synthetic/masked data unblocks build while approvals run. Adoption telemetry (active users, task completion, override rate) treated as product data with customer ownership.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Pilot gates: outcome metric vs baseline with pre-agreed threshold, user adoption and satisfaction, eval quality on customer golden set, security/ops readiness. Go/no-go meeting with sponsor on the decision date; a failed gate triggers fix-or-stop, not silent extension. Rollout waves gated on support ticket rates and champion readiness per BU.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+FDE team: 2 engineers + 1 PM/DS for pilot quarter ~$210k loaded; customer internal time budgeted explicitly (sponsor 2 h/week, SMEs 4 h/week, security review). Pilot value case: workflow saves 11 min x 9,000 tasks/month x $0.95/min = $94k/month at full BU scale; payback inside rollout quarter if adoption holds.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Run discovery-to-rollout as an outcome programme with signed success criteria. Phase 1 (weeks 1-3): stakeholder map, workflow baselines, use-case scoring, security engagement and data-access requests filed. Phase 2: 120-user pilot on real data with adoption and outcome instrumentation; go/no-go on the agreed date. Phase 3: scale factory onboarding for further business units with champions and support model. A pilot that misses its gate is fixed or stopped explicitly — silent extension destroys credibility for rollout.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Big-bang enterprise rollout: wins on licence economics; loses on adoption, security surprises and unproven value at scale.
+- Customer self-serve deployment with docs only: wins on vendor cost; loses where integration, data access and change management are the real work — which is most enterprise AI.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Scaling constraint is organisational: data access per BU, local process variants, training capacity. Technical scale pre-provisioned; rollout waves sized by support capacity (1 champion per 150 users). Localisation and works-council/union consultation scheduled per region where employee monitoring concerns apply.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+Deploy in customer cloud: AWS (Bedrock/SageMaker in their VPC), GCP (Agent Platform (formerly Vertex AI), VPC-SC), or Azure (Azure OpenAI, Private Endpoints) following customer estate. Artefacts, evals and runbooks handed over in customer repos; no vendor-side data retention by default.
+
+## Traps that fail this case
+
+- Pilot on cherry-picked easy cases that cannot scale to real mix.
+- Success criteria negotiated after results arrive.
+- Security engaged at week 9, discovering a data-classification blocker.
+- Training treated as a launch email instead of workflow change.
+
+## Interview follow-ups
+
+**Sponsor leaves mid-pilot?** Steering group with deputy sponsor and written success criteria survives personnel change; re-confirm metric with successor in week one.
+
+**Data access delayed 6 weeks?** Masked/synthetic data keeps build moving; pilot clock and gates renegotiated transparently, not compressed silently.
+
+**Users route around the tool?** Adoption telemetry plus champion interviews; usually workflow fit or trust — fix the step that adds work, publish override-rate improvements.
+
+**Pilot succeeds but BU2 process differs?** Variant analysis in scale factory; configure, don't fork — forks kill upgrade path.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Framing | Objective plus guardrail metrics quantified up front |
+| Sizing | Exhibit arithmetic survives peak-factor and headroom checks |
+| Design | Data flow, stores and decision rights unambiguous |
+| Quality | Eval gates, drift/audit loops and rollback defined |
+| Cost | Unit economics tied to outcome, not raw usage |
+| Judgement | Alternates and failure handling argued with conditions |
+
+## 60–90 second closing
+
+Forward deployment is outcome engineering: baseline first, signed success criteria, security early, thin pilot on real data, then a repeatable scale pack. Adoption and outcome metric, not licences deployed, define rollout progress.

@@ -5,83 +5,121 @@ order: 32
 ---
 # Design Live Streaming (Twitch / YouTube Live)
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 32; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design ingest-to-playback for creators broadcasting live to many viewers, with chat, low delay for interactive streams, VOD replay, and moderation. Objective: p95 glass-to-glass delay under 8 seconds in standard mode and under 2 seconds in low-latency mode, rebuffering below 0.5% of watch time, 99.95% playback availability. Constraints: creators upload over unstable home uplinks; one viral stream can take 40% of concurrent viewers; copyrighted audio must be muted within minutes; egress dominates cost, so cache hit ratio is a first-class metric.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design Live Streaming (Twitch / YouTube Live)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- One-way broadcast or interactive (auctions, gaming)? Assume both: two latency tiers, chosen per stream.
+- Peak concurrency and creator count? Assume 2M concurrent viewers, 50k concurrent streams at peak, median stream only 12 viewers.
+- Is chat in scope? Yes, but as a separate fan-out system; it must never block video.
+- Recording retention? VOD kept 60 days for partners, 14 days otherwise; clips permanent.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Ingest: 50k streams x 6 Mbps source        = 300 Gbps aggregate ingest
+Renditions per stream: 1080p6 + 720p3 + 480p1.5 + 360p0.8 + audio0.128
+                                           = ~11.4 Mbps stored/served ladder
+Transcode output: 50k x 11.4 Mbps          = 570 Gbps into origin (mostly unwatched)
+Viewer egress: 2M viewers x 2.5 Mbps avg   = 5 Tbps at peak
+Segment size: 2 s segments, 720p at 3 Mbps = 750 KB per segment
+Chat: 2M viewers, 1% send/min              = ~333 msgs/s average, 50k/s on a viral channel
+Storage: 50k streams x 2 h x 11.4 Mbps / 8 = ~513 TB/day before VOD expiry
+```
 
-## Structure
+The median stream has 12 viewers, so transcoding every stream into five renditions immediately wastes roughly 70% of encode compute. Just-in-time transcoding for the long tail, full ladder only above 100 viewers, is the central cost decision.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/streams                 {title, latency_mode, category} -> {stream_id, ingest_key, rtmp_url}
+POST /v1/streams/{id}/end
+GET  /v1/streams/{id}/playback   -> {hls_url, dash_url, webrtc_url?, token, expires_at}
+POST /v1/streams/{id}/chat       {body, client_msg_id}  (idempotent)
+GET  /v1/channels/{id}/vod?cursor=
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+streams(stream_id, creator_id, state, latency_mode, started_at, region, viewer_peak)
+renditions(stream_id, quality, bitrate_kbps, codec, segment_prefix)
+segments(stream_id, quality, seq, pts_ms, s3_key, duration_ms)  -- manifest source
+chat_messages(stream_id, seq, user_id, body, ts, moderation_state)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Segment sequence numbers, not wall-clock, order playback; presentation timestamps align audio/video renditions for ABR switching.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Creator --RTMP/SRT/WebRTC--> regional ingest (key check, probe)
+  -> source segments -> object storage
+  -> transcoder pool (JIT ladder; full ladder if popular)
+  -> packager: HLS/DASH, 2s CMAF (LL mode: 200ms parts)
+  -> multi-CDN -> viewers        chat: WS gateways (separate)
+Audio fingerprint -> mute VOD ranges; takedown -> slate in 1 segment
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Creator pushes RTMP/SRT/WebRTC to a regional ingest edge; SRT preferred for lossy uplinks because it retransmits within a latency budget. Ingest validates the stream key, probes codecs, and writes source segments to object storage while a transcoder pool (GPU NVENC) produces the ladder for popular streams; small streams get source-plus-360p and on-demand renditions when a viewer requests a quality that does not exist yet, with the first viewer waiting one segment.
 
-## Deployment — AWS / Google Cloud / Azure
+A packager emits HLS/DASH manifests referencing 2-second CMAF segments; low-latency mode uses partial segments (200 ms parts) and blocking playlist reload. Manifests are generated from the segments table by a stateless service behind CDN with 1-second TTL; segments themselves are immutable and cached for the VOD lifetime. Multi-CDN steering by measured throughput per ASN/region protects against one CDN's regional failure during a final.
 
-| Layer | AWS | Google Cloud | Azure |
+Chat runs on WebSocket gateways sharded by stream_id; messages go through a per-stream sequencer, automated filters (rate limit, banned terms, link policy), then fan-out via pub/sub. A 500k-viewer channel cannot deliver every message to every viewer usefully, so slow-mode, sampled display, and per-viewer rate caps are product features, not afterthoughts. Viewer counts are approximate, computed from CDN logs and heartbeat sampling, never exact counters on the hot path.
+
+Moderation: audio fingerprinting on a 30-second sliding window mutes VOD ranges; live takedown is a stream-state flip that makes the packager serve a slate within one segment.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| HLS/DASH over CDN (recommended) | Mass audiences, cost per viewer-hour matters | Sub-second interaction required |
+| WebRTC SFU for everyone | Auctions, co-hosting, <1 s delay | Egress cost: SFU media is not CDN-cacheable; 2M viewers is prohibitive |
+| Peer-to-peer assisted delivery | Bandwidth cost crisis, desktop-heavy audience | NAT failures, rights-holder objections, unpredictable quality |
+
+Hybrid is the answer: WebRTC for hosts/guests and low-latency small rooms, HLS for the mass audience, same ingest.
+
+## Scaling and failure handling
+
+Hot stream: pre-warm CDN caches when viewer growth exceeds 10k/min, pin segments at mid-tier caches, and shed chat before video. Ingest region failure: creators reconnect to a backup ingest URL with the same key; segments already stored remain playable, manifest shows a discontinuity tag. Transcoder saturation: degrade ladder (drop 1080p) before delaying segments; delay destroys liveness for everyone, resolution only for some. Thundering herd at stream start: signed playback tokens issued by a cached endpoint, manifest TTL jitter.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Ingest/transcode | IVS or MediaLive + EC2 GPU | Livestream API / GKE GPU | Partner encoder / AKS GPU (Azure Media Services retired 2024) |
+| Storage/CDN | S3 + CloudFront | GCS + Cloud CDN | Blob + Front Door |
+| Chat | API Gateway WebSocket / ECS | GKE + Pub/Sub | SignalR / AKS |
+| Fingerprinting | Custom fingerprinting on ECS/EKS | custom on Dataflow | custom on AKS |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Managed IVS-style ingest wins until transcode customisation or egress pricing at 5 Tbps forces self-managed packagers.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Transcoding the full ladder for 12-viewer streams; compute bill with no viewers.
+- Exact viewer counters and per-viewer state in the playback path.
+- Treating chat fan-out as trivial because average rate is low; one channel is the load.
+- 6-second segments with a "low latency" claim; segment duration sets the floor.
+- No discontinuity handling on creator reconnect, so players stall on timestamp gaps.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**A stream jumps from 1k to 800k viewers in 3 minutes. What breaks?** CDN cache fill and manifest origin first. Mitigate with request collapsing at mid-tier, pre-warming triggered by growth rate, and serving stale manifests for 2 seconds rather than erroring.
+
+**How do you cut egress cost 30%?** Raise cache hit ratio (longer segment reuse, fewer renditions), AV1 for top streams where decode support exists (30-40% bitrate saving), and cap default quality on mobile data. Measure cost per viewer-hour by rendition.
+
+**Creator's uplink drops to 1 Mbps mid-stream.** Ingest accepts, transcodes down, player ABR drops to 360p; show "source unstable" to creator with bitrate graph. Never buffer-ingest to catch up; liveness beats completeness, gaps become VOD discontinuities.
+
+**Chat raid with 20k bot accounts.** Account-age and follower-only modes, per-IP/ASN rate limits, shadow-drop filtered messages so bots get no signal, human mods get a bulk-action queue.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Capacity maths with ladder/egress numbers 25; ingest-transcode-CDN architecture 25; latency tier trade-offs 15; chat and moderation separation 15; failure and hot-stream handling 10; cost awareness 10.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Ingest regionally over SRT, transcode just-in-time so the 12-viewer median stream does not burn a five-rendition ladder, package 2-second CMAF segments to multi-CDN HLS, and reserve WebRTC for hosts and genuinely interactive rooms. At a hypothetical 2M concurrent viewers that is 5 Tbps of egress, so cache hit ratio and AV1 on top streams are where the money is. Chat is a separate sharded fan-out that can degrade without touching video. The design flips only if sub-second delay becomes the default product, at which point egress cost, not engineering, is the argument to have."

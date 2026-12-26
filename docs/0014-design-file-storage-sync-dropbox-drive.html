@@ -116,74 +116,81 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-file-storage-sync-dropbox-drive">Design File Storage &amp; Sync (Dropbox / Drive)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design File Storage &amp; Sync (Dropbox / Drive)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Upload/download files from desktop/mobile/web, automatic sync across a user's devices, folder sharing with permissions (view/edit), version history (30 days+), trash/restore, offline edits reconciled on reconnect, large files (up to 100 GB) resumable, delta sync so editing 1 MB of a 1 GB file uploads ~1 MB. Out of scope: real-time co-editing (separate case), full-text search depth (metadata + basic content index only).</p>
+<p>Targets: durability 11 nines for stored data (object-store class), sync propagation p95 &lt; 10 s for small changes when online, no silent data loss on conflicts — conflict copies over overwrites. Bandwidth efficiency is a feature: dedupe and delta sync directly cut cost.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 100M users, 10M DAU syncing, average stored 20 GB/user → 2 EB logical. With dedupe (identical blocks across users/files) maybe 40% saving → 1.2 EB physical before erasure-coding overhead (~1.4x) → ~1.7 EB raw. That is hyperscale; the design must be block-based and content-addressed from day one.</p>
+<p>Changes: 10M DAU × 50 file changes/day = 500M metadata operations/day ≈ 5,800/s average, 30k/s peak — metadata service is a serious distributed DB workload. Upload bytes: 500M changes × average delta 200 KB = 100 TB/day ≈ 9.3 Gbps average ingress; downloads similar or higher. Block size choice: 4 MB blocks (Dropbox-style) — a 1 GB file = 256 blocks; block index per file version stored as manifest. Smaller blocks improve delta efficiency, worsen metadata (a 100 GB file at 256 KB blocks = 400k block refs per version).</p>
+<p>Metadata: files/folders/versions/shares — billions of rows; shard by user/namespace id. Block store: content-addressed by SHA-256 hash; block index maps hash → storage locations + refcount.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/files:upload-session {path, size, block_hashes:[...]}
+ -&gt; {missing_blocks:[indices], upload_urls}     # client uploads only missing blocks
+POST /v1/files:commit {session, parent_version} -&gt; {file_id, version, conflict?}
+GET  /v1/changes?cursor=... -&gt; ordered namespace changes since cursor (long-poll)
+GET  /v1/files/{id}/download -&gt; signed URLs per block / assembled stream
+POST /v1/shares {file_id, grantee, role}</code></pre>
+<pre><code>namespaces(id, owner_id, type: personal|shared)
+nodes(id, namespace_id, parent_id, name, type, current_version, deleted_at)
+versions(file_id, version_no, manifest_ref, size, author, ts)  -- manifest = block hash list
+blocks(hash PK, size, locations, refcount)
+shares(namespace_or_node_id, user_id, role)
+change_log(namespace_id, seq, node_id, change_type, version)  -- sync cursor source</code></pre>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client sync: watch FS -&gt; chunk+hash -&gt; ask missing blocks
+  -&gt; upload blocks direct (presigned) -&gt; commit manifest (atomic)
+Metadata svc (shard by namespace): versions, shares, change log
+Change notify (long-poll/WS) -&gt; devices pull missing blocks
+Block store: content-addressed, erasure-coded, replicated</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Client sync engine: watch FS -&gt; chunk+hash -&gt; ask server missing blocks
+   -&gt; upload blocks direct to block store (presigned) -&gt; commit manifest
+Metadata service (sharded by namespace): versions, shares, change log, conflict check
+Notification: long-poll/websocket per device -&gt; pull changes -&gt; download missing blocks
+Block store: content-addressed, erasure-coded, cross-region replication for durability
+Web/API: same metadata + block services; preview/thumbnail workers async</code></pre>
+<p>Commit is the atomic moment: blocks uploaded first (orphans garbage-collected), then manifest commit with parent-version check creates the new version and appends to change log in one metadata transaction.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Chunking and dedupe.</strong> Fixed 4 MB blocks are simple; content-defined chunking (rolling hash boundaries) survives insertions shifting all subsequent bytes — a 1-byte insert at the start of a 1 GB file invalidates every fixed block after it, but only ~1 content-defined chunk. Use content-defined chunking with target 1–4 MB, min/max bounds. Dedupe within user always; cross-user dedupe saves storage but leaks existence ("this file already exists") — a privacy/security concern for known-file confirmation attacks; mitigate by only deduping blocks the client proves possession of via hash challenge, and consider per-user encryption keys making cross-user dedupe impossible (product decision: E2EE vs dedupe/search).</p>
+<p><strong>Sync protocol and conflicts.</strong> Each namespace has a monotonic change sequence; devices keep a cursor, long-poll for changes, apply in order. Offline edits: client commits with parent_version it based on; if server version moved, server accepts as new version but flags conflict — client creates "file (conflicted copy)" for the losing branch rather than merging binaries. Rename/move are metadata ops with node ids stable across paths, so moving a folder does not re-upload content. Deletes are tombstones propagated via change log, purged after trash retention.</p>
+<p><strong>Sharing and permissions.</strong> Shared folder = namespace with member roles; permission checks on every metadata op and block download URL issuance (signed, short-lived, scoped to file version). Revoking access stops future sync; already-downloaded local copies cannot be clawed back — state honestly. Link sharing: capability URLs with optional password/expiry, view-only by default, download-disable is advisory (screenshots exist).</p>
+<p><strong>Version history and storage cost.</strong> Every version's manifest retained; blocks refcounted across versions/users; GC deletes zero-ref blocks after grace period. Old versions of frequently edited large files dominate cost: tier cold blocks to cheaper storage, cap version retention by plan, and store manifests compactly (delta-encoded block lists).</p>
+<p><strong>Client engine realities.</strong> Filesystem watching misses events → periodic rescan reconciliation. Partial downloads resume by block. Bandwidth throttling, LAN sync between devices on same network (peer transfer with server coordination) for large files. Sync status UX (syncing/synced/conflict) driven by change-log cursor lag — users forgive slowness, not uncertainty about whether a file is safe.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Block-level content-addressed (chosen)</td><td>Delta sync, dedupe, large files</td><td>Client + metadata complexity</td></tr>
+<tr><td>Whole-file upload (simple Drive clone)</td><td>Small files, MVP</td><td>Bandwidth, large-file pain</td></tr>
+<tr><td>Object storage + git-like versioning</td><td>Developer tools</td><td>Consumer UX, sharing model</td></tr>
+<tr><td>E2EE zero-knowledge</td><td>Privacy positioning</td><td>No web preview/search/dedupe; key loss = data loss</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Metadata shard hot namespace (company-wide shared folder): split change log reads via replicas, cache permission checks briefly. Block store node loss: erasure coding reconstructs; durability via cross-AZ/region placement. Metadata DB failure: sync pauses, clients queue changes locally — offline-first design means outage is delay, not loss. Corrupt block detection: hash verified on download and by background scrubbing; repair from replicas. GC bug deleting live blocks is the catastrophic failure: grace periods, refcount audits, and soft-delete quarantine before physical removal.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Block storage</td><td>S3 (Intelligent-Tiering/Glacier)</td><td>Cloud Storage (Nearline/Archive)</td><td>Blob (Cool/Archive)</td></tr>
+<tr><td>Metadata DB</td><td>DynamoDB/Aurora sharded</td><td>Bigtable/Spanner</td><td>Cosmos DB</td></tr>
+<tr><td>Change notifications</td><td>AppSync/WebSocket via ALB, SQS</td><td>Pub/Sub + Cloud Run WS</td><td>SignalR/Service Bus</td></tr>
+<tr><td>Preview workers</td><td>Lambda/ECS</td><td>Cloud Run</td><td>Container Apps/Functions</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Whole-file re-upload on every save.</li>
+<li>Path as identity: rename breaks sharing/history.</li>
+<li>Last-writer-wins silently destroying offline edits.</li>
+<li>Refcount GC without grace period/quarantine.</li>
+<li>Signed download URLs that never expire or ignore revocation.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>&larr; Design Ticket Booking (Concerts / Movies, Seat Selection)</a><a class='next' href='0015-design-nearby-places-location-search-maps.html'>Design Nearby Places / Location Search (Maps) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Real-time co-editing added?</strong> Separate OT/CRDT service for documents; file sync remains for everything else; do not force one model on both.</p>
+<p><strong>Search inside files?</strong> Async indexing pipeline extracting text; index sharded by user with permission filtering at query time; E2EE variant makes this client-side only.</p>
+<p><strong>Ransomware mass-encryption sync?</strong> Version history is the recovery; anomaly detection (mass change rate) pauses sync and alerts; immutable version retention window.</p>
+<p><strong>Migrating a user between regions (residency)?</strong> Namespace metadata + blocks replicated to new home region, cutover by cursor, old copies deleted per policy with audit log.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/conflict stance (15), capacity incl. dedupe/metadata maths (20), chunking/delta/dedupe (25), sync protocol and conflicts (20), sharing/permissions (10), durability/GC safety (10).</p>
+<p>Closing: "Files are content-defined chunks addressed by hash; clients upload only missing blocks directly to the block store, then commit a manifest atomically against a parent version. Namespaces carry a monotonic change log that devices follow by cursor, renames are metadata-only, and conflicting offline edits become conflict copies instead of silent loss. Sharing is namespace membership with short-lived signed block URLs, versions are retained manifests over refcounted blocks, and garbage collection quarantines before it deletes. Delta sync and dedupe are not optimisations here — at exabyte scale they are the cost model."</p></article><nav class='pager'><a href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>&larr; Design Ticket Booking (Concerts / Movies, Seat Selection)</a><a class='next' href='0015-design-nearby-places-location-search-maps.html'>Design Nearby Places / Location Search (Maps) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

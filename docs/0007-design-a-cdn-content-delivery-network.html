@@ -116,74 +116,77 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-cdn-content-delivery-network">Design a CDN (Content Delivery Network)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a CDN (Content Delivery Network)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Serve static and cacheable dynamic content (images, JS/CSS, video segments, API GETs) from edge locations near users: cache hit ratio &gt; 90% for static assets, time-to-first-byte p95 &lt; 50 ms for cache hits, instant purge (single URL &lt; 5 s globally), TLS everywhere with customer certificates, origin shielding so a viral asset does not stampede the origin, and per-customer traffic analytics. Support cache rules by path/header/cookie, signed URLs for private content, and HTTP/2+3.</p>
+<p>Out of scope: being the origin's compute platform (edge functions are an add-on, mentioned briefly), and caching truly personalised responses — those pass through with connection optimisation only.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume a mid-size CDN: 10 Tbps peak egress, 2M requests/s at edge. Average object served 500 KB (video segments and images dominate bytes; small assets dominate request count). Origin offload at 95% byte hit ratio means origin egress is 0.5 Tbps — still large, which is why a mid-tier shield cache layer exists between edge and origin.</p>
+<p>Edge storage: catalogue of cacheable objects maybe 100 PB logically, but the working set is what matters: if the hottest 1% of objects take 90% of requests, each PoP needs only its regional hot set — order 10–100 TB of NVMe per large PoP, with RAM for the hottest small objects and metadata. Cache admission policy decides what earns disk: caching a 2 GB video requested once evicts thousands of useful images, so admit on second request (or use TinyLFU-style frequency sketch) for large objects.</p>
+<p>Request routing maths: DNS-based steering with TTL 30–60 s reacts slowly to PoP failure; anycast reacts in seconds but gives less control. Most large CDNs blend: anycast to a nearby PoP, then internal load balancing across servers by consistent hashing on URL so the same object lands on the same server (maximising hit ratio) — hashing by URL across, say, 100 servers/PoP means each server's cache holds a distinct slice, multiplying effective PoP capacity ~100x versus every server caching everything.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>PUT  /v1/distributions {origin, cache_rules:[{path:"/img/*", ttl:86400, vary:["Accept"]}],
+                        signed_url_key, tls_cert}
+POST /v1/purge {urls:[...]}  or  {tags:["product-123"]}
+GET  /v1/analytics?distribution&amp;from&amp;to -&gt; bytes, requests, hit_ratio, status mix</code></pre>
+<pre><code>Object metadata (per edge server): key=hash(host,path,vary-headers), ttl, etag,
+  size, last_access, popularity sketch counters; body on NVMe, index in RAM
+Config: distributions, origins, rules -- replicated to all PoPs, versioned
+Purge stream: pub/sub fan-out of invalidations with per-PoP acknowledgement</code></pre>
+<h2 id="diagram">Diagram</h2>
+<pre><code>User -&gt; DNS/anycast -&gt; nearest PoP edge (hash by URL)
+  hit -&gt; serve RAM/NVMe
+  miss -&gt; request coalescing -&gt; regional shield cache -&gt; origin
+Origin reply cached per Cache-Control; stale-while-revalidate
+Control plane -&gt; config/certs/purge fan-out;  logs -&gt; analytics</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>User --DNS/anycast--&gt; nearest PoP --&gt; edge server (hash by URL)
+   hit  -&gt; serve from RAM/NVMe
+   miss -&gt; request coalescing (one fetch per object) -&gt; regional shield cache
+        -&gt; miss -&gt; origin (persistent connections, HTTP/2)
+Origin response cached per Cache-Control / rules; stale-while-revalidate
+Control plane: config + certs + purge fan-out to PoPs; logs --&gt; analytics pipeline</code></pre>
+<p>Request coalescing (collapsing) is essential: 10,000 simultaneous misses for one viral object become one origin fetch, the rest wait or serve stale. Stale-while-revalidate and stale-if-error let the edge serve slightly old content while refreshing or while the origin is down — availability over freshness for cacheable content.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Cache key design.</strong> Key = host + path + selected query params + selected <code>Vary</code> headers. Getting this wrong in either direction hurts: including tracking params (<code>utm_*</code>) fragments the cache and destroys hit ratio; excluding a header that changes content (language, encoding, device class) serves wrong variants. Default: strip known tracking params, normalise encoding to a few buckets (br/gzip/identity), and make cookie presence bypass cache unless rules say otherwise.</p>
+<p><strong>Eviction and admission.</strong> LRU is scan-vulnerable (one crawl of unique URLs flushes the cache). Segmented LRU or TinyLFU admission (admit only if the new object's estimated frequency beats the eviction victim's) protects hot content.</p>
+<p><strong>Purge and consistency.</strong> Purge by URL and by surrogate tag (all objects tagged <code>product-123</code>). Fan-out via persistent pub/sub to every PoP with ack tracking; target &lt; 5 s. But purge is inherently racy — an in-flight origin fetch can re-cache the old object after purge — so objects carry a version/generation and fetches started before the purge generation are discarded.</p>
+<p><strong>TLS and protocols.</strong> Terminate TLS at edge with session resumption and OCSP stapling; HTTP/3 (QUIC) cuts connection setup for mobile. Origin connections are pooled, persistent, and optionally mTLS so origins accept traffic only from the CDN (preventing bypass). Signed URLs: HMAC over path+expiry with a customer key, validated at edge in microseconds; key rotation with overlapping validity windows.</p>
+<p><strong>DDoS and abuse.</strong> Edge absorbs volumetric attacks by scale; per-IP/per-ASN rate limits, bot signals, and origin shielding (origin only talks to shield IPs) protect the customer. A CDN that lets attackers reach the origin directly has failed its second job.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Buy CDN (CloudFront/Akamai/Cloudflare)</td><td>Almost always for a product company</td><td>Cost at extreme scale; niche routing needs</td></tr>
+<tr><td>Build edge cache on cloud VMs</td><td>Learning, specific geography/compliance</td><td>Anycast, peering, DDoS capacity take years</td></tr>
+<tr><td>Origin-only with big cache headers</td><td>Tiny audience, one region</td><td>Global latency, origin bandwidth cost</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>PoP failure: anycast withdraws routes, DNS health checks steer away, neighbouring PoPs absorb load with colder caches — origin sees a miss surge, mitigated by shield layer and stale-if-error. Origin failure: serve stale within grace window, then controlled 502s; never let retries from every PoP multiply into an origin DDoS (coalescing + backoff).</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>CDN</td><td>CloudFront</td><td>Cloud CDN / Media CDN</td><td>Azure Front Door / CDN</td></tr>
+<tr><td>Origin storage</td><td>S3</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
+<tr><td>Edge compute</td><td>Lambda@Edge / CloudFront Functions</td><td>Cloud Run / edge extensions</td><td>Front Door rules / Functions</td></tr>
+<tr><td>Shield/origin LB</td><td>ALB + Global Accelerator</td><td>Global Load Balancing</td><td>Front Door origin groups</td></tr>
+<tr><td>Analytics</td><td>CloudFront logs + Athena</td><td>Cloud Logging + BigQuery</td><td>Front Door logs + Data Explorer</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Caching private/authenticated responses; ignoring <code>Vary</code> or <code>Set-Cookie</code>.</li>
+<li>Cache key including session ids or tracking params — hit ratio near zero.</li>
+<li>No request coalescing: viral object = origin stampede.</li>
+<li>Long TTLs with no purge path when content must change now.</li>
+<li>Every edge server caching everything instead of hashing by URL.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0006-design-an-api-gateway.html'>&larr; Design an API Gateway</a><a class='next' href='0008-design-photo-sharing-instagram-like-upload-feed-media.html'>Design Photo Sharing (Instagram-like Upload &amp; Feed Media) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Hit ratio is 60%, how do you debug?</strong> Segment by content type/path: check cache-key fragmentation (query params), TTLs too short, <code>Vary: *</code> or cookies bypassing, long-tail catalogue where admission policy matters. Byte hit ratio and request hit ratio tell different stories; report both.</p>
+<p><strong>Dynamic API caching?</strong> Short TTL (5–30 s) with stale-while-revalidate for read-heavy, non-personalised GETs; surrogate-key purge on writes. Personalised responses: pass through, but still gain TLS/connection optimisation and HTTP/3.</p>
+<p><strong>Video delivery specifics?</strong> Segmented formats (HLS/DASH): manifest short TTL, segments long TTL and immutable; byte-range caching; pre-positioning predicted-popular content in PoPs overnight.</p>
+<p><strong>Cost optimisation?</strong> Hit ratio is money: origin egress and request fees dominate. Tiered caching (shield), longer TTLs with purge, and compression (brotli) usually beat negotiating unit price.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements incl. purge/hit-ratio targets (15), capacity and working-set maths (20), cache key/admission/eviction (25), coalescing, shield, stale semantics (20), TLS/signed URLs/security (10), failure behaviour (10).</p>
+<p>Closing: "Route users by anycast to a nearby PoP, hash objects to servers within the PoP so cache capacity multiplies, and protect the origin with request coalescing plus a shield tier. The design lives or dies on the cache key — strip tracking params, respect Vary and private directives absolutely — and on admission policy, so one-hit wonders never evict hot content. Purge fans out in seconds with generation checks, stale-while-revalidate covers origin blips, and signed URLs plus origin lockdown keep private content private.</p></article><nav class='pager'><a href='0006-design-an-api-gateway.html'>&larr; Design an API Gateway</a><a class='next' href='0008-design-photo-sharing-instagram-like-upload-feed-media.html'>Design Photo Sharing (Instagram-like Upload &amp; Feed Media) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

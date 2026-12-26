@@ -5,83 +5,134 @@ order: 61
 ---
 # Design AI Search & Recommendation (Semantic + Personalised)
 
-> Lens: AI PM, AI Engineer
+> Hypothetical teaching numbers for case 61; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design search plus recommendations for a content/commerce catalogue where queries are natural language ("gift for a runner who hates gadgets under $50"), results are personalised, and an AI answer summarises top results with citations. Objective: search success (click/purchase or satisfied answer) up 15% over keyword baseline, p95 results under 400 ms, answer generation streaming after results. Constraints: catalogue 50M items with prices/availability changing hourly; personalisation must respect privacy/opt-out; sponsored results labelled and separated; hallucinated products/prices are unacceptable.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design AI Search & Recommendation (Semantic + Personalised)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Catalogue/traffic? Assume 50M items, 20M searches/day, peak 1,500 queries/s, 100M DAU browsing.
+- Personalisation signals? Purchase/view history, follows, location, price sensitivity; opt-out honoured.
+- Answer scope? Summary over retrieved items only, with citations; no invented items.
+- Freshness? Price/availability updates within 15 minutes; new items searchable in 1 hour.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Queries: 20M/day, peak 1,500/s; retrieval top-200 hybrid, rank to 50, show 20
+Index: 50M items, embedding 768 dims int8 = 38 GB; BM25 index ~200 GB
+  sharded/replicated; filters: category, price, availability, location
+Feature reads: 1,500 q/s x 200 candidates = 300k candidate feature reads/s
+  -> candidate features in index/co-located, user features cached per session
+Answer generation: 30% queries get AI summary, 1,500 in / 250 out tokens
+  = 6M summaries/day, streamed, cached for identical query+context class
+Recommendations: home feed precomputed per user segment + real-time rerank
+  100M DAU x 50 items refreshed hourly for active users only
+Updates: 2M item updates/day (price/stock) -> streaming index updates
+```
 
-## Structure
+Candidate-feature locality again: ranking 200 candidates per query at 1,500 q/s cannot fetch features remotely per candidate.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+GET  /v1/search?q=&user_id=&filters=&cursor=
+  -> {results:[{item_id, title, price, availability, sponsored, reason}],
+      answer_stream_url?, facets, latency_ms}
+GET  /v1/recommendations?user_id=&surface=home -> items with reason codes
+POST /v1/events {user_id, item_id, type: impression|click|purchase, position, query_id}
+POST /v1/catalogue/items {item_id, title, description, price, attrs, availability}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+items(item_id, seller_id, title, description, category, price_minor, availability, updated_at)
+item_embeddings(item_id, model_version, vector_ref)
+user_profiles(user_id, interest_vector, price_band, locale, personalisation_opt_out)
+search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Price/availability in results come from the item store at render time for top results, not from stale index copies alone.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+Query understanding: language detection, intent classification (navigational, transactional, exploratory), entity/constraint extraction (budget, recipient, attributes), query rewriting/expansion with synonyms and embeddings. Retrieval hybrid: BM25 for exact terms/brands/SKUs, vector ANN for semantic match, personalised candidate source from user interest vector, trending/fresh source; fusion then filtering (availability, location, policy, sponsored separation). Ranking model predicts click/purchase/satisfaction with features: relevance, personalisation affinity, price fit, quality signals (ratings, returns), freshness, diversity; sponsored slots ranked separately with labelling and relevance floor.
 
-## Scaling
+AI answer layer retrieves top items, generates summary constrained to those items with citations to item cards; numeric verifier checks prices against item store; if retrieval confidence low, show results without answer rather than summarising weak matches. Recommendations share retrieval/ranking stack with different candidate sources and slate rules (diversity, novelty, fatigue). Feedback loop: impressions/clicks/purchases logged with position and query context; training corrects position bias; offline relevance judgements plus online A/B with search-success metric.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Privacy: personalisation opt-out switches to contextual ranking; user profile deletable; sensitive categories excluded from personalisation signals; reason codes ("because you bought running shoes") shown and controllable.
 
-## Deployment — AWS / Google Cloud / Azure
+## Diagram
 
-| Layer | AWS | Google Cloud | Azure |
+```text
+[Query: 'gift for runner <$50'] -> [Query understanding: intent,
+                                     budget/entity constraints]
+                                            |
+              +-----------------+-----------+------------+
+              v                 v                        v
+        [BM25 exact/SKU]  [Vector ANN semantic]  [Personalised + trending]
+              +-----------------+-----------+------------+
+                                v
+                    [Fusion + filters: stock, price, policy]
+                                v
+                    [Ranker: relevance, affinity, price fit,
+                     quality, diversity; sponsored separate]
+                                |
+              +-----------------+------------------+
+              v                                    v
+     [Results render first]              [AI answer: cited items only,
+      price rechecked at render           price-verified, streamed]
+[Impressions/clicks/purchases + position] -> [Training, bias-corrected]
+```
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Hybrid retrieval + ranker + grounded answer (recommended) | Natural-language queries, large catalogue | Small catalogue, exact-match dominance |
+| Keyword search + filters only | SKU/part-number search | Semantic intent, discovery |
+| LLM answer only, no result list | Pure Q&A | Shopping comparison, trust, sponsored transparency |
+
+## Scaling and failure handling
+
+Index sharded by item hash/category with replicas per region; query fan-out with deadlines, partial results over failure. Hot queries cached with personalisation class key; answer cache invalidated on price/availability change for cited items. Ranking model timeout falls back to fusion order; personalisation service outage falls back to contextual ranking. Catalogue update lag monitored; stale price display is a correctness bug with alert threshold.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Search index | OpenSearch | Vertex AI Search/custom | Azure AI Search |
+| Ranking | Amazon SageMaker AI/EKS | Vertex AI/GKE | Azure ML/AKS |
+| Answer LLM | Bedrock | Gemini/Vertex AI | Azure OpenAI |
+| Events/features | Kinesis + ElastiCache | Pub/Sub + Memorystore | Event Hubs + Azure Managed Redis |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Item/event schemas and ranking features stay portable; index engine is replaceable.
+
+Service check: the GCP column's Vertex AI Search is Google Cloud's managed semantic-search offering; its extension/API surface is documented at https://docs.cloud.google.com/vertex-ai/generative-ai/docs/extensions/vertex-ai-search — verify ranking controls there before assuming feature parity with a self-run OpenSearch index.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Answer summarising items not in results, or prices from model memory.
+- Sponsored results blended invisibly into organic ranking.
+- Personalisation without opt-out or reason codes; trust and regulation both fail.
+- Training ranker on clicks without position-bias correction.
+- Stale price/availability from index copies shown as fact.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Semantic search hurts exact SKU queries.** Intent routing: navigational/exact queries weight BM25 and exact-match boost; measure success by intent slice, not blended.
+
+**Answer cites a sold-out item.** Availability rechecked at render; answer regenerated or item removed with citation update; cache invalidation on stock change.
+
+**Personalisation creates filter bubble complaints.** Diversity/novelty in slate, reason codes with controls, exploration slots; measure catalogue coverage and seller concentration.
+
+**Latency p95 900 ms.** Stage profile: query understanding, retrieval fan-out, ranking features, answer start. Results must not wait for answer; stream answer after results render.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Hybrid retrieval/query understanding 25; ranking/personalisation design 20; grounded answer safety 20; capacity/feature locality maths 20; privacy/sponsored transparency 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Query understanding extracts constraints, hybrid BM25 plus vector retrieval finds candidates, a ranker blends relevance, personal affinity, price fit, and quality with sponsored slots separated and labelled, and the AI answer summarises only retrieved items with citations and price verification. At a hypothetical 1,500 queries a second, candidate features live with the index and results render before the answer streams. Personalisation carries reason codes and opt-out, and success is measured by intent slice so semantic gains do not hide exact-search regressions."

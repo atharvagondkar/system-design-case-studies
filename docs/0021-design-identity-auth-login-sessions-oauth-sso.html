@@ -116,74 +116,97 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-identity-auth-login-sessions-oauth-sso">Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Accounts with email/phone + password, social login, MFA (TOTP, WebAuthn/passkeys, SMS as fallback), sessions across devices, OAuth 2.0/OIDC provider for first- and third-party apps, enterprise SSO (SAML/OIDC federation, SCIM provisioning), account recovery, and risk-based step-up (new device, impossible travel). Security is the product: credential stuffing defence, breached-password screening, audit logs.</p>
+<p>Targets: login p95 &lt; 500 ms excluding MFA user time; token validation at services local and &lt; 1 ms; revocation of sessions/tokens effective &lt; 60 s; availability 99.99% — auth down means product down. Out of scope: authorisation policy depth (RBAC/ABAC mentioned), KYC identity proofing.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 500M accounts, 100M DAU, 200M logins/day ≈ 2,300/s average, 10,000/s peak. Password hashing dominates login CPU: Argon2id tuned ~250 ms and 64 MB memory per verification → 10,000/s × 0.25 s = 2,500 cores just hashing at peak, and memory concurrency limits per node. That cost is intentional (slows offline cracking) but must be capacity-planned and protected: rate-limit login attempts before hashing where possible, queue/shedding under credential-stuffing floods so hashing capacity is not a DoS amplifier.</p>
+<p>Token validation: APIs see 1M req/s; JWT validation is local signature check (~50 µs) with cached JWKS — no auth-service call per request. Session store: 300M active sessions × 200 B = 60 GB in Redis-class store sharded by user/session id. Refresh token rotations: mobile apps refresh hourly → 100M/day ≈ 1,160/s writes, trivial.</p>
+<p>Credential stuffing volume can exceed legitimate logins 10x during attacks; edge rate limiting and bot defence absorb before origin.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/login {identifier, password} -&gt; session cookie / {mfa_required, challenge_id}
+POST /v1/login/mfa {challenge_id, code}
+GET  /oauth2/authorize?client_id&amp;redirect_uri&amp;scope&amp;code_challenge (PKCE)
+POST /oauth2/token {grant_type: authorization_code|refresh_token, ...}
+GET  /.well-known/jwks.json ; GET /userinfo
+POST /v1/sessions/revoke {session_id|all}</code></pre>
+<pre><code>users(id, email CITEXT UNIQUE, phone, password_hash, status, created_at)
+credentials(user_id, type: password|totp|webauthn|social, secret_ref, metadata)
+sessions(id, user_id, device_id, created_at, last_seen, expires_at, revoked_at, ip_hash)
+refresh_tokens(token_hash PK, user_id, family_id, expires_at, rotated_from, revoked)
+oauth_clients(id, secret_hash, redirect_uris, scopes, type: public|confidential)
+federations(org_id, protocol: saml|oidc, idp_metadata, attribute_mapping)
+audit_log(actor, action, target, ts, ip, result)  -- append-only</code></pre>
+<p>Tokens and secrets stored hashed (refresh tokens, client secrets, recovery codes); passwords Argon2id with per-user salt, parameters versioned for upgrades.</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Clients -&gt; edge (WAF, bot/rate limits) -&gt; auth service (stateless, autoscaled)
+   |- credential verification (Argon2 pool, breached-password check)
+   |- risk engine (device, velocity, geo) -&gt; allow / MFA step-up / deny
+   |- session service (Redis + DB) ; token service (JWT signing, JWKS)
+   |- federation adapters (SAML/OIDC to enterprise IdPs), SCIM endpoints
+APIs validate JWT locally; revocation list + short access-token TTL bound staleness
+Events -&gt; audit log, security analytics, user notifications (new device login)</code></pre>
+<p>Signing keys in KMS/HSM, rotated with overlapping JWKS publication; access tokens short-lived (5–15 min), refresh tokens rotating with reuse detection.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Web/mobile/3P apps] --login, OAuth code+PKCE--&gt; [Edge WAF + rate limits]
+        |                                                |
+        | session cookie / JWT (5-15 min)                v
+        +&lt;------------------------------- [Auth service: risk engine]
+                                                 |          |
+                          [Argon2id pool] &lt;------+          +--&gt; [MFA: passkey/
+                          breached-pw check                      TOTP/SMS]
+                                                 |
+              [Session store: Redis] &lt;-----------+--&gt; [Token svc: JWKS/KMS]
+              [Refresh families + reuse detect]        |
+[Enterprise IdP] --SAML 2.0/OIDC + SCIM--&gt; [Federation adapters]
+[APIs] --validate JWT locally, cached JWKS--&gt; [Revocation list &lt;60 s]
+[All auth events] --------------------------&gt; [Append-only audit log]</code></pre>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Sessions vs JWTs.</strong> Web: opaque session cookie (HttpOnly, Secure, SameSite) backed by server-side session — instant revocation, device list, "log out everywhere". APIs/mobile: JWT access token + rotating refresh token. Refresh reuse detection: if an old refresh token is presented again, treat as theft — revoke whole token family and force re-login. Token binding to device key (DPoP/mTLS) for high-assurance clients.</p>
+<p><strong>OAuth/OIDC correctness.</strong> Authorization code flow with PKCE for all clients (including confidential), exact redirect URI matching, state + nonce, scopes least-privilege, consent screen for third parties. Implicit flow banned. Client credentials for service-to-service. OIDC ID token for identity, access token for APIs — never use ID token as API credential. Refresh tokens for third parties scoped, revocable per user/app in settings.</p>
+<p><strong>MFA and passkeys.</strong> WebAuthn/passkeys preferred (phishing-resistant, synced via platform), TOTP next, SMS last (SIM-swap risk) with risk checks. Recovery codes single-use hashed. Step-up auth for sensitive actions (change email, payout) even within session: re-authenticate with passkey/MFA, record auth_time in token claims so services can enforce freshness.</p>
+<p><strong>Account recovery and abuse.</strong> Recovery is the weakest door: email/phone OTP with rate limits, cooling-off period for sensitive changes after recovery, notifications to existing devices/contacts. Credential stuffing: per-IP/account/device velocity limits, breached-password corpus check at login and signup (k-anonymity range query), CAPTCHA/step-up on risk, password spraying detection across accounts. Enumeration resistance: identical responses/timing for unknown vs known identifier on login/reset.</p>
+<p><strong>Enterprise SSO.</strong> SAML 2.0 and OIDC federation per organisation, JIT provisioning with attribute mapping, SCIM for lifecycle (deprovisioning must revoke sessions/tokens promptly — the enterprise requirement that actually matters). Domain capture/verification, enforced SSO for org members, IdP-initiated vs SP-initiated flows, signed assertions validation strict (signature, audience, expiry, replay cache).</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Build (chosen core)</td><td>Consumer scale, custom risk/recovery</td><td>Security ops burden; easy to get subtly wrong</td></tr>
+<tr><td>Managed IdP (Auth0/Okta/Cognito)</td><td>Speed, enterprise SSO features</td><td>Cost at 100M MAU, customisation, lock-in</td></tr>
+<tr><td>Social-login only</td><td>Frictionless consumer</td><td>Account recovery, enterprise, platform dependence</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<p>Honest guidance: managed until scale/cost or custom risk justifies building; never roll own crypto/protocols either way.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Auth service stateless; hashing pool isolated so login floods cannot starve token/session endpoints. Redis session store failure: existing JWTs keep APIs working until expiry; new logins degrade — multi-AZ replication, failover tested. KMS/signing outage: cached signing capability with strict controls, JWKS already published keeps validation alive. IdP outage for enterprise: cached federation metadata, clear status, break-glass admin accounts with MFA. Attack mode: tighten rate limits, force step-up, shed non-essential auth traffic (signup) before login.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Managed IdP option</td><td>Cognito</td><td>Identity Platform</td><td>Entra ID / External ID</td></tr>
+<tr><td>Compute</td><td>EKS/ECS + ALB + WAF</td><td>GKE + Cloud LB + Cloud Armor</td><td>AKS + Front Door + WAF</td></tr>
+<tr><td>Session store</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+<tr><td>Keys/secrets</td><td>KMS + Secrets Manager</td><td>Cloud KMS + Secret Manager</td><td>Key Vault</td></tr>
+<tr><td>Audit/analytics</td><td>CloudTrail-style S3 + Athena</td><td>Cloud Logging + BigQuery</td><td>Log Analytics</td></tr>
+</tbody></table></div>
+<p>Protocol check: PKCE is defined by IETF RFC 7636 (http://www.rfc-editor.org/info/rfc7636); recheck SAML/OIDC/SCIM profiles against each IdP's current docs.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Fast password hash (SHA-256) or home-grown crypto.</li>
+<li>Long-lived access tokens with no revocation story.</li>
+<li>Refresh tokens not rotating / no reuse detection.</li>
+<li>Redirect URI wildcard matching in OAuth.</li>
+<li>SMS MFA as only second factor for high-value accounts.</li>
+<li>Account enumeration via login/reset responses.</li>
+<li>SCIM deprovisioning not revoking live sessions.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0020-design-ads-click-aggregation-billing-counters.html'>&larr; Design Ads Click Aggregation &amp; Billing Counters</a><a class='next' href='0022-design-a-stock-price-ticker-market-data-feed.html'>Design a Stock Price Ticker / Market Data Feed &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Passwordless email magic links?</strong> Single-use, short expiry, bound to requesting browser where possible; same recovery-abuse controls; passkeys are the stronger end state.</p>
+<p><strong>Anonymous/guest accounts merging on signup?</strong> Guest identity with upgrade path preserving data; merge conflicts defined per product surface.</p>
+<p><strong>GDPR deletion with audit retention?</strong> Delete/anonymise user data, retain minimal security logs under legal basis with retention limits; tokens/sessions revoked immediately.</p>
+<p><strong>Bot signup farms?</strong> Risk scoring, email/phone verification tiers, velocity limits, delayed privileges for new accounts.</p>
+<p><strong>Session fixation / CSRF?</strong> Rotate session id on login/privilege change; SameSite cookies + CSRF tokens for cookie-authenticated mutations.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/threat model (20), login/hashing capacity maths (15), sessions/tokens/revocation (25), OAuth/OIDC + SSO correctness (20), MFA/recovery/abuse defence (15), failure behaviour (5).</p>
+<p>Closing: "Short-lived JWTs validated locally, rotating refresh tokens with reuse detection, and server-side sessions where instant revocation matters. Passwords use Argon2id with capacity planned for hashing cost, breached-password screening and risk-based step-up blunt credential stuffing, and passkeys are the preferred second factor. OAuth is authorization-code with PKCE and exact redirect matching; enterprise SAML/OIDC plus SCIM deprovisioning revokes live sessions. Recovery gets the same suspicion as login, because attackers use whichever door is weaker."</p></article><nav class='pager'><a href='0020-design-ads-click-aggregation-billing-counters.html'>&larr; Design Ads Click Aggregation &amp; Billing Counters</a><a class='next' href='0022-design-a-stock-price-ticker-market-data-feed.html'>Design a Stock Price Ticker / Market Data Feed &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

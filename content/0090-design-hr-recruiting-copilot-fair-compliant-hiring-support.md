@@ -3,85 +3,112 @@ title: Design HR Recruiting Copilot (Fair, Compliant Hiring Support)
 group: AI System Design
 order: 90
 ---
+
 # Design HR Recruiting Copilot (Fair, Compliant Hiring Support)
 
-> Lens: AI PM, FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+An HR recruiting copilot supports sourcing, screening, structured interviews and scheduling — under employment-law, bias-audit and candidate-trust constraints. It must help recruiters without making or laundering discriminatory decisions.
 
-## Prompt
+**Objective.** North-star: time-to-shortlist down 40% with quality-of-hire and adverse-impact metrics held (hypothetical). Guardrails: no automated rejection without human review, bias audits per stage, candidate disclosure and accommodation paths, jurisdiction rules configured.
 
-You are the system design lead facing this situation: **Design HR Recruiting Copilot (Fair, Compliant Hiring Support)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which stages get AI help?** Sourcing, resume summarisation against job criteria, interview question generation, scheduling, note summarisation — final decisions human.
+- **Jurisdictions and rules?** NYC Local Law 144-style audit duties, EU AI Act high-risk obligations, GDPR candidate rights as applicable.
+- **Data allowed?** Job-related criteria only; protected attributes excluded from features and prompts, proxies reviewed.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design HR Recruiting Copilot (Fair, Compliant Hiring Support)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Volume | 1,900 requisitions/year, 640k applications (hypothetical) | Peak 9k applications/week |
+| Screening load | Recruiter review 6 min/application baseline | Copilot summary target 90 s review |
+| Audit sample | Stage pass rates by demographic group where lawful | Four-fifths rule screening plus statistical tests |
+| Scheduling | 14k interviews/month | Coordinator time saved via automation |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Requisition -> structured job-related criteria (manager sign-off)
+Applications -> copilot scores evidence vs criteria (quoted spans)
+Sourcing: criteria-based pool search; outreach drafted, recruiter-sent
+Structured interviews: same core questions, rubrics, mapped notes
+Scheduling automation (availability, time zones, reminders)
+Audit dashboard: stage pass rates by group, overrides, quality-of-hire
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design HR Recruiting Copilot (Fair, Compliant Hiring Support)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Job-criteria builder converts requisition into structured, job-related criteria with hiring-manager sign-off; copilot scores evidence against criteria, quoting resume spans.
+- Sourcing assistant searches talent pools with criteria-based queries; outreach drafts personalised but recruiter-sent.
+- Structured interview kits: same core questions per role, rubrics, note capture and summarisation mapped to criteria — consistency is the fairness mechanism.
+- Scheduling automation handles availability, time zones, reminders and rescheduling with candidate-friendly options.
+- Audit dashboard: funnel pass rates by stage/group, score distributions, override rates, time-to-fill and quality-of-hire correlation.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Resume parsing errors (formats, gaps, non-linear careers) audited by slice; career-gap and name-based proxy signals excluded and tested. Training/prompt examples reviewed for historical bias — past hiring decisions encode past preferences, so criteria-based evidence scoring beats imitating historical hires. Candidate data retention, consent and deletion honoured; AI use disclosed with human-review request path. Accessibility: accommodations workflow independent of AI scoring.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Pre-launch: adverse-impact analysis on historical/simulated funnels, validation study correlating copilot scores with structured-interview outcomes. Ongoing: quarterly bias audits (internal plus independent where required), recruiter override analysis, candidate complaint review. Any stage breaching four-fifths screening triggers investigation and possible feature suspension.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Platform/inference ~$27k/month at volume; recruiter time saved: 640k applications x 4.5 min = 48k hours/year. Audit, legal review and validation studies budgeted as first-class costs (~$120k year one hypothetical). Cost per hire tracked with quality and fairness metrics — cheap and biased is failure.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Deploy criteria-based copilot help with human decisions and continuous bias audit. Phase 1: structured criteria builder, evidence-quoting summaries, jurisdiction rule configuration, validation study design. Phase 2: pilot requisitions with adverse-impact monitoring per stage and candidate human-review path. Phase 3: scale stages that pass fairness and quality gates; suspend any feature breaching screening thresholds. Independent audit where law requires; results documented for regulators and candidates. Recruiter training covers override duties and bias-audit literacy explicitly, so human review is an active control with accountability rather than a rubber stamp between copilot and candidate.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- ATS-native AI features only: wins integration; loses audit depth and criteria control — verify vendor bias-audit support contractually.
+- No AI in screening, automation only for scheduling: wins risk minimalism; loses recruiter capacity where application volume overwhelms review quality.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Application spikes after employer-brand campaigns: parsing/summarisation queues scale, recruiter review remains bottleneck — triage by criteria evidence completeness, never by proxy signals. Multi-country rollout gated per jurisdiction rules and language validation. Vendor/model changes re-trigger validation before production use.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Textract parsing, Bedrock in VPC, Comprehend PII controls. GCP: Document AI, Agent Platform (formerly Vertex AI), Workspace scheduling. Azure: Document Intelligence, Azure OpenAI, Microsoft 365 scheduling. ATS integration (Workday/Greenhouse-style) and audit data access decide feasibility more than cloud.
+
+## Traps that fail this case
+
+- Training on historical hires and automating yesterday's bias.
+- Automated rejection with no human review or candidate recourse.
+- Proxy features (postcode, university prestige, gaps) sneaking into scoring.
+- Bias audit treated as one-time launch checkbox.
+
+## Interview follow-ups
+
+**Audit shows adverse impact at screening stage — actions?** Suspend or constrain feature, root-cause criteria vs proxy leakage, revalidate, document remediation for regulators/candidates as required.
+
+**Candidate requests human review?** Defined path with SLA, reviewer sees criteria evidence, outcome logged for audit.
+
+**Hiring manager wants culture-fit scoring?** Redirect to structured job-related criteria and values behaviours with rubrics; unstructured fit is where bias hides.
+
+**How is quality-of-hire measured?** 6/12-month performance and retention correlation by source/stage, interpreted cautiously with small samples.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Recruiting AI earns its place through structured criteria, quoted evidence, human decisions and continuous adverse-impact auditing. Time-to-shortlist gains count only while fairness and quality-of-hire hold.

@@ -5,83 +5,117 @@ order: 38
 ---
 # Design an ML Feature Store
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 38; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a feature store serving online inference and offline training from the same definitions, so training-serving skew is eliminated by construction. Objective: p99 online read under 10 ms for a feature vector, point-in-time correct training sets generated in hours not days, feature freshness SLOs per feature. Constraints: features range from static attributes to 1-minute streaming aggregates; dozens of teams publish features; some features contain personal data with retention limits.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design an ML Feature Store**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Scale? Assume 300 features, 50 models, online reads 20k vectors/s peak, entities: user, merchant, device, item.
+- Freshness classes? Assume batch daily, hourly, and streaming under 1 minute.
+- Who writes features? Data/ML teams via declarative definitions, reviewed like code.
+- Backfill needs? New feature needs 180 days of history for training.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Online reads: 20k/s x 300 features; fetching individually = 6M reads/s (too much)
+  -> materialise per-entity feature vectors, one read per entity per request
+Vector size: 300 features x ~16 bytes avg = ~5 KB/entity; 100M users = 500 GB
+  online store, sharded, replicated x2 = 1 TB RAM/SSD tier
+Streaming updates: 50M events/day feeding aggregates = ~600/s avg, 5k/s peak
+Training set: 100M rows x 300 features = 30B values; columnar ~120 GB per dataset
+Backfill: 180 days x 50M events = 9B events replayed -> batch compute, hours
+```
 
-## Structure
+The materialised-vector decision is the design: online serving reads one blob per entity, updated by whichever pipeline owns each feature, instead of joining 300 sources at request time.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/features            {name, entity, dtype, definition_sql|stream_expr,
+                              freshness_slo, owner, pii_class, ttl}
+GET  /v1/online/{entity}/{id}?features=a,b,c   -> {values, as_of, stale_flags}
+POST /v1/training-sets      {entities_ref, feature_list, label_ref, as_of_range}
+     -> dataset_uri with point-in-time joins applied
+GET  /v1/features/{name}/quality  -> null rate, drift, freshness, lineage
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+feature_definitions(name, version, entity, definition, owner, freshness_slo, pii_class)
+feature_values_online(entity_type, entity_id, vector_blob, updated_at, version_map)
+feature_history(entity_type, entity_id, feature, value, event_ts, ingestion_ts)
+materialisation_jobs(job_id, feature, window, state, rows_written, started_at)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+History table is append-only with both event time and ingestion time; point-in-time joins use event time but only values ingested before the label timestamp when simulating production availability.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Feature definition (once, as code) --+-- batch engine -> offline
+                                      |    lakehouse (history)
+                                      +-- stream engine -> online KV
+                                           (materialised vectors)
+Training builder: entity/label spine + as-of joins -> dataset+manifest
+Online read: one vector per entity (no 300-way join at request time)
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+One definition, two executions. A feature is declared once (SQL for batch, stream expression for real-time, or a Python transform for both where the engine allows); the platform compiles it to the batch engine (Spark-class) for offline history and to the streaming engine (Flink-class) or scheduled materialiser for online values. Shared definition plus shared transform code is what removes skew; two hand-written implementations will drift no matter how careful the review.
 
-## Deployment — AWS / Google Cloud / Azure
+Offline store is a lakehouse table partitioned by date and entity, storing feature history for training-set generation. Training-set builder takes an entity/label spine (entity_id, label, label_ts) and performs as-of joins per feature, outputting columnar files with a manifest recording feature versions. Online store is a sharded key-value store holding materialised vectors; materialisation jobs merge updated features into the vector with per-feature timestamps so staleness is visible per feature, not per vector. Streaming features (velocity counts, last-event recency) update the online vector within a minute and also land in history for training.
 
-| Layer | AWS | Google Cloud | Azure |
+Governance: feature registry with owner, description, PII class, and deprecation flow; quality monitors check null rate, distribution drift (PSI), and freshness against SLO, alerting the owning team. Access control by PII class; retention jobs delete history past TTL and propagate to online vectors. Schema evolution: new feature version writes alongside old until models migrate; breaking changes require a new name, never silent redefinition.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Unified definitions, dual execution (recommended) | Many models, skew has bitten before | One model, one team: overhead not repaid |
+| Per-model pipelines + shared online cache | Fast start, few models | Skew and duplicated logic compound |
+| Buy managed feature store | Small team, standard sources | Streaming custom transforms, cost at 20k reads/s |
+
+## Scaling and failure handling
+
+Online store shards by entity hash; hot entities (celebrity merchant) replicated and cached at serving tier. Materialisation lag: serving returns last value with stale flag; models are trained with missing/stale augmentation so degradation is graceful. Backfill storms are quota-limited so training-set generation does not starve daily materialisation. A bad feature deploy rolls back by version pointer; online vectors carry version_map so mixed versions are detectable.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Online store | DynamoDB / ElastiCache | Bigtable / Memorystore | Cosmos DB / Redis |
+| Offline lakehouse | S3 + Glue/Iceberg | GCS + BigQuery | ADLS + Fabric |
+| Streaming | MSK + Amazon Managed Service for Apache Flink | Pub/Sub + Dataflow | Event Hubs + Stream Analytics |
+| Batch compute | EMR / Glue | Dataproc / BigQuery | Fabric / Databricks |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Keep definitions in git, not in a vendor UI; the registry is code-reviewed.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Two implementations of the same feature (SQL for training, service code online) — skew guaranteed.
+- Point-in-time joins using ingestion time only, leaking future information into training.
+- Serving 300 individual feature reads per request instead of a materialised vector.
+- No per-feature freshness: one stale streaming feature hides inside a fresh-looking vector.
+- Redefining a feature in place; every model trained on the old meaning silently breaks.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Model performance drops in production but offline metrics were fine.** First suspect skew: compare online-served values logged at inference against offline-recomputed values for the same entities/timestamps; diff by feature to find the drifting definition.
+
+**A team needs a feature with 5-second freshness.** Streaming aggregate with state store, priced by state size; check whether the model actually gains from 5 s versus 1 min before paying for it.
+
+**Backfill for a new feature takes 3 days.** Parallelise by date partition, sample entities for first training iteration, and cache intermediate aggregates; set backfill SLOs in the registry.
+
+**Personal data deletion request arrives.** Retention/DSR job deletes history rows and online vector fields for the entity, with audit log; feature definitions carry PII class so scope is known in advance.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Skew elimination via single definition 25; point-in-time correctness 25; online serving maths 20; freshness/quality governance 15; failure and staleness handling 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Declare each feature once and compile it to batch for history and streaming or scheduled materialisation for online vectors; serve one materialised blob per entity so 20k requests a second do not become 6M feature reads. Training sets are as-of joins against append-only history with event and ingestion timestamps, which is what makes them point-in-time correct. Per-feature freshness, drift monitors, and versioned definitions with owners keep 300 features from becoming 300 liabilities."

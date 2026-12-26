@@ -5,83 +5,118 @@ order: 36
 ---
 # Design LLM Chat at Scale (ChatGPT-like Product)
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 36; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a consumer LLM chat product: streaming answers, conversation history, file uploads, tools (search, code execution), free and paid tiers, abuse controls. Objective: p95 time-to-first-token under 1 s, answers stream smoothly, history syncs across devices, unit cost per free user stays inside a set budget. Constraints: viral demand spikes 10x in a day; jailbreaks and spam are constant; long conversations grow context and cost quadratically if handled naively; safety filtering must not add seconds.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design LLM Chat at Scale (ChatGPT-like Product)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Scale? Assume 50M DAU, 8 messages/user/day, peak concurrency 3M streaming responses.
+- Model strategy? Assume a flagship model for paid, a distilled fast model for free, router decides.
+- Tools in scope? Web search and sandboxed code execution, both behind the same tool-call protocol.
+- Retention/privacy? History stored until user deletes; training opt-out honoured at ingestion.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Messages: 50M x 8 = 400M/day (~4,600/s avg, ~25k/s peak starts)
+Tokens: avg in 1,200 (history+prompt), out 450 -> 660B tokens/day total
+Peak output: 25k starts/s x 450 tokens over ~20 s stream = ~560k output tok/s
+Free/paid split 85/15 messages; free model 8B-class at ~10k tok/s/GPU,
+  flagship at ~2.5k tok/s/GPU -> free ~48 GPUs peak, paid ~34 GPUs peak
+  before headroom, redundancy, safety classifiers
+History storage: 400M msgs x 2 KB = 800 GB/day; 1 year hot-ish = ~300 TB
+Uploads: 2% of messages carry a file, avg 2 MB -> 16 TB/day ingest
+```
 
-## Structure
+Cost control is a routing problem: if 70% of free-tier prompts are simple (rewrite, summarise short text, factual), a classifier sending them to the smallest model cuts free-tier GPU cost roughly in half at equal measured quality.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/conversations                 -> {conversation_id}
+POST /v1/conversations/{id}/messages   {content, attachments[], client_msg_id}
+     -> SSE: token | tool_call | citation | done {usage, message_id}
+GET  /v1/conversations?cursor=         POST /v1/messages/{id}/feedback {rating}
+POST /v1/uploads                       -> presigned URL, then virus/OCR pipeline
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+users(user_id, tier, quota_state, region, training_opt_out)
+conversations(conversation_id, user_id, title, created_at, updated_at, deleted_at)
+messages(message_id, conversation_id, role, content_ref, token_count, model, ts)
+attachments(attachment_id, message_id, object_key, mime, extracted_text_ref, scan_state)
+usage_ledger(user_id, day, in_tokens, out_tokens, tool_calls, cost_units)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Message content in object storage with metadata in a sharded relational store; conversation list reads are the hot query, so index (user_id, updated_at) and cache first page.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Client -> edge (TLS, SSE/WS) -> session svc (auth, tier quota)
+  -> append user msg -> context assembly (summary + recent turns
+     + attachment chunks + tool results)
+  -> complexity router -> flagship / fast model pool -> token stream
+Safety classifiers: input in parallel, output streaming (can cut)
+History/uploads -> sharded store + object storage
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Edge terminates TLS and SSE/WebSocket; a session service authenticates, checks tier quota (messages/day and tokens/day, token-bucket with daily reset), and appends the user message before generation starts so a disconnect never loses the prompt. Context assembly builds the prompt: system instructions, conversation summary of older turns, recent turns verbatim, retrieved attachment chunks, tool results. Summarisation triggers when history exceeds a token budget (for example 6k tokens for free, 32k paid), replacing old turns with a structured summary; this bounds cost and latency as conversations lengthen.
 
-## Deployment — AWS / Google Cloud / Azure
+Generation goes through the inference platform (case 35) with model routing: complexity classifier plus tier picks flagship or fast model; safety input classifier runs in parallel with prefill, output classifier streams alongside tokens and can cut the stream. Tool calls pause generation, execute in isolated sandboxes (code: no network, CPU/memory/time caps; search: allowlisted fetch with citation capture), then resume with results injected. Streaming uses SSE with heartbeat and resume token; partial assistant message is persisted incrementally every ~50 tokens so reconnect shows the same text.
 
-| Layer | AWS | Google Cloud | Azure |
+Abuse: account-level rate limits, device/IP signals for free-tier farming, prompt-injection defences treating tool/file content as data not instructions, and a kill switch per model version. Feedback (thumbs, regenerate) is logged with full context snapshot for evals, respecting opt-out.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Tiered models + router (recommended) | Free tier huge, cost per user capped | Router errors visibly hurt quality |
+| One flagship model for all | Quality story simplest, paid-only product | Free-tier economics collapse at 400M msgs/day |
+| Fully on-device small model | Privacy, offline, zero marginal cost | Quality ceiling, device fragmentation |
+
+## Scaling and failure handling
+
+Stateless session/generation tiers scale horizontally; the scarce resource is GPU, so load shedding order is: queue free tier with honest wait estimate, degrade free to smaller model, protect paid SLO last. Viral spike: pre-negotiated burst capacity plus stricter free quotas toggled by feature flag. Model outage: route to previous version or partner API with quality banner internally, not to users. History store shard failure affects reads of old chats, not generation; design so new conversations still work.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Edge/API | CloudFront + ALB, ECS/EKS | Cloud CDN + GKE | Front Door + AKS |
+| GPU inference | EC2 GPU / Bedrock burst | GKE GPU / Vertex burst | AKS GPU / Azure OpenAI burst |
+| History store | Aurora sharded / DynamoDB | Spanner / Firestore | Cosmos DB |
+| Sandbox tools | Firecracker on EC2 / Lambda | gVisor on GKE | Container Instances |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Keep prompt assembly, routing, and safety policy in your own services; only raw generation is swappable.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Sending full history every turn: cost and TTFT grow without bound in long chats.
+- Persisting the assistant message only at the end; a disconnect loses the answer and the billing record.
+- Safety checks serialised before generation, adding a second to every TTFT.
+- Free-tier limits counted in messages while cost is driven by tokens and tools.
+- Treating uploaded file text as trusted instructions; that is the prompt-injection door.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**A launch spike triples traffic in an hour.** Shed in order: free queue, free model downgrade, tool-call limits; paid TTFT protected by reserved pool. Communicate wait times honestly rather than erroring.
+
+**Users complain answers got worse after a router change.** Compare quality by routed segment on eval set plus thumbs rate; router thresholds are versioned config with instant rollback; check whether simple-prompt classifier drifted.
+
+**How do you stop one user scripting 100k free messages?** Token and message quotas, device/IP/account graph signals, proof-of-work or phone verification at thresholds, and cost anomaly alerts per account cohort.
+
+**Long conversation must remember turn 3 exactly.** Summary plus verbatim recent turns loses detail; add retrieval over the conversation's own messages so exact recall is a search, not a hope.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Capacity and cost-per-user maths 25; context management 20; streaming/persistence design 20; routing and tier economics 15; abuse and safety 20.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Persist the prompt first, assemble context with summarisation so cost stays bounded, route by tier and complexity between a fast model and the flagship, and stream tokens with incremental persistence so disconnects are harmless. At a hypothetical 400M messages a day, free-tier economics are decided by the router and by token-based quotas, not by the model alone. Safety runs parallel to generation, tools run sandboxed with their output treated as data, and load shedding protects paid latency by degrading free tier first, openly."

@@ -3,85 +3,112 @@ title: Design Human Feedback & Annotation Data Operations
 group: AI System Design
 order: 93
 ---
+
 # Design Human Feedback & Annotation Data Operations
 
-> Lens: AI PM, FDE
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+Human feedback and annotation operations supply training/eval data at scale: task design, annotator recruitment and training, quality control, gold sets, pay and wellbeing, and active-learning loops into model improvement.
 
-## Prompt
+**Objective.** North-star: labelled dataset delivered on schedule with measured quality (gold accuracy >=92%, inter-rater kappa >=0.7) at target cost per usable label (hypothetical). Guardrails: fair pay and exposure limits, privacy of annotator and user data, label provenance for every record.
 
-You are the system design lead facing this situation: **Design Human Feedback & Annotation Data Operations**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which label types?** Preference pairs, safety classifications, extraction gold, eval judgements — each with guidelines and qualification tests.
+- **Workforce model?** In-house experts for sensitive/complex, vendor pools for scale, language/domain coverage mapped.
+- **Quality definition?** Gold accuracy, agreement, downstream model lift — not raw throughput.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design Human Feedback & Annotation Data Operations” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Volume | 2.4M labels/month across 11 projects (hypothetical) | Peak 160k/day during model launches |
+| Annotator pool | 1,850 active, 23 languages | Qualification pass rate 34% of applicants |
+| Gold injection | 6% of tasks are gold/audit items | Blind to annotators |
+| Cost per usable label | $0.85 blended; preference pairs $2.40 | After QA rejection and rework |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Task design: guidelines + edge cases + pilot agreement measurement
+Annotators -> qualification/calibration -> certification per project
+Tasks -> labels (gold items blind, 2-3 raters on consequential work)
+  -> adjudication by seniors; drift monitored per annotator/project
+Active-learning sampler (uncertainty) + random audit slices
+Workforce ops: scheduling, pay transparency, harmful-content limits
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design Human Feedback & Annotation Data Operations” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Task design studio: guidelines with edge-case examples, interface showing context and uncertainty options, pilot batch measuring agreement before scale.
+- Qualification and training: domain tests, calibration rounds, certification per project/language, refresher when guidelines version changes.
+- Quality system: gold items, redundancy (2-3 raters on consequential labels), adjudication by senior annotators, drift monitoring per annotator/project.
+- Active-learning sampler prioritises items with model uncertainty or disagreement potential, balanced with random audit slices.
+- Workforce ops: scheduling across time zones, pay transparency, exposure limits for harmful content, feedback channels and career paths to QA/adjudicator roles.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Guideline versioning is data versioning: labels carry guideline version, annotator cohort and agreement stats so training can weight or exclude stale definitions. Preference labels capture rationale tags (accuracy, tone, safety) beyond binary choice to diagnose model behaviour. Annotator bias/diversity: recruitment across demographics/languages where judgement tasks require it, with agreement sliced to detect guideline ambiguity vs rater error. User-data privacy: PII redaction before annotation, secure workstations for sensitive projects.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Quality gates per project: gold accuracy, kappa, adjudication overturn rate, downstream eval lift per 100k labels. Pilot agreement below kappa 0.6 stops scale-up until guidelines/tasks redesigned. Annotator wellbeing metrics: exposure hours, attrition, support utilisation. Cost reporting per usable label after QA, by project and language.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Monthly label spend 2.4M x $0.85 = $2.04M; QA/adjudication and platform add 22%. Synthetic labels at $0.03 each look cheaper until verifier bias and downstream lift are measured — blend ratio decided by lift experiments. Paying above market for scarce languages/experts reduces rework enough to lower cost per usable label.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Run annotation as quality manufacturing with pilot agreement before scale. Phase 1: task/guideline design, qualification tests, pilot batches measuring kappa per project; redesign tasks below 0.6. Phase 2: gold injection, redundancy and adjudication, active-learning sampling, workforce wellbeing controls. Phase 3: surge pools and synthetic pre-labelling with human verification where lift experiments justify blend ratios. Report cost per usable label and downstream model lift per project.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Fully synthetic labelling with judge models: wins on cost/speed for easy categories; loses on bias amplification and gold-standard credibility for evals.
+- Ad-hoc crowd tasks without qualification/QA: wins on sticker price; loses on usable-label cost after rework and on sensitive-data handling.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Launch spikes handled by vendor surge pools pre-qualified per language; task queues prioritised by model-training deadlines. Interface and assignment scale horizontally; adjudication capacity is the bottleneck — senior annotator pipeline planned quarters ahead. Regional data handling for annotator and user privacy law.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: custom review queues (SageMaker Ground Truth/A2I closed to new customers 2026-07-30; verify current docs), S3 label lake with lineage. GCP: Agent Platform (formerly Vertex AI) labelling integrations, BigQuery quality analytics. Azure: Azure ML labelling, Purview governance. Build task/QA layer in-house; cloud labelling tools rarely match guideline/versioning needs.
+
+## Traps that fail this case
+
+- Scaling volume before pilot agreement proves guidelines work.
+- Paying per label with no quality component — speed over accuracy.
+- No guideline versioning, so label definition drift poisons training.
+- Ignoring annotator exposure/wellbeing until attrition spikes.
+
+## Interview follow-ups
+
+**Agreement collapses after guideline update?** Pause scale, calibration round with examples, compare gold accuracy pre/post, version labels so training can exclude transition batch.
+
+**Model team wants 10x labels in two weeks?** Surge pools, active-learning prioritisation, synthetic pre-labelling with human verification — quality gates unchanged, scope negotiated.
+
+**Annotators disagree systematically by region on safety labels?** Surface as policy localisation question for policy owners; do not average away — guidelines may need regional variants.
+
+**Prove labels improve the model?** Training ablations with/without new label batches on frozen evals; report lift per dollar by project.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Annotation ops is a quality manufacturing system: pilot agreement before scale, gold injection, adjudication, versioned guidelines and fair workforce practices. Cost per usable label and downstream lift — not labels per hour — define performance.

@@ -3,85 +3,112 @@ title: Design AI Data Pipelines & Feature Store for ML/LLM Products
 group: AI System Design
 order: 69
 ---
+
 # Design AI Data Pipelines & Feature Store for ML/LLM Products
 
-> Lens: AI Engineer
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+ML and LLM products need data pipelines and a feature store: batch and streaming features, embeddings, labels, lineage and point-in-time correctness so training matches serving. Teams currently hand-roll pipelines and ship leakage bugs.
 
-## Prompt
+**Objective.** North-star: feature freshness SLA met 99% (streaming <5 min, batch by 06:00) and zero known train/serve skew incidents per quarter. Guardrails: every production feature has owner, lineage and quality checks; p95 online feature fetch under 15 ms.
 
-You are the system design lead facing this situation: **Design AI Data Pipelines & Feature Store for ML/LLM Products**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which consumers first?** Fraud, recommendations and LLM retrieval embeddings — three latency/freshness profiles.
+- **Build or buy?** Buy/adopt feature store core, build domain pipelines and quality rules.
+- **What consistency is required?** Point-in-time correctness for training; eventual consistency online within freshness SLA.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design AI Data Pipelines & Feature Store for ML/LLM Products” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Features | 1,450 production features, 38 feature groups (hypothetical) |  |
+| Streaming events | 2.1B/day, peak 85k events/s | Clicks, transactions, device signals |
+| Online reads | 9,000 req/s peak, 40 features/request | p95 fetch budget 15 ms |
+| Embedding corpus | 120M documents, 1,024-dim | ~0.5 TB vectors plus index overhead |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Sources -> Kafka/Kinesis + schema registry (contracts at publish)
+  -> stream processing (windowed features, watermarks, late policy)
+  -> offline lakehouse (Iceberg/Delta, time-travel) for training
+  -> online KV (Redis/DynamoDB-style, TTL = freshness SLA)
+Feature registry: definitions as code, owners, PII tags, lineage
+Embedding pipeline: versioned model/chunking, dual-index backfill
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design AI Data Pipelines & Feature Store for ML/LLM Products” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Ingestion via Kafka/Kinesis with schema registry; contracts reject breaking changes at publish time, not at 03:00 in a training job.
+- Stream processing (Flink/Spark Structured Streaming) computes windowed features with watermarks and late-data policy per feature group.
+- Offline store on lakehouse tables (Iceberg/Delta) with time-travel; online store in Redis/DynamoDB-style KV with TTLs matched to freshness SLA.
+- Feature registry: definitions as code, owners, SLAs, PII tags, lineage to sources and consuming models; CI checks for leakage patterns and naming.
+- Embedding pipeline versions model + chunking config; re-embedding backfills run as tracked jobs with dual-index cutover.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Point-in-time joins use event time plus ingestion-time cutoff to prevent label leakage; training datasets are immutable snapshots with dataset cards. Labels arrive delayed (chargebacks at 30-90 days), so label joins support maturity windows and partial-label flags. PII features carry purpose tags; deletion requests propagate to offline tables and online KV within 72 h, verified by audit query.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Data quality: per-feature freshness, null-rate, distribution drift (PSI) and volume anomaly checks gate promotion to production. Train/serve skew detector compares offline vs online feature distributions daily; divergence beyond threshold pages the feature owner. Backfill correctness tested by replaying a known day and diffing outputs. Consumer model metrics sliced by feature freshness to prove SLA value.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Streaming compute ~$38k/month, online KV $22k/month, lakehouse storage/compute $31k/month, embedding inference $14k/month at steady state (hypothetical). The avoided cost: one leakage-driven model rollback and retrain cycle historically burns ~6 engineer-weeks; platform team of 4 supports 11 product teams versus each hand-rolling pipelines.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Platformise features for fraud, recommendations and embeddings first, with registry, lineage and freshness SLAs. Phase 1: migrate 200 highest-value features with point-in-time join tests and skew detection. Phase 2: streaming feature groups with watermark/late-data policies; gate on freshness SLA and backfill replay diffs. Phase 3: self-serve feature onboarding with CI leakage checks and cost showback. Deprecate ownerless features aggressively. Success is zero train/serve skew incidents and freshness SLA attainment, reported per consuming model.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Per-team pipelines into a shared warehouse only: wins for 1-2 models; loses consistency, freshness and leakage control as consumers multiply.
+- Fully managed feature store SaaS: wins on time-to-value; loses where data residency or streaming volume makes egress/pricing punitive — model the 85k events/s bill carefully.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Partition streaming by entity key to keep window state local; hot entities (viral item, attacked account) get salting and approximate counters. Online store shards by entity hash; read replicas per region. Backfills throttled to protect production freshness — SLA traffic always pre-empts reprocessing.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: MSK, Flink on EMR/Managed Service for Apache Flink, SageMaker Feature Store or Redis, S3+Iceberg. GCP: Pub/Sub, Dataflow, Agent Platform Feature Store (V2, not legacy), BigQuery. Azure: Event Hubs, Stream Analytics/Fabric, Cosmos DB online store. Keep feature definitions portable (SQL/Python) so the store is replaceable.
+
+## Traps that fail this case
+
+- Joining labels without maturity windows and training on immature negatives.
+- Using processing time instead of event time in point-in-time joins.
+- Embedding model upgrades without re-embedding the corpus, mixing vector spaces.
+- Features with no owner quietly rotting until a model degrades.
+
+## Interview follow-ups
+
+**How do you prove no leakage in a new feature?** Lineage review plus a leakage test: feature must be computable from data available at prediction time; CI enforces timestamp semantics.
+
+**Streaming job falls behind — who knows?** Freshness SLA alerts route to feature owner with consumer impact list from lineage; models fall back to default values with flags.
+
+**How are schema changes rolled out?** Backward-compatible first, dual-write, consumer migration window, then contract enforcement.
+
+**Cost per feature team?** Meter compute/storage by feature group; monthly showback, unused features deprecated after two quarters.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+The platform sells correctness: point-in-time joins, freshness SLAs, lineage and skew detection. Compute is cheap relative to one leakage incident or a quarter of silent model decay, and the registry makes ownership unavoidable.

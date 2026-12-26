@@ -116,74 +116,84 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-llm-chat-at-scale-chatgpt-like-product">Design LLM Chat at Scale (ChatGPT-like Product)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design LLM Chat at Scale (ChatGPT-like Product)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 36; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a consumer LLM chat product: streaming answers, conversation history, file uploads, tools (search, code execution), free and paid tiers, abuse controls. Objective: p95 time-to-first-token under 1 s, answers stream smoothly, history syncs across devices, unit cost per free user stays inside a set budget. Constraints: viral demand spikes 10x in a day; jailbreaks and spam are constant; long conversations grow context and cost quadratically if handled naively; safety filtering must not add seconds.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 50M DAU, 8 messages/user/day, peak concurrency 3M streaming responses.</li>
+<li>Model strategy? Assume a flagship model for paid, a distilled fast model for free, router decides.</li>
+<li>Tools in scope? Web search and sandboxed code execution, both behind the same tool-call protocol.</li>
+<li>Retention/privacy? History stored until user deletes; training opt-out honoured at ingestion.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Messages: 50M x 8 = 400M/day (~4,600/s avg, ~25k/s peak starts)
+Tokens: avg in 1,200 (history+prompt), out 450 -&gt; 660B tokens/day total
+Peak output: 25k starts/s x 450 tokens over ~20 s stream = ~560k output tok/s
+Free/paid split 85/15 messages; free model 8B-class at ~10k tok/s/GPU,
+  flagship at ~2.5k tok/s/GPU -&gt; free ~48 GPUs peak, paid ~34 GPUs peak
+  before headroom, redundancy, safety classifiers
+History storage: 400M msgs x 2 KB = 800 GB/day; 1 year hot-ish = ~300 TB
+Uploads: 2% of messages carry a file, avg 2 MB -&gt; 16 TB/day ingest</code></pre>
+<p>Cost control is a routing problem: if 70% of free-tier prompts are simple (rewrite, summarise short text, factual), a classifier sending them to the smallest model cuts free-tier GPU cost roughly in half at equal measured quality.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/conversations                 -&gt; {conversation_id}
+POST /v1/conversations/{id}/messages   {content, attachments[], client_msg_id}
+     -&gt; SSE: token | tool_call | citation | done {usage, message_id}
+GET  /v1/conversations?cursor=         POST /v1/messages/{id}/feedback {rating}
+POST /v1/uploads                       -&gt; presigned URL, then virus/OCR pipeline</code></pre>
+<pre><code>users(user_id, tier, quota_state, region, training_opt_out)
+conversations(conversation_id, user_id, title, created_at, updated_at, deleted_at)
+messages(message_id, conversation_id, role, content_ref, token_count, model, ts)
+attachments(attachment_id, message_id, object_key, mime, extracted_text_ref, scan_state)
+usage_ledger(user_id, day, in_tokens, out_tokens, tool_calls, cost_units)</code></pre>
+<p>Message content in object storage with metadata in a sharded relational store; conversation list reads are the hot query, so index (user_id, updated_at) and cache first page.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client -&gt; edge (TLS, SSE/WS) -&gt; session svc (auth, tier quota)
+  -&gt; append user msg -&gt; context assembly (summary + recent turns
+     + attachment chunks + tool results)
+  -&gt; complexity router -&gt; flagship / fast model pool -&gt; token stream
+Safety classifiers: input in parallel, output streaming (can cut)
+History/uploads -&gt; sharded store + object storage</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Edge terminates TLS and SSE/WebSocket; a session service authenticates, checks tier quota (messages/day and tokens/day, token-bucket with daily reset), and appends the user message before generation starts so a disconnect never loses the prompt. Context assembly builds the prompt: system instructions, conversation summary of older turns, recent turns verbatim, retrieved attachment chunks, tool results. Summarisation triggers when history exceeds a token budget (for example 6k tokens for free, 32k paid), replacing old turns with a structured summary; this bounds cost and latency as conversations lengthen.</p>
+<p>Generation goes through the inference platform (case 35) with model routing: complexity classifier plus tier picks flagship or fast model; safety input classifier runs in parallel with prefill, output classifier streams alongside tokens and can cut the stream. Tool calls pause generation, execute in isolated sandboxes (code: no network, CPU/memory/time caps; search: allowlisted fetch with citation capture), then resume with results injected. Streaming uses SSE with heartbeat and resume token; partial assistant message is persisted incrementally every ~50 tokens so reconnect shows the same text.</p>
+<p>Abuse: account-level rate limits, device/IP signals for free-tier farming, prompt-injection defences treating tool/file content as data not instructions, and a kill switch per model version. Feedback (thumbs, regenerate) is logged with full context snapshot for evals, respecting opt-out.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Tiered models + router (recommended)</td><td>Free tier huge, cost per user capped</td><td>Router errors visibly hurt quality</td></tr>
+<tr><td>One flagship model for all</td><td>Quality story simplest, paid-only product</td><td>Free-tier economics collapse at 400M msgs/day</td></tr>
+<tr><td>Fully on-device small model</td><td>Privacy, offline, zero marginal cost</td><td>Quality ceiling, device fragmentation</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless session/generation tiers scale horizontally; the scarce resource is GPU, so load shedding order is: queue free tier with honest wait estimate, degrade free to smaller model, protect paid SLO last. Viral spike: pre-negotiated burst capacity plus stricter free quotas toggled by feature flag. Model outage: route to previous version or partner API with quality banner internally, not to users. History store shard failure affects reads of old chats, not generation; design so new conversations still work.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Edge/API</td><td>CloudFront + ALB, ECS/EKS</td><td>Cloud CDN + GKE</td><td>Front Door + AKS</td></tr>
+<tr><td>GPU inference</td><td>EC2 GPU / Bedrock burst</td><td>GKE GPU / Vertex burst</td><td>AKS GPU / Azure OpenAI burst</td></tr>
+<tr><td>History store</td><td>Aurora sharded / DynamoDB</td><td>Spanner / Firestore</td><td>Cosmos DB</td></tr>
+<tr><td>Sandbox tools</td><td>Firecracker on EC2 / Lambda</td><td>gVisor on GKE</td><td>Container Instances</td></tr>
+</tbody></table></div>
+<p>Keep prompt assembly, routing, and safety policy in your own services; only raw generation is swappable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Sending full history every turn: cost and TTFT grow without bound in long chats.</li>
+<li>Persisting the assistant message only at the end; a disconnect loses the answer and the billing record.</li>
+<li>Safety checks serialised before generation, adding a second to every TTFT.</li>
+<li>Free-tier limits counted in messages while cost is driven by tokens and tools.</li>
+<li>Treating uploaded file text as trusted instructions; that is the prompt-injection door.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>A launch spike triples traffic in an hour.</strong> Shed in order: free queue, free model downgrade, tool-call limits; paid TTFT protected by reserved pool. Communicate wait times honestly rather than erroring.</p>
+<p><strong>Users complain answers got worse after a router change.</strong> Compare quality by routed segment on eval set plus thumbs rate; router thresholds are versioned config with instant rollback; check whether simple-prompt classifier drifted.</p>
+<p><strong>How do you stop one user scripting 100k free messages?</strong> Token and message quotas, device/IP/account graph signals, proof-of-work or phone verification at thresholds, and cost anomaly alerts per account cohort.</p>
+<p><strong>Long conversation must remember turn 3 exactly.</strong> Summary plus verbatim recent turns loses detail; add retrieval over the conversation's own messages so exact recall is a search, not a hope.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Capacity and cost-per-user maths 25; context management 20; streaming/persistence design 20; routing and tier economics 15; abuse and safety 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0035-design-an-ai-inference-platform-llm-serving.html'>&larr; Design an AI Inference Platform (LLM Serving)</a><a class='next' href='0037-design-vector-search-rag-platform.html'>Design Vector Search / RAG Platform &rarr;</a></nav>
+<p>"Persist the prompt first, assemble context with summarisation so cost stays bounded, route by tier and complexity between a fast model and the flagship, and stream tokens with incremental persistence so disconnects are harmless. At a hypothetical 400M messages a day, free-tier economics are decided by the router and by token-based quotas, not by the model alone. Safety runs parallel to generation, tools run sandboxed with their output treated as data, and load shedding protects paid latency by degrading free tier first, openly."</p></article><nav class='pager'><a href='0035-design-an-ai-inference-platform-llm-serving.html'>&larr; Design an AI Inference Platform (LLM Serving)</a><a class='next' href='0037-design-vector-search-rag-platform.html'>Design Vector Search / RAG Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

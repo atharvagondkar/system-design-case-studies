@@ -3,85 +3,111 @@ title: Design Legal Contract AI (Review, Redlines, Clause Library)
 group: AI System Design
 order: 65
 ---
+
 # Design Legal Contract AI (Review, Redlines, Clause Library)
 
-> Lens: FDPM, AI PM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A law firm and in-house teams want AI review of commercial contracts: extract clauses, compare against a negotiation playbook, propose redlines, and answer questions with citations to exact clause text. Privilege, confidentiality walls and lawyer accountability dominate.
 
-## Prompt
+**Objective.** North-star: first-pass review time for a standard NDA/MSA down from 3.5 h to 45 min (hypothetical). Guardrails: clause-extraction F1 >=0.95 on playbook clauses, zero cross-client data leakage, every assertion cited to a page/paragraph anchor.
 
-You are the system design lead facing this situation: **Design Legal Contract AI (Review, Redlines, Clause Library)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which contract types and whose playbook?** NDAs, MSAs, DPAs first; each client matter has its own playbook positions (preferred/fallback/walk-away).
+- **Can the AI send redlines externally?** No — drafts for lawyer approval inside Word; nothing leaves without a named approver.
+- **What formats arrive?** DOCX with tracked changes, scanned PDFs, and counterparty paper with broken numbering.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Capacity first for “Design Legal Contract AI (Review, Redlines, Clause Library)”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Volume | 1,800 contracts/month, median 24 pages (hypothetical) | Peak 160/day at quarter-end |
+| Tokens per contract | ~38k tokens after OCR/structure | Chunked by clause, not fixed windows |
+| Review queue | Lawyer check 45 min vs 3.5 h manual | Saves ~4,950 lawyer-hours/month at full adoption |
+| Matter isolation | ~600 active matters | Per-matter encryption keys and ACLs |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Contract -> parse to clause tree (anchors, definitions, x-refs)
+  -> clause classifier + key-value extraction (caps, notice, carve-outs)
+  -> playbook engine (preferred/fallback/walk-away) -> deviations
+  -> redline generator (tracked changes + rationale) -> lawyer check
+Matter vault: per-matter index, keys, ethical walls; audit everything
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Read the “Design Legal Contract AI (Review, Redlines, Clause Library)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Ingestion parses DOCX/PDF into a clause tree (headings, numbering, definitions, cross-references) preserving anchors; OCR only where text layer is absent, with confidence flags.
+- Clause classifier tags 60+ clause types (liability cap, indemnity, termination, governing law...) and extracts key values: cap multiples, notice periods, carve-outs.
+- Playbook engine compares extracted positions to preferred/fallback/walk-away rules deterministically where numeric, LLM-judged where qualitative, emitting deviation severity.
+- Redline generator proposes tracked-change edits with rationale citing playbook section; defined-term consistency checker runs across the whole document.
+- Matter vault: per-matter vector index and keys, ethical-wall ACLs enforced in retrieval, full audit of who viewed which clause.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Retrieval is clause-level with defined-term expansion: a query about 'Services' pulls the definition plus every operative clause using it. Fine-tuning data comes from the firm's own negotiated outcomes (accepted fallbacks), never pooled across clients. Citation verification re-reads the anchor text and checks the claim is entailed; uncited or mis-cited assertions are suppressed, not shown with a warning.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Gold set: 400 lawyer-annotated contracts; gates are extraction F1 >=0.95, deviation-detection recall >=0.97 for walk-away items, citation accuracy >=0.99 on sampled assertions. Adversarial set includes scanned, reordered and defined-term-trap contracts. Online: lawyer accept/edit/reject rates per clause type; a clause type with >30% redline rejection gets playbook or prompt review before more rollout.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Inference ~$1.85/contract (extraction + comparison + redlines) x 1,800 = $3.3k/month; platform and security review amortised far exceed inference. Value: 4,950 h x $180 blended rate = $891k/month capacity released. The honest ROI question is utilisation of freed hours, so report realised matters completed, not theoretical savings.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Start with NDAs and MSAs for two practice groups, clause-graph extraction plus playbook comparison, redlines as drafts only. Phase 1: gold-set validation on 400 annotated contracts; gate extraction F1 and walk-away recall before any lawyer sees output. Phase 2: supervised use on live matters with accept/edit/reject telemetry per clause type. Phase 3: DPAs and additional clients, each with its own playbook intake and shadow run. Matter isolation and citation verification are launch blockers, not fast-follows. Expand contract types only where deviation-detection recall holds; a type that fails stays extraction-only.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Clause-library search only (no generative redlines): wins for highly regulated matters or partner preference; loses the drafting time saving.
+- General LLM chat over uploaded PDFs: wins for one-off questions; loses on audit, matter isolation, defined-term reasoning and repeatable playbook checks at volume.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Quarter-end spike is 2.7x mean; ingestion and extraction are embarrassingly parallel per contract, lawyer attention is the bottleneck, so triage by deviation severity and deadline. Long contracts (300+ pages) chunk hierarchically with a document map so cross-references resolve. Model outages degrade to extraction-only mode with clear labelling.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Bedrock in VPC, Textract for OCR, KMS per-matter keys. GCP: Document AI, Agent Platform (formerly Vertex AI), VPC-SC perimeters per client. Azure: Document Intelligence, Azure OpenAI, Purview for ethical walls — often the pick where firms already run M365/Word. Deployment inside firm tenant; no training on client data contractually and technically.
+
+## Traps that fail this case
+
+- Chunking by fixed tokens, severing a liability cap from its carve-outs.
+- Letting the model paraphrase a clause instead of quoting the anchor.
+- Pooling matter data into shared indexes and leaking across ethical walls.
+- Treating playbook fallback as approval — severity and approver still apply.
+
+## Interview follow-ups
+
+**Counterparty paper uses undefined terms — what then?** Defined-term graph flags undefined and unused terms as deviations with anchors; the redline proposes definitions from the playbook.
+
+**How do you handle privilege?** Matter-level ACLs, no cross-matter retrieval, retention and legal-hold controls, and privilege legends preserved in exports.
+
+**A redline changes legal meaning subtly — controls?** Diff-level review UI, numeric-value checker (caps, periods, percentages) that blocks silent changes, and second-lawyer approval for walk-away deviations.
+
+**How do you onboard a new client's playbook?** Structured intake workshop converts positions to rules plus 30 example contracts; shadow-run against historical reviews before go-live.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Scope | Clarifying answers converted into hard constraints |
+| Numbers | Volumes, latency budgets and staffing computed step by step |
+| System | Components separated by trust and latency; audit everywhere |
+| Assurance | Offline/online evals with thresholds and slice checks |
+| Value | Dominant cost named; savings measured, not claimed |
+| Defence | Follow-ups answered with mechanisms, not slogans |
+
+## 60–90 second closing
+
+The system is a clause-graph plus playbook engine with an LLM at the edges, not a chatbot over PDFs. Citations, matter isolation and deterministic numeric checks make it defensible; time saved per contract, measured in the document system, is the metric that decides expansion.

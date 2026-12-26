@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-vector-search-rag-platform">Design Vector Search / RAG Platform</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Vector Search / RAG Platform</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 37; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a retrieval platform other teams build RAG on: ingest documents, chunk and embed them, serve hybrid search with metadata filters and access control, return cited passages to an LLM. Objective: recall@10 above 0.9 against a labelled set, p95 search latency under 200 ms excluding generation, fresh documents searchable within 5 minutes. Constraints: tenants must never see each other's chunks; embedding model upgrades must not require downtime; some corpora are huge and cold, others small and hot.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Corpus size? Assume 200M chunks across 500 tenants, largest tenant 40M chunks.</li>
+<li>Query volume? Assume 5,000 queries/s peak, each returning top 50 candidates for reranking.</li>
+<li>Update rate? Assume 2M document updates/day, deletes must propagate within 1 hour (compliance).</li>
+<li>Chunking ownership? Platform default with per-tenant overrides for structured docs.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Vectors: 200M x 1,024 dims; fp16 = 410 GB raw; int8 quantised = 205 GB;
+  binary quantisation + rescore = 25 GB + originals on SSD
+HNSW graph overhead: ~64 bytes/vector links -&gt; +13 GB RAM per full replica
+Query load: 5,000/s x top-50; HNSW efSearch=128 -&gt; roughly 2-5k distance
+  computations/query -&gt; 10-25M/sec, feasible on ~20-40 CPU nodes sharded
+Ingestion: 2M docs/day x ~8 chunks = 16M embeddings/day; embedding model
+  at 5k chunks/s/GPU -&gt; under 1 GPU-hour/day average, burst-sized instead
+Index build: 40M-chunk tenant rebuild ~ hours -&gt; incremental segments required</code></pre>
+<p>Memory is the bill: quantisation choice (int8 vs binary with rescoring) moves RAM cost by 8x, so recall must be measured per quantisation level, not assumed.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/collections/{id}/documents  {doc_id, text|uri, metadata, acl_groups[]}
+DELETE /v1/collections/{id}/documents/{doc_id}
+POST /v1/search {collection, query, filters, top_k, hybrid_alpha, acl_context}
+     -&gt; {hits:[{chunk_id, doc_id, score, text, citation}], latency_ms}
+POST /v1/collections/{id}/reembed   {new_model}  -- background migration</code></pre>
+<pre><code>collections(collection_id, tenant_id, embedding_model, dims, chunking_config)
+chunks(chunk_id, doc_id, collection_id, ordinal, text_ref, metadata JSONB, acl_hash)
+documents(doc_id, collection_id, version, content_hash, updated_at, deleted_at)
+index_segments(segment_id, collection_id, state, vector_count, model_version)</code></pre>
+<p>Chunk text lives in object/columnar storage; the index holds vectors plus filterable metadata bitmaps. ACL is enforced inside search (pre-filter by group bitmap), never by post-filtering top-k, which both leaks counts and starves recall.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Docs -&gt; parse -&gt; structure-aware chunk -&gt; embed (batch)
+  -&gt; new index segment -&gt; atomic publish (tombstones for deletes)
+Query -&gt; embed -&gt; hybrid retrieval (BM25 + vector ANN, ACL pre-filter)
+  -&gt; reciprocal-rank fusion -&gt; cross-encoder rerank top50 -&gt; top10
+Background segment merges/compaction; recall measured per quant level</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Ingestion pipeline: parse (PDF/HTML/office to text with layout), chunk (structure-aware, ~500 tokens with 80-token overlap as default, tables kept intact), embed in batches, write vectors into a new index segment, publish segment atomically. Segments are immutable; deletes are tombstones applied at query time and physically purged on merge. This LSM-style design gives fresh docs in minutes without rebuilding HNSW graphs, and merges run in the background with compaction budgets.</p>
+<p>Query path: embed query (cache frequent queries), run hybrid retrieval — BM25 over an inverted index plus vector ANN — fuse with reciprocal rank fusion, apply metadata and ACL pre-filters during traversal, then cross-encoder rerank top 50 to top 10. Hybrid matters because exact identifiers, error codes, and names are where pure vector search fails. Reranker is a small model on GPU/CPU with a strict 80 ms budget; if it times out, return fusion order.</p>
+<p>Multi-tenancy: small tenants share shards with collection-level isolation and per-tenant rate limits; the 40M-chunk tenant gets dedicated shards. Embedding model migration: dual-index — new segments built with new model, queries fan out to both during transition, cut over when coverage exceeds 99%, old index dropped after validation. Recall is monitored continuously with synthetic labelled queries per collection; a recall drop pages the platform team, not the tenant.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Hybrid BM25 + ANN + rerank (recommended)</td><td>Mixed corpora, identifiers plus semantics</td><td>Tiny corpus where brute force is exact and simpler</td></tr>
+<tr><td>Vector-only</td><td>Pure semantic search, no exact terms</td><td>Names, codes, SKUs silently miss</td></tr>
+<tr><td>Managed vector DB per tenant</td><td>Fast start, small tenants</td><td>Cost and ACL/filter control at 200M chunks</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Shard by collection, replicate segments across AZs; query fan-out merges shard results with deadlines so one slow shard degrades recall slightly instead of failing the query. Hot collection: read replicas and query-result cache with short TTL. Ingestion burst (tenant bulk-loads 10M docs): per-tenant ingestion quota and separate bulk lane so freshness SLO for others holds. Corrupt segment: checksum on publish, automatic rebuild from chunk store.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>ANN + BM25</td><td>OpenSearch / custom on EC2</td><td>Agent Platform Vector Search + custom BM25</td><td>Azure AI Search</td></tr>
+<tr><td>Ingestion</td><td>SQS + ECS GPU embedding</td><td>Pub/Sub + GKE</td><td>Service Bus + AKS</td></tr>
+<tr><td>Chunk storage</td><td>S3 + DynamoDB</td><td>GCS + Bigtable</td><td>Blob + Cosmos DB</td></tr>
+<tr><td>Reranker</td><td>SageMaker / EKS</td><td>Agent Platform (formerly Vertex AI) / GKE</td><td>Azure ML / AKS</td></tr>
+</tbody></table></div>
+<p>The segment format and ACL model are the lock-in points; keep them documented and exportable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Post-filtering ACL after top-k: leaks existence and returns empty results for restricted users.</li>
+<li>Chunking by fixed characters through tables and code; retrieval quality dies before embeddings matter.</li>
+<li>Rebuilding the whole index for every embedding model upgrade; dual-index instead.</li>
+<li>Reporting ANN recall against itself; measure end-to-end recall@10 on labelled queries.</li>
+<li>Ignoring delete propagation; tombstones must reach every replica and the reranker cache.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Recall@10 dropped after a chunking change.</strong> Compare per-collection labelled sets old versus new chunking offline before rollout; chunking config is versioned per collection with rollback to previous segments.</p>
+<p><strong>A tenant needs p95 under 50 ms.</strong> Dedicated shards, binary quantisation with rescore, smaller efSearch with measured recall cost, query cache; price the tier by the RAM it pins.</p>
+<p><strong>Documents update every minute (live wiki).</strong> Incremental segments plus tombstones handle it; cap segment count via merge policy so query fan-out does not grow unboundedly.</p>
+<p><strong>How do citations stay accurate?</strong> Chunk stores doc_id, ordinal, and character offsets; the answer layer cites chunk_ids, and a verifier checks quoted spans exist in the cited chunk before display.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Hybrid retrieval design 25; capacity/memory maths 20; ACL-correct filtering 20; ingestion freshness and segment lifecycle 20; migration and recall monitoring 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>&larr; Design LLM Chat at Scale (ChatGPT-like Product)</a><a class='next' href='0038-design-an-ml-feature-store.html'>Design an ML Feature Store &rarr;</a></nav>
+<p>"Immutable index segments with tombstone deletes give five-minute freshness without rebuilds; hybrid BM25 plus quantised ANN plus a budgeted reranker gives recall on both semantics and exact identifiers; ACL bitmaps filter during traversal so restricted chunks are never candidates. At a hypothetical 200M chunks, quantisation choice is an 8x RAM decision, so it is set by measured recall per collection. Embedding upgrades run dual-index with cutover at 99% coverage, and labelled-query recall is an SLO with an owner."</p></article><nav class='pager'><a href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>&larr; Design LLM Chat at Scale (ChatGPT-like Product)</a><a class='next' href='0038-design-an-ml-feature-store.html'>Design an ML Feature Store &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

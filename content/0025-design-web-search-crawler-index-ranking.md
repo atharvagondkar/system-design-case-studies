@@ -5,83 +5,125 @@ order: 25
 ---
 # Design Web Search: Crawler + Index + Ranking
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Crawl the public web, build an inverted index, answer queries with ranked results (title, snippet, URL) in < 500 ms, fresh enough that news pages appear in minutes and ordinary pages in days. Handle spam/SEO manipulation, duplicate content, language/region relevance, safe search. Out of scope: ads auction, AI answer generation (mention retrieval reuse), verticals (images/video as separate indexes).
 
-## Prompt
+Scale honesty: full web search is hyperscaler territory; design a credible mid-scale version (10B pages) and state what changes at 100B+.
 
-You are the system design lead facing this situation: **Design Web Search: Crawler + Index + Ranking**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume index of 10B pages, average extracted text 10 KB → 100 TB raw text; inverted index with positions, compressed (delta + variable-byte) maybe 20–50 TB, sharded across thousands of nodes. Crawl: refresh 10B pages monthly average = 3,900 pages/s; prioritised recrawl (news/homepages hourly, deep pages quarterly) makes effective fetch ~20k pages/s × 50 KB average HTML = 1 GB/s ingress. Politeness limits per host (e.g. 1 req/s/host typical) mean crawl parallelism is bounded by host diversity, not bandwidth.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Queries: 1B/day ≈ 11,600/s average, 50k/s peak. Each query fans out to index shards (document-partitioned: every shard searched, top-k merged) — 1,000 shards × 50k queries = 50M shard-queries/s if naive. Hence tiering: head queries cached, index partitioned into tiers by page importance (top 1B pages answer most queries), early termination, and shard count per query limited by tier routing. This fan-out maths is the heart of search serving cost.
 
-## Structure
+Index updates: newly crawled pages stream into delta indexes merged periodically (LSM-style segments), not rebuilt wholesale.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+GET /v1/search?q=...&lang=en&region=IN&cursor -> {results:[{url,title,snippet,score}], total_estimate}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Inverted index: term -> posting list [(doc_id, tf, positions, fields)] compressed
+Document store: doc_id -> url, title, text extract, crawl_ts, quality signals, lang
+Link graph: doc -> outlinks; authority scores (PageRank-like) computed offline
+Crawl frontier: URL priority queue by host politeness, importance, recrawl due
+Signals: anchor text, click data (aggregated), freshness, spam scores
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Doc ids assigned by tier/importance so posting lists for head terms can early-terminate on high-quality docs.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Seed URLs + sitemaps -> crawl frontier (priority, politeness per host)
+  -> fetchers (robots.txt obeyed) -> parse/extract, dedupe (content hash, canonical)
+  -> link extraction -> frontier; document pipeline -> delta index segments
+Offline: link graph authority, spam classification, index segment merges
+Query: parse/understand -> cache -> fan out to index tiers/shards
+  -> retrieve candidates -> rank (BM25 + authority + freshness + personalisation)
+  -> snippet generation -> results page
+```
 
-## Scaling
+## Diagram
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+[Seeds/sitemaps] -> [Crawl frontier: priority + per-host politeness]
+                          | robots.txt (RFC 9309)
+                          v
+                    [Fetchers] -> [Parse, canonicalise, SimHash dedupe]
+                          |              | outlinks -> frontier
+                          v              v
+                    [Document store] -> [Delta index segments -> merges]
+[Offline: link authority, spam scores] ------^
+[Query] -> [Understand + head-query cache] -> [Tiered index shards]
+        -> [BM25/block-max WAND top ~1k] -> [LTR re-rank] -> [Snippets]
+```
+
+## Deep dives
+
+**Crawler.** Frontier scheduling balances importance (authority, traffic), freshness (change rate estimate per URL/host), and politeness (per-host rate, robots.txt, crawl-delay). Fetchers handle redirects, canonicalisation (URL normalisation, parameter stripping), near-duplicate detection (shingling/SimHash) so index is not flooded with copies. Trap avoidance: infinite URL spaces (calendars, faceted navigation), spider traps, huge files, slow hosts with timeouts. JavaScript rendering for important pages is expensive (headless browser ~seconds/page) — selective rendering queue by importance.
+
+**Indexing.** Tokenisation per language (stemming, stopwords, CJK segmentation), fields (title, headings, body, anchor text) with separate posting statistics. Segments: small delta segments from fresh crawl, merged into larger tiers; deletions/tombstones for removed pages, legal removals fast-pathed. Compression: delta-encoded doc ids, variable-byte, block skipping (skip lists / block-max WAND) so ranking can skip posting blocks that cannot beat current top-k threshold.
+
+**Ranking.** Stage 1 retrieval: BM25/TF-IDF over posting lists with WAND/block-max pruning → top ~1,000 candidates. Stage 2 re-rank: learning-to-rank model over features — term match quality, authority, freshness, language/region match, click signals (position-bias corrected), spam/quality scores, entity understanding. Query understanding: spell correction, synonym/expansion, intent classification (navigational vs informational), entity recognition. Personalisation light (location, language, history) with privacy controls.
+
+**Spam and quality.** Link farms, cloaking (different content to crawler vs user), keyword stuffing, auto-generated content at scale. Defences: authority propagation with trust seeds, spam classifiers, manual actions, demoting sites with manipulative patterns; measure with human rater guidelines and query-set evaluation, not clicks alone. Freshness vs authority tension for news queries: query-dependent weighting (QDF — query deserves freshness) detected from search volume spikes.
+
+**Serving economics.** Head-query result cache (top 1% queries = large share), tiered index (head tier on fast SSD/RAM, tail tier cheaper), early termination with quality bounds, result snippets generated from stored extracts. p99 latency governed by slowest shard — hedged requests, shard replicas, deadline-aware partial results.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Build crawler+index (chosen, mid-scale) | Control, niche/enterprise search | Web-scale cost vs incumbents |
+| Search API (Bing/Google programmable) | Product search feature fast | Cost, ranking control, dependence |
+| Open-source engine (OpenSearch) on own corpus | Enterprise/site search | Web crawl, spam, authority graph absent |
+| Vertical search only | Depth in one domain | General web expectations |
+
+## Scaling and failure handling
+
+Index shard loss: replicas serve; partial results with deadline rather than timeout. Crawler host overload: politeness backoff, host-level circuit breakers. Index corruption: segments immutable, rebuild from document store. Spam wave: classifier updates + manual demotion lists pushed to ranking without reindex. Query spike (breaking event): cache absorbs head queries, tail shedding reduces candidates re-ranked.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Crawler fleet | EC2/EKS + SQS frontier | Compute Engine/GKE + Pub/Sub | VMs/AKS + Service Bus |
+| Index serving | EC2 NVMe/OpenSearch | GKE/Compute Engine | AKS/VMs, Azure AI Search |
+| Document store | S3 + DynamoDB | Cloud Storage + Bigtable | Blob + Cosmos DB |
+| Offline compute | EMR/Spark | Dataproc/Dataflow | Databricks/Synapse |
+| Query cache | ElastiCache + CloudFront | Memorystore + Cloud CDN | Azure Managed Redis + Front Door |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Protocol check: robots.txt handling follows the Robots Exclusion Protocol, IETF RFC 9309 (https://www.rfc-editor.org/info/rfc9309); note crawl-delay is a widely used extension, not part of that RFC.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Crawling without politeness/robots: IP bans, legal/ethical harm.
+- Document-partitioned fan-out maths ignored until serving cost explodes.
+- Ranking by term frequency alone; spam wins.
+- No dedupe/canonicalisation: index full of copies.
+- Click signals without position-bias correction entrenching incumbents.
+- Rebuilding whole index for freshness instead of delta segments.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**News freshness in minutes?** Priority crawl queue from sitemaps/feeds, delta index in near real time, QDF ranking boost; separate news vertical index.
 
-## Rubric
+**Site owner removal request?** Removal fast-path: tombstone doc, purge caches, block recrawl via robots/verification; legal removals geo-scoped where required.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Multilingual ranking?** Language detection per doc/query, per-language tokenisation and indexes or language field filtering, cross-language only when intent suggests.
 
-## 60-90 second closing
+**AI answers over index?** Retrieval layer supplies cited passages; ranking quality and freshness directly bound answer quality; generation is downstream.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Measure ranking quality?** Human rater sets, interleaving, A/B with guardrails; offline NDCG on judged queries plus online success metrics.
+
+## Rubric and closing
+
+Rubric: requirements/scale honesty (15), crawl/index/query capacity maths (25), crawler politeness/dedupe (15), index segments/compression/pruning (20), ranking/spam/freshness (20), serving failure economics (5).
+
+Closing: "A polite, priority-driven crawler feeds delta index segments; documents are deduped, canonicalised and scored for authority and spam offline. Queries fan out to a tiered, document-partitioned index with block-max pruning, BM25 retrieval, and a learning-to-rank re-ranker blending relevance, authority and freshness. Head queries cache, deadlines bound shard tail latency, and legal removals fast-path past normal indexing. At ten billion pages this is buildable; at a hundred billion the serving fan-out maths, not the crawler, decides the budget."

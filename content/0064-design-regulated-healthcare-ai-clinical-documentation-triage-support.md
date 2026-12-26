@@ -3,85 +3,111 @@ title: Design Regulated Healthcare AI (Clinical Documentation & Triage Support)
 group: AI System Design
 order: 64
 ---
+
 # Design Regulated Healthcare AI (Clinical Documentation & Triage Support)
 
-> Lens: FDPM, FDE
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A hospital group wants ambient clinical documentation (visit audio to structured note) plus triage support that flags red-flag symptoms for nurses. Clinicians keep final authority; the system must fit EHR workflow, PHI rules and medico-legal audit.
 
-## Prompt
+**Objective.** North-star: clinician documentation time per visit down 40% (hypothetical baseline 11 min to 6.5 min). Guardrails: note factual-error rate under 1% of statements on audit, red-flag recall >=0.98, zero PHI leaving the approved boundary.
 
-You are the system design lead facing this situation: **Design Regulated Healthcare AI (Clinical Documentation & Triage Support)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which specialties and visit types first?** Primary care and urgent care, where notes are templated; exclude psychiatry initially due to sensitivity and note style.
+- **Who signs the note?** The treating clinician, always; the AI drafts, highlights uncertain spans, never auto-files.
+- **What latency matters?** Draft ready within 60 s of visit end; triage flags within 5 s during intake.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Start from demand, not from a diagram for “Design Regulated Healthcare AI (Clinical Documentation & Triage Support)”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Visits | 22,000/day across 140 clinics (hypothetical) | Peak 3,400 visits/hour mid-morning |
+| Audio volume | 22k x 14 min x 0.5 MB/min compressed = 154 GB/day | Retained 30 days hot, then per medical-record policy |
+| Transcription load | 5,133 audio-hours/day | At 20x realtime per GPU stream, ~64 GPUs at peak with headroom |
+| Triage messages | 9,000/day, 6% red-flag rate | 540 urgent flags/day to nurse queue |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Clinic capture -> encrypted audio -> diarisation + medical ASR
+  -> note generator (SOAP templates, grounded to transcript spans)
+  -> clinician review (low-confidence highlighted) -> sign -> EHR
+Triage: red-flag rules || ML risk score -> nurse queue (escalate-only)
+Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Components for “Design Regulated Healthcare AI (Clinical Documentation & Triage Support)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Clinic-room capture app streams encrypted audio; diarisation separates clinician/patient, and a medical ASR model with drug-name vocabulary produces a transcript with per-word confidence.
+- Note generator (LLM with specialty templates) drafts SOAP sections, grounding every statement to transcript spans; low-confidence spans render highlighted for the clinician.
+- Triage service runs a rules layer for hard red flags (chest pain + diaphoresis etc.) in parallel with an ML risk score; either can escalate, neither can downgrade a nurse's judgement.
+- Integration via HL7 FHIR R4: Patient, Encounter, DocumentReference; draft lands in the EHR inbox, signed note writes back with provenance metadata.
+- PHI vault: tokenised identifiers, region-pinned storage, break-glass access logging, BAA-covered subprocessors only.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Training/fine-tuning uses de-identified, consented transcripts with expert-annotated notes; evaluation sets are stratified by accent, age, specialty and background noise because ASR word-error rate varies 4-14% across those slices. Retrieval pulls the patient's problem list and meds from FHIR so the note reconciles against known history instead of hallucinating a clean slate. Every generated statement stores its source span offsets for audit.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Offline gates: ASR WER <6% overall and <9% worst slice; note quality scored by clinicians on 500-note samples (completeness, correctness, hallucination count) with hallucinated-medication rate required at zero in sample. Triage: sensitivity >=0.98 at specificity >=0.80 on retrospective labelled intakes. Online: edit-distance between draft and signed note as a quality proxy, plus monthly blinded chart audit; any serious safety event triggers model freeze and review.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+ASR+LLM inference ~$0.42/visit x 22k = $9.2k/day; platform, storage and integration amortised $3.1k/day; clinician review time is the real cost but it replaces typing: net saving at 4.5 min/visit x $1.90/min loaded clinician cost = $188k/day gross. Even at half the time saving, payback is under one quarter; the binding constraint is trust, not unit cost.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Launch ambient documentation plus one-way triage escalation in primary/urgent care first. Phase 1: two pilot clinics, shadow notes compared against clinician-written notes, WER and hallucination audits by accent/age slice. Phase 2: 30 clinics with draft-in-EHR workflow; gate on documentation minutes saved in EHR audit logs and zero ungrounded-medication incidents. Phase 3: remaining clinics and Spanish-language visits once slice thresholds pass. Triage rules layer goes live before the ML score, and the score only ever adds escalations. Expansion to new specialties requires its own note-quality audit, not extrapolation from primary care results.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Human scribes (in-person or virtual): win for complex multi-party visits and low-volume specialties; lose on cost ($25-40/visit) and scheduling at 22k visits/day.
+- Template-and-dictation only (no LLM): wins where regulators or clinicians reject generative drafts; loses most of the time saving because structure assembly stays manual.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Peak is clinic-hours shaped, so GPU fleet scales 6x between 02:00 and 10:00; batch non-urgent note polish overnight. Failure mode is EHR downtime: drafts queue locally encrypted and sync later, triage falls back to rules-only mode with a visible banner. Multi-region active-passive with PHI residency pinned per state/country.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: HealthLake FHIR APIs, Transcribe Medical, Bedrock in a HIPAA-eligible VPC. GCP: Healthcare API (FHIR), Speech-to-Text medical models, Agent Platform (formerly Vertex AI) with VPC-SC. Azure: Health Data Services, Azure OpenAI in-region, Confidential Computing for transcript processing. Choose by existing EHR hosting; data residency beats model leaderboard gaps here.
+
+## Traps that fail this case
+
+- Auto-filing notes without clinician sign-off to hit adoption metrics.
+- Reporting average WER while elderly or accented speech slices fail.
+- Letting the triage score downgrade nurse judgement — asymmetry must be one-way.
+- Training on notes that contain copy-forward errors, teaching the model yesterday's mistakes.
+
+## Interview follow-ups
+
+**A note invents a medication — what happens?** Grounding check compares extracted meds against transcript spans and the FHIR med list; ungrounded meds block signing until resolved, and the incident enters the safety log.
+
+**How do you handle patient consent and recording refusal?** Consent captured at check-in, visible recording indicator, one-tap pause; refusal falls back to dictation with no care penalty.
+
+**What about languages beyond English/Spanish?** Gate launch per language on WER and note-audit thresholds; interpreter-mediated visits get a distinct workflow, not a silent degradation.
+
+**How do you prove time saved?** EHR audit logs measure note-open to sign time, compared in a stepped-wedge rollout across clinics, not self-reported surveys.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Framing | Objective plus guardrail metrics quantified up front |
+| Sizing | Exhibit arithmetic survives peak-factor and headroom checks |
+| Design | Data flow, stores and decision rights unambiguous |
+| Quality | Eval gates, drift/audit loops and rollback defined |
+| Cost | Unit economics tied to outcome, not raw usage |
+| Judgement | Alternates and failure handling argued with conditions |
+
+## 60–90 second closing
+
+This is a drafting and flagging system with clinicians as the accountable layer. Grounding, slice-level evals and one-way triage escalation buy safety; the economics are overwhelmingly favourable once documentation minutes actually fall, which the stepped-wedge rollout must prove.

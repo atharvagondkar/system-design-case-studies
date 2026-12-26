@@ -116,74 +116,81 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-real-time-fraud-detection-payments">Design Real-Time Fraud Detection (Payments)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Real-Time Fraud Detection (Payments)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 34; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design synchronous fraud scoring for card/UPI-style payments: every transaction gets allow, challenge (step-up auth), or block before authorisation completes. Objective: catch fraud at a false-positive rate the business can afford, inside a 100 ms p99 scoring budget, with auditable reasons for every decline. Constraints: labels arrive weeks later as chargebacks; attackers adapt within days; a blocked good customer costs more than the transaction; rules must be deployable in minutes during an attack.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Volume and value distribution? Assume 20M transactions/day, median value $25, 99th percentile $800.</li>
+<li>Current fraud and decline rates? Assume fraud 8 bps of value, good-customer decline rate 0.4% today.</li>
+<li>Who bears fraud loss, issuer or merchant? Assume issuer; liability shift for authenticated transactions.</li>
+<li>Latency budget inside authorisation? 100 ms p99 for scoring, hard timeout means fail-open or fail-closed by segment.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Throughput: 20M/day = 231/s avg, peak factor 6x -&gt; ~1,400/s, design for 5,000/s
+Value at risk: 20M x $40 avg = $800M/day; fraud at 8 bps = $640k/day loss
+False positives: blocking 0.1% of good txns = 20k/day; at $40 margin-weighted
+                 cost ~$6 per insulted txn -&gt; $120k/day, comparable to fraud caught
+Feature lookups per txn: ~40 (velocity counters, device, account, merchant)
+  5,000/s x 40 = 200k reads/s -&gt; in-memory store, pipelined, no cross-region hop
+Velocity windows: counts/sums for 1m/10m/1h/24h per card, device, IP, merchant</code></pre>
+<p>The economics set the threshold: block only when P(fraud) x amount exceeds insult cost plus review cost. For a $25 transaction with $6 insult cost, blocking needs P(fraud) above roughly 20%; for $800, above 1%. One global threshold is therefore wrong.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/score  {txn_id, account_id, amount, currency, merchant_id, device_id,
+                 ip, channel, auth_method} 
+             -&gt; {decision: allow|challenge|block, score, reason_codes[], model_version, latency_ms}
+POST /v1/outcomes {txn_id, label: fraud|good, label_source, ts}   -- delayed labels
+POST /v1/rules    {rule_id, expression, action, expires_at}       -- emergency rules</code></pre>
+<pre><code>transactions(txn_id, account_id, amount_minor, merchant_id, device_id, ts, decision, score)
+features_snapshot(txn_id, feature_vector_hash, model_version)  -- replay/audit
+labels(txn_id, label, source, labelled_at)
+velocity(entity_type, entity_id, window, count, sum_minor, updated_at) -- in-memory store</code></pre>
+<p>Storing the feature snapshot hash plus model version makes every decline reproducible for disputes and regulator queries.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Payment -&gt; gateway -&gt; scoring svc (same region as authorisation)
+  -&gt; rules (hard blocks) -&gt; ML score -&gt; policy (score x amount)
+  -&gt; allow / step-up challenge / block
+Feature store (in-memory velocity counters) &lt;- async txn stream
+Decisions -&gt; Kafka -&gt; labels, case review, model retraining</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Synchronous path: API gateway to scoring service in the same region as authorisation. Feature assembly reads precomputed velocity counters and entity profiles from an in-memory store (Redis-class), updated asynchronously from the transaction stream so reads never wait on writes. A rules engine runs first for hard blocks (sanctioned merchant, confirmed stolen card, impossible velocity) because rules are explainable and instantly deployable; the ML model (gradient-boosted trees or a small neural net over tabular plus embedding features) scores the remainder; a policy layer converts score plus amount plus segment into allow/challenge/block using the expected-value threshold above. Step-up challenge (OTP/biometric) is the pressure valve: it converts would-be false positives into authenticated good transactions and shifts liability.</p>
+<p>Asynchronous path: every transaction and decision is published to a stream; stream processors update velocity counters, device-account graphs, and merchant risk stats within seconds. Labels join later; training uses matured labels only (for example transactions at least 45 days old) with sample weights correcting for the fact that blocked transactions never reveal whether they were fraud — the selective-labels problem. Champion/challenger models shadow-score live traffic before promotion. Attack response: analysts push emergency rules through the rules API with expiry; rule hit rates are monitored so a bad rule auto-disables if it blocks above a set rate.</p>
+<p>Device intelligence (fingerprint, emulator detection, IP reputation) is bought or built as features, never as a sole blocker. Graph features — how many accounts share this device, how new is this payee — catch mule networks that per-transaction features miss.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Rules + ML + policy layer (recommended)</td><td>Attack response speed and auditability matter</td><td>Team too small to maintain both</td></tr>
+<tr><td>ML only</td><td>Stable fraud patterns, huge labelled data</td><td>Novel attack: no instant lever, weak explanations</td></tr>
+<tr><td>Vendor score only</td><td>Launch, low volume, no data team</td><td>Unit cost at 20M/day, no control of thresholds or data</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scoring is stateless; scale horizontally per region, keep feature store sharded by account_id with replicas. Timeout policy is segmented: low-value trusted accounts fail open (fraud loss bounded), high-value or new accounts fail to challenge. Feature store outage degrades to rules plus amount-based policy, and the degradation is alarmed, not silent. Peak events (sale days) are load-tested at 3x forecast; velocity counters use approximate counting with TTLs so memory stays bounded.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Scoring service</td><td>EKS / Lambda (careful cold starts)</td><td>GKE / Cloud Run</td><td>AKS / Container Apps</td></tr>
+<tr><td>Feature store</td><td>ElastiCache + DynamoDB</td><td>Memorystore + Bigtable</td><td>Azure Managed Redis + Cosmos DB</td></tr>
+<tr><td>Stream</td><td>MSK / Kinesis</td><td>Pub/Sub + Dataflow</td><td>Event Hubs</td></tr>
+<tr><td>Model training</td><td>SageMaker</td><td>Agent Platform (formerly Vertex AI)</td><td>Azure ML</td></tr>
+</tbody></table></div>
+<p>Keep scoring in-region with authorisation; a cross-cloud hop spends the whole 100 ms budget on network.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>One global score threshold regardless of amount; the maths above shows why that insults small-transaction customers.</li>
+<li>Training on immature labels, so recent fraud looks like good traffic.</li>
+<li>Ignoring selective labels: blocked transactions have no outcome, so naive training learns its own blocks were right.</li>
+<li>Failing closed on timeout for everyone during an outage, turning a fraud-system incident into a payments outage.</li>
+<li>Rules with no expiry or hit-rate alarm; yesterday's attack rule becomes today's false-positive source.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Fraud rate doubles overnight. First moves?</strong> Segment by merchant, device, BIN range, and geography to find the attack shape; push a narrow emergency rule; lower challenge threshold for the affected segment only; check whether a data pipeline broke before assuming attackers.</p>
+<p><strong>How do you measure model quality with 45-day label delay?</strong> Proxy labels (challenge failure, analyst-confirmed, issuer alerts) for daily monitoring, matured chargebacks for final judgement; track score distribution drift and approval rate as leading indicators.</p>
+<p><strong>A merchant complains declines spiked.</strong> Pull reason codes and feature snapshots for their transactions, compare score distribution before/after, check for a bad rule or a merchant-category change; offer challenge instead of block for their segment while investigating.</p>
+<p><strong>Attackers test cards with $1 transactions.</strong> Velocity rules on device/IP/card across merchants, amount-pattern features, and challenge on card-testing signatures; the $1 probes are cheap labels if you log them.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Expected-value thresholding 25; latency and feature architecture 25; label delay and selective labels 20; rules/ML/policy separation 15; failure policy by segment 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0033-design-a-recommendation-system-for-you-feed.html'>&larr; Design a Recommendation System (For-You Feed)</a><a class='next' href='0035-design-an-ai-inference-platform-llm-serving.html'>Design an AI Inference Platform (LLM Serving) &rarr;</a></nav>
+<p>"Score synchronously inside authorisation: hard rules first for instant attack response, an ML model over in-memory velocity and graph features, then a policy layer that blocks only when probability times amount beats the cost of insulting a good customer — so thresholds vary by amount, and step-up challenge absorbs the uncertain middle. At a hypothetical 5,000 transactions per second peak, features must be precomputed and in-region to hold 100 ms p99. Training respects 45-day label maturity and selective labels, or the model quietly learns to agree with itself."</p></article><nav class='pager'><a href='0033-design-a-recommendation-system-for-you-feed.html'>&larr; Design a Recommendation System (For-You Feed)</a><a class='next' href='0035-design-an-ai-inference-platform-llm-serving.html'>Design an AI Inference Platform (LLM Serving) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

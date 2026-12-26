@@ -3,85 +3,113 @@ title: Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)
 group: AI System Design
 order: 75
 ---
+
 # Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)
 
-> Lens: FDE, FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A legacy enterprise runs core processes on a mainframe (COBOL, batch windows, DB2/VSAM) and wants AI-ready data and services without a risky big-bang rewrite. Design the migration: strangler pattern, CDC, dual-run reconciliation and incremental AI use cases.
 
-## Prompt
+**Objective.** North-star: three AI use cases live on replicated, governed data within 9 months; zero unreconciled financial discrepancies during dual-run (hypothetical). Guardrails: batch window never breached, rollback to mainframe path always available until decommission gates pass.
 
-You are the system design lead facing this situation: **Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **What must stay on mainframe longest?** Core ledger/posting with regulatory certification; read-heavy and customer-facing layers move first.
+- **Data gravity and latency?** Nightly batch is the current truth cycle; AI use cases split into batch-tolerant vs real-time.
+- **Skills constraint?** COBOL knowledge concentrated in few staff — capture rules before they retire.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Mainframe estate | 4.2M lines COBOL, 380 batch jobs/night (hypothetical) | Batch window 23:00-05:00, 87% utilised |
+| Data volumes | Core DB 18 TB, daily change 240 GB | CDC stream peak 38k changes/s at batch close |
+| AI use cases | Document intake, call summarisation, fraud features | Two batch-tolerant, one streaming |
+| Dual-run period | 2 quarters minimum for financial paths | Reconciliation tolerance zero for postings |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Mainframe DB2 --CDC log stream--> Kafka -> lakehouse (contracts)
+Batch extracts remain as reconciliation baseline
+Strangler facade -> API layer -> new services (reads first,
+  writes behind flags with mainframe fallback)
+COBOL rules -> decision tables + golden-master replay tests
+AI landing zone: feature/embedding stores, PII tokenised, lineage
+Reconciliation engine: dual-run outputs compared record-by-record
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Change data capture from DB2 logs streams to Kafka, landing in lakehouse with schema contracts; batch extracts remain as reconciliation baseline.
+- Strangler facade: API layer in front of mainframe transactions; new services implement read paths first, write paths behind feature flags with mainframe fallback.
+- Rules extraction: static analysis plus SME workshops convert COBOL business rules into tested decision tables; golden-master tests replay historical inputs.
+- AI landing zone: governed feature/embedding stores fed from replicated data, PII tokenisation at ingestion, lineage back to source tables.
+- Reconciliation engine compares dual-run outputs record-by-record (counts, sums, hashes) nightly; discrepancies block cutover promotion automatically.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Copybook layouts and EBCDIC encodings decoded with tested transforms; packed-decimal and date-century edge cases get explicit unit tests. Historical data quality is uneven — profile before training AI on it, and quarantine known-bad eras. Semantic layer defines business entities once (customer, account, claim) so AI use cases stop re-deriving them per project. Data retention and archival follow records policy, not storage convenience.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Migration gates: reconciliation pass rate, batch window headroom, API latency/error budgets, AI use-case evals on replicated vs source data parity. Cutover criteria per domain with rollback rehearsal. Business-rule extraction validated by replaying 12 months of transactions and diffing decisions; unexplained diffs above 0.01% halt that domain.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+CDC + lakehouse + API platform ~$95k/month cloud; dual-run mainframe MIPS cost is the real line — budget 18 months of overlap. AI use cases return: document intake automation saves ~$140k/month handling; fraud features reduce losses measurably. Decommission savings (MIPS, licences) counted only after gates pass, never in year-one business case.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Strangle and replicate; do not rewrite the core. Phase 1: CDC to lakehouse, semantic layer, reconciliation engine against batch truth. Phase 2: API facade with read paths migrated, rules extraction with golden-master replay for priority domains. Phase 3: AI use cases on governed replicated data, write-path migration domain by domain behind flags. Each domain cutover requires reconciliation pass and rollback rehearsal. Decommission savings enter the business case only after gates pass for that domain.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Big-bang rewrite to cloud core: wins on clean end-state; loses on risk — multi-year programmes with regulatory re-certification fail expensively.
+- Mainframe modernisation in place (APIs + AI on z/OS): wins where latency/residency demand it; loses cloud AI ecosystem and hiring pool, and MIPS pricing punishes AI workloads.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Batch-close CDC burst is the scaling event: buffer in Kafka, process with backpressure, freshness SLAs defined relative to batch milestones. Domain-by-domain cutover keeps blast radius small. Peak business periods (year-end) freeze migrations; calendar is an architecture input.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: DMS/CDC partners, MSK, S3+Iceberg, Bedrock in landing zone. GCP: Datastream, Pub/Sub, BigQuery, Agent Platform (formerly Vertex AI). Azure: Data Factory, Event Hubs, Fabric, Azure OpenAI. Mainframe connectivity (Direct Connect/ExpressRoute/interconnect) and latency to the sysplex decide region placement.
+
+## Traps that fail this case
+
+- Training AI on unreconciled replicated data and discovering skew in production.
+- Extracting rules from code without SME validation of dead paths.
+- Counting decommission savings before dual-run gates pass.
+- Letting batch window utilisation hit 100% with no headroom for CDC overhead.
+
+## Interview follow-ups
+
+**Reconciliation finds systematic diffs in one domain — move?** Halt that domain's cutover, root-cause transform vs source rule, replay history; other domains continue — blast radius by design.
+
+**Key COBOL SME retires mid-programme?** Rules capture and golden-master tests front-loaded for their domains; pair programming and recorded walkthroughs as insurance.
+
+**Real-time AI needs data fresher than batch?** CDC streaming path for that domain with freshness SLA and staleness flags in features; batch remains reconciliation truth.
+
+**Regulator asks for lineage of an AI decision?** End-to-end lineage from source table through transforms to feature/model version, exportable per decision.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Strangle, replicate, reconcile, then cut over domain by domain. AI value arrives early on governed replicated data while the ledger stays safe; decommission is earned through reconciliation gates, not announced by programme plan.

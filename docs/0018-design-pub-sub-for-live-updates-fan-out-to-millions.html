@@ -116,74 +116,80 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-pub-sub-for-live-updates-fan-out-to-millions">Design Pub/Sub for Live Updates (Fan-out to Millions)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Pub/Sub for Live Updates (Fan-out to Millions)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Publishers emit events on topics (match score, stock tick, breaking news, live comments); millions of subscribers receive updates in near real time over WebSocket/SSE/mobile push. Subscribers join/leave topics dynamically; slow consumers must not block publishers or other subscribers. Delivery: at-most-once for ephemeral updates (score ticks supersede), at-least-once with short replay for important events (goal alerts). Ordering per topic. Out of scope: durable event log/analytics (Kafka case), chat between users.</p>
+<p>Targets: publish-to-subscriber p95 &lt; 1 s, support 50M concurrent subscribers, topics from 1 subscriber to 20M (World Cup final), graceful degradation: drop/coalesce updates for slow clients rather than collapse.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 50M concurrent connections, average fan-out: 100k events/s published across topics, average subscribers per event 1,000 → deliveries = 100M/s. At 500 B per update, egress = 50 GB/s = 400 Gbps. That bandwidth, not CPU, is the bill and the bottleneck — hence update coalescing (send latest score 4x/s max per subscriber, not every tick), delta encoding, and binary framing.</p>
+<p>Connections: 50M sockets; a tuned server holds ~500k–1M idle-mostly connections → 50–100 gateway servers minimum, provision 3x across regions for peaks/failures. Per-connection state must be tiny: subscriptions per user ~20 topics; subscription index = 50M × 20 = 1B entries — cannot centralise naively; shard by topic and by gateway.</p>
+<p>Hot topic: 20M subscribers, 10 updates/s → 200M deliveries/s for one topic = 100 GB/s egress. No single node fans that out; need a distribution tree: publisher → regional relays → gateway servers → clients, each relay replicating to many children, so origin sends O(relays) copies, not O(subscribers).</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>WS connect (auth) -&gt; subscribe {topics:[...]} / unsubscribe
+Server push: {topic, seq, ts, payload} ; heartbeat ping/pong
+REST publish: POST /v1/topics/{id}/events {payload, ttl, coalesce_key}
+Resume: connect with {topic: last_seq} -&gt; replay missed (if retained) or snapshot</code></pre>
+<pre><code>Topic registry: topic_id, owner, retention (ring buffer size), coalescing policy
+Subscription routing: topic -&gt; set of gateway nodes with subscribers (not per-user lists)
+Per-topic ring buffer: last N events / last T minutes for resume
+Connection state (gateway-local): user, topics, last_seq per topic, send queue</code></pre>
+<p>Key abstraction: brokers track which gateways have subscribers for a topic, gateways track their own clients. Fan-out cost scales with gateways, not subscribers, until the last hop.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Publisher -&gt; ingest API -&gt; topic broker (seq, ring buffer)
+  -&gt; distribution tree: regional relays -&gt; gateway servers
+  -&gt; per-client bounded queues (coalescing) -&gt; WebSocket/SSE
+Background mobile -&gt; push bridge (APNs/FCM), high priority only
+Gateways report aggregated topic interest upstream, not per user</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Publisher -&gt; ingest API -&gt; topic broker (assign seq, ring buffer)
+   -&gt; distribution tree: regional relays -&gt; gateway servers (subscribed topics only)
+   -&gt; per-client send queues (bounded, coalescing) -&gt; WebSocket/SSE clients
+Mobile background: push notification bridge (APNs/FCM) for high-priority topics
+Control plane: topic registry, gateway membership, subscription routing gossip</code></pre>
+<p>Gateways subscribe upstream only to topics their clients want; a gateway with zero subscribers for a topic receives nothing. Subscription changes propagate gateway→broker as aggregated interest (first subscriber joins topic, last leaves), not per-user churn.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Fan-out tree and hot topics.</strong> Tree fan-out: broker → 20 regional relays → each → 50 gateways → each → 20k clients. Each level replicates; total copies still equals subscribers at last hop (unavoidable — bytes must reach clients), but no single node sources more than its children count. For mega-topics, pre-provision tree, use multicast-friendly placement (gateways in same AZ share relay), and coalesce aggressively. Alternative pull model (clients poll CDN-cached topic snapshot every few seconds) wins for huge audiences with seconds-level freshness — a score page polling a CDN is brutally efficient; push wins for latency and interactivity. Hybrid: push for engaged/foreground, CDN snapshot polling as fallback and for overflow.</p>
+<p><strong>Slow consumers and backpressure.</strong> Per-client bounded send queue; policy per topic type: coalesce (replace pending update with newer — scores, prices), drop oldest (comments), or disconnect (client too slow to be useful; it can resume). Never let one client's TCP buffer stall a gateway's fan-out loop: non-blocking writes, per-connection byte budgets, evict chronic laggards. Publisher isolation: ingest acks after broker accepts, never waits for delivery.</p>
+<p><strong>Ordering, dedupe, resume.</strong> Per-topic sequence numbers; clients detect gaps. Ring buffer retains e.g. last 1,000 events or 5 minutes per topic; reconnecting client sends last_seq, broker/gateway replays gap or sends snapshot + "resync" marker if gap too old. At-most-once topics skip replay; important topics retain longer. Duplicate delivery after reconnect deduped by seq on client.</p>
+<p><strong>Presence of interest and churn.</strong> Flash crowds (goal scored, everyone opens app): connection storms — accept rate limiting, jittered client reconnect, pre-scaled gateway capacity for scheduled events, and admission control shedding to snapshot polling. Subscription churn aggregated at gateway; broker sees interest changes at gateway granularity.</p>
+<p><strong>Auth and topic access.</strong> Subscribe authorised per topic (private topics: signed subscription tokens with expiry, checked at gateway, cached). Publisher auth separate; rate limits per publisher/topic; payload size caps. Revoking a user mid-connection: control message to gateways to drop subscriptions.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Push tree + WebSocket (chosen)</td><td>Sub-second, interactive, many topics</td><td>Connection fleet cost/complexity</td></tr>
+<tr><td>CDN snapshot polling</td><td>Mega-audience, seconds freshness OK</td><td>Latency; poll load if uncached</td></tr>
+<tr><td>Managed (Pusher/Ably/Firebase)</td><td>Speed, moderate scale</td><td>Cost at 50M connections; control</td></tr>
+<tr><td>Kafka + consumer per client</td><td>Durable replay needed</td><td>Connection fan-out not its job</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Gateway death: clients reconnect (jitter) to other gateways, resume by seq; subscription interest re-registers in aggregate. Relay/broker failure: tree re-routes via alternate parents; brief duplicate/gap handled by seq. Region failure: clients steered to other regions, topics replicated with seq continuity per region (accept regional seq spaces with epoch). Load shedding order: reduce update frequency (coalesce harder), drop low-priority topics, shed to polling, protect connection acceptance for already-connected clients.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Gateways</td><td>EKS + NLB</td><td>GKE + Cloud LB</td><td>AKS + Front Door</td></tr>
+<tr><td>Broker/relay</td><td>EKS + MSK for ingest</td><td>GKE + Pub/Sub</td><td>AKS + Event Hubs</td></tr>
+<tr><td>Snapshot/CDN fallback</td><td>CloudFront + S3</td><td>Cloud CDN + Storage</td><td>Front Door + Blob</td></tr>
+<tr><td>Push bridge</td><td>SNS / AWS End User Messaging</td><td>FCM</td><td>Notification Hubs</td></tr>
+<tr><td>Routing state</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Broker tracking per-user subscriptions centrally (1B-entry bottleneck).</li>
+<li>Unbounded per-client queues; one slow phone OOMs a gateway.</li>
+<li>Sending every tick to every subscriber with no coalescing.</li>
+<li>Publisher blocked on subscriber delivery.</li>
+<li>Reconnect storm without jitter after gateway restart.</li>
+<li>No sequence numbers: gaps/duplicates undetectable.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0017-design-a-distributed-message-queue-kafka-like.html'>&larr; Design a Distributed Message Queue (Kafka-like)</a><a class='next' href='0019-design-an-analytics-logging-pipeline.html'>Design an Analytics / Logging Pipeline &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Live comments with moderation?</strong> Topic per stream, coalesce/drop policy, moderation filter before broker, slow-mode rate limits per user; replay short.</p>
+<p><strong>Exactly-once alerts?</strong> Persist alert events, per-user delivery tracking + push fallback; that is notification system territory — pub/sub carries the live copy.</p>
+<p><strong>Per-user private topics (order updates)?</strong> Topic per user/order with signed tokens; fan-out tiny, routing still gateway-aggregated.</p>
+<p><strong>Bandwidth cost reduction?</strong> Delta encoding, binary protocol, coalescing, CDN polling for mega-topics, regional egress placement.</p>
+<p><strong>Ordering across topics?</strong> Not guaranteed; embed timestamps/versions in payload if client must merge.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/delivery classes (15), fan-out and bandwidth maths (25), tree distribution + gateway aggregation (25), backpressure/coalescing (15), resume/ordering (10), failure/shedding (10).</p>
+<p>Closing: "Brokers route by gateway interest, not per-user lists, and a distribution tree replicates hot topics region by region so no node sources 20M copies. Gateways hold the sockets, enforce per-client bounded queues, and coalesce superseded updates — a score tick replaces the pending one instead of queueing behind it. Per-topic sequences plus a short ring buffer make reconnects resumable, publishers never wait for subscribers, and when load exceeds push capacity we shed to CDN snapshot polling rather than fall over."</p></article><nav class='pager'><a href='0017-design-a-distributed-message-queue-kafka-like.html'>&larr; Design a Distributed Message Queue (Kafka-like)</a><a class='next' href='0019-design-an-analytics-logging-pipeline.html'>Design an Analytics / Logging Pipeline &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

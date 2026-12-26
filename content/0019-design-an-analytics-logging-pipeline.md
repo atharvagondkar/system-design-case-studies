@@ -5,83 +5,122 @@ order: 19
 ---
 # Design an Analytics / Logging Pipeline
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Collect product analytics events and application logs from web/mobile/backend, make them queryable for dashboards (near real time, < 1 min), ad-hoc analysis (SQL over months), and ML features. Schema governance: events have names/properties, versioned, validated; bad events quarantined, not silently dropped or crashing ingestion. Privacy: PII minimisation, consent flags, deletion requests honoured in stored data.
 
-## Prompt
+Targets: ingestion availability 99.95% (clients buffer and retry), no acknowledged event loss, query p95 < 10 s for dashboard aggregates, cost per GB ingested is a first-class metric.
 
-You are the system design lead facing this situation: **Design an Analytics / Logging Pipeline**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 10B events/day, average 500 B JSON → 5 TB/day raw, ~58 MB/s average, 300 MB/s peak. Columnar compression (Parquet) typically 5–10x on analytics data → 0.5–1 TB/day stored. Retention: hot/queryable 13 months → ~250 TB columnar; raw archive in object storage cheap. Logs separately: 50 TB/day text from services, mostly DEBUG/INFO noise — sample/filter at source (keep WARN+, sample INFO 1–10%, always keep errors with trace ids) or logging cost exceeds product infra.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Streaming aggregation: dashboard metrics (DAU, funnel steps) computed in stream processor with state per dimension — cardinality is the risk: dimensions like user_id × event × country explode state; use sketches (HyperLogLog for uniques, Count-Min for heavy hitters) where exactness is not needed.
 
-## Structure
+Query load: 10k dashboard queries/day + ad-hoc; pre-aggregated rollups (minute/hour/day cubes) serve dashboards, raw columnar scans serve exploration with partition pruning by date/event.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/events  [{event:"checkout_completed", ts, user_id, session_id,
+                   properties:{amount_minor:..., currency:"INR"}, consent:{analytics:true}}]
+Client SDK: batch (50 events / 10 s), retry with backoff, offline queue on mobile
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Event envelope: event_id (uuid), event_name, schema_version, ts_client, ts_server,
+  user_id/device_id, session_id, properties (typed per schema), context (app, os, geo coarse)
+Storage: partitioned by date/event_name; columns per property (typed) + raw JSON overflow
+Rollups: metric cubes by minute/hour/day x dimensions; sketches for uniques
+Schema registry: event definitions, property types, owners, deprecation
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Server timestamp is authoritative for ordering/partitioning; client ts kept for analysis with skew bounds (reject/clamp absurd values).
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Clients/svcs -> ingestion API (auth, consent, validate) -> Kafka
+  -> stream processors --+-- rollups/sketches -> dashboard store
+                         +-- sessionisation/funnels -> derived topics
+  -> Parquet sink (partitioned) -> lakehouse SQL
+Invalid events -> quarantine + schema alerts; logs filtered/sampled
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Clients/services -> ingestion API (auth, validate, enrich coarse geo, consent filter)
+  -> Kafka (partitioned by user_id) -> stream processors:
+       |- real-time rollups/sketches -> serving store (dashboards)
+       |- sessionisation/funnels -> derived topics
+  -> sink to object storage Parquet (partitioned) -> warehouse/lakehouse SQL
+  -> quarantine topic for invalid events + schema violation alerts
+Logs: agents -> filter/sample -> log store (hot 7-30d) + archive; trace_id joins
+```
+
+Kafka decouples ingestion spikes from processing; replay from Kafka (retention days) fixes processing bugs, replay from raw archive fixes older ones — raw events are the source of truth, everything else is derived.
+
+## Deep dives
+
+**Schema governance.** Registry with compatibility rules; ingestion validates types, required properties, enum values; violations quarantined with reason and alerted to owning team (data quality SLO per event). Property naming conventions and a tracking plan reviewed like API changes. Free-form properties allowed in overflow column but unqueryable at scale until promoted to typed columns — freedom with a price tag.
+
+**Exactly-once-ish counting.** Clients retry → duplicates. event_id dedupe in stream processor within window (e.g. 24 h state, Bloom + exact store) and warehouse dedupe on merge for late data. Late events (mobile offline for days): accepted into correct date partition with late-arrival handling; dashboards show freshness/watermark, restate rollups for late windows within policy (e.g. 7 days).
+
+**Sessionisation and identity.** Sessions by 30-min inactivity gap computed in stream with state per user; identity stitching anonymous device_id → user_id on login, applied as mapping table joined at query/processing time, with care: retroactive stitching changes historical funnels — version the identity graph. Cross-device attribution windows defined explicitly.
+
+**Privacy and deletion.** Consent flags enforced at ingestion (drop or anonymise), PII properties blocklisted by schema (no emails/passwords in properties), IP truncated, geo coarse. Deletion requests: crypto-shredding per user key or partition-level delete jobs in lakehouse (Iceberg/Delta row deletes) + rollup exclusion; state honestly that aggregates/sketches cannot un-count a user, hence minimise PII in them.
+
+**Cost engineering.** Columnar + partition pruning + rollups; query guardrails (scan limits, timeouts, result caching); log sampling; tiered storage (hot SSD serving store, object storage lake). Show teams their ingestion volume/cost — cardinality and event spam follow incentives.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Kafka + lakehouse (chosen) | Scale, replay, SQL freedom | Many moving parts to operate |
+| Managed analytics (Amplitude/Mixpanel/GA) | Product analytics fast | Cost at 10B/day, raw data access, privacy |
+| Warehouse streaming inserts only | Simpler, moderate volume | Real-time dashboards, cost per query |
+| Logs into search cluster (ELK) | Log search UX | Cost at 50 TB/day; analytics joins |
+
+## Scaling and failure handling
+
+Ingestion scales statelessly; Kafka partitions by user for ordering/session state. Stream processor lag: dashboards show watermark; scale stateful operators with keyed state backends and checkpointing. Poison events quarantined, never stall partitions. Schema registry outage: ingestion uses cached schemas, fail-open with quarantine on unknown. Region failure: clients buffer (SDK queue), ingestion multi-region with regional Kafka + replication to central lake.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Ingestion/stream | API GW/ALB + MSK + Flink | Cloud Run + Pub/Sub + Dataflow | Container Apps + Event Hubs + Stream Analytics |
+| Lakehouse | S3 + Iceberg/Glue + Athena/Redshift | Cloud Storage + BigQuery | ADLS + Delta/Fabric |
+| Serving rollups | DynamoDB/ElastiCache + OpenSearch | Bigtable + Memorystore | Cosmos DB + Azure Managed Redis |
+| Logs | CloudWatch Logs/OpenSearch | Cloud Logging | Log Analytics |
+| Schema registry | Glue Schema Registry | Pub/Sub schemas | Schema Registry |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- No schema governance: `userId`, `user_id`, `uid` and amounts as strings.
+- Counting duplicates from client retries as real conversions.
+- PII in event properties, discovered during a compliance audit.
+- Cardinality explosion in streaming state (per-user × per-URL).
+- Dashboards scanning raw tables; query cost surprise.
+- Client timestamps trusted for partitioning (clock skew, fraud).
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Real-time funnel vs batch truth mismatch?** Watermarks, late-data policy, and reconciliation jobs comparing stream rollups to warehouse recomputation; publish data-quality dashboard.
 
-## Rubric
+**A/B test analysis integration?** Exposure events joined to outcomes by user with assignment logs; guard against sample-ratio mismatch checks in pipeline.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Mobile offline events arriving a week late?** Accept with original ts, restate partitions/rollups within window, flag beyond-window as archive-only.
 
-## 60-90 second closing
+**Log-trace-metric correlation?** trace_id in logs and events, exemplars from metrics to traces; sampling keeps error traces preferentially (tail sampling).
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Backfill after a bug?** Replay raw archive through fixed processor into versioned tables; swap views atomically.
+
+## Rubric and closing
+
+Rubric: requirements/privacy (15), volume/compression/state maths (20), ingestion/schema/dedupe (25), stream rollups + lakehouse query design (20), identity/sessionisation (10), cost/failure handling (10).
+
+Closing: "Events are validated against a schema registry at ingestion, deduped by event id, and landed raw as the source of truth in Kafka and then columnar object storage. Stream processors maintain rollups and sketches for minute-fresh dashboards; SQL over partitioned Parquet answers everything else, with replay fixing processing bugs. Consent and PII rules are enforced before storage, late mobile events restate within a stated window, and cardinality and query-scan guardrails keep cost proportional to value."

@@ -116,74 +116,80 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-social-news-feed">Design a Social News Feed</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Social News Feed</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Home feed mixing followed accounts, groups and recommended posts, ranked (not purely chronological), with cursor pagination that does not repeat or skip items mid-scroll. Actions: like/comment/share/hide ("see less"), which feed ranking signals. Freshness: a followed account's post eligible within seconds; ranking may lag slightly. Out of scope: stories, notifications, ads insertion (mention slot allocation only).</p>
+<p>Targets: feed page p95 &lt; 300 ms, availability 99.99% (feed is the home screen), graceful degradation to chronological followed-posts if ranking fails. Consistency is loose except hide/block (must take effect immediately for that user) and privacy (never surface a post the viewer may not see).</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 1B DAU, each loading feed 10 times/day, 20 posts/page: 10B feed requests/day ≈ 116k/s average, 400k/s peak. Each request considers ~1,000 candidates, scores them, returns 20. Scoring 400k × 1,000 = 400M scores/s at peak if done naively per request — impossible in one stage, hence multi-stage ranking: cheap candidate generation and lightweight pre-ranking (in-memory features, simple model) cut 1,000 → 100, heavy model scores 100 → 20. Even then 40M heavy scores/s demands batching, GPU/CPU inference fleets, and caching of user/post features close to rankers.</p>
+<p>Writes: 500M posts/day, 20B likes/comments/day. Fan-out-on-write for a median author (200 followers) = 100B inbox writes/day ≈ 1.16M/s — feasible in a sharded wide-column store; celebrity authors (10M+ followers) must be pulled at read time, as in the photo-sharing case. Feature storage: user embeddings 1B × 128 floats × 4 B = 512 GB; post features similar order — in-memory feature store sharded by id.</p>
+<p>Feed response: 20 posts × 1 KB metadata = 20 KB; peak egress 400k × 20 KB = 8 GB/s before media (CDN-served).</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/feed?cursor=&lt;opaque&gt;&amp;limit=20 -&gt; {items:[{post_id, author, media, counts, reason}], next_cursor}
+POST /v1/feed/feedback {post_id, action: hide|see_less|report}</code></pre>
+<pre><code>posts(id, author_id, created_at, visibility, media_ref, engagement_counters)
+feed_inbox(user_id, post_id, author_id, ts)        -- pushed candidates, capped ~2000/user
+follows(follower_id, followee_id); blocks/mutes(user_id, target_id)
+features: user_embedding, post_embedding, author_affinity(user,author) in feature store</code></pre>
+<p>Cursor encodes (score, post_id, ranking_snapshot_id) so pagination continues within one ranked snapshot rather than re-ranking per page and repeating items.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Post -&gt; Kafka --+-- fan-out -&gt; feed_inbox (non-celebrity authors)
+                +-- indexing/features (embeddings, safety labels)
+Feed req -&gt; candidates (inbox + celebrity pull + recommended)
+  -&gt; privacy/seen/safety filter -&gt; pre-rank -&gt; heavy rank
+  -&gt; diversity re-rank -&gt; hydrate metadata -&gt; page + cursor
+Engagement events -&gt; Kafka -&gt; counters, affinity, training data</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Post created -&gt; Kafka -&gt; fan-out workers -&gt; feed_inbox (non-celebrity authors)
+                      -&gt; indexing/feature pipeline (embeddings, quality, safety labels)
+Feed request -&gt; candidate generation: inbox + celebrity pull + recommendations
+             -&gt; filtering: privacy, blocks, seen, safety
+             -&gt; pre-rank (light model) -&gt; rank (heavy model) -&gt; re-rank/diversity
+             -&gt; hydrate metadata (cache) -&gt; page + cursor
+Engagement events -&gt; Kafka -&gt; counters, affinity features, training data</code></pre>
+<p>Candidate sources have quotas (e.g. 60% followed, 40% recommended) adjusted by product policy and user controls ("following only" toggle = quota change, not separate system).</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Ranking funnel.</strong> Stage 1 retrieval: inbox recency, followed authors' recent posts, embedding nearest-neighbours for recommendations (ANN index over post embeddings vs user embedding), trending by region/interest. Stage 2 pre-rank: logistic model on cheap features (author affinity, age, media type, early engagement velocity). Stage 3 rank: gradient-boosted/deep model predicting P(like), P(comment), P(share), P(hide) combined into a value score with explicit weights — hides and reports weighted heavily negative. Stage 4 re-rank: diversity (not 10 posts from one author), freshness injection, ads slots, seen-post demotion. Latency budget split: retrieval 50 ms, pre-rank 20 ms, rank 80 ms, hydration 50 ms, slack for tail.</p>
+<p><strong>Seen state and pagination.</strong> Record impressions (post_ids shown) in a per-user recent-seen set (Redis/Bloom + store) to avoid repeats across sessions; demote rather than hard-filter so a thin feed still fills. Snapshot cursor prevents the classic bug where new posts inserted at top shift page 2 into duplicates.</p>
+<p><strong>Feedback loops.</strong> Engagement-trained ranking amplifies outrage/clickbait and popular authors (rich-get-richer). Countermeasures: value model includes hide/report and survey-based quality signals, exploration quota for new authors, position-bias correction in training, and guardrail metrics (hide rate, author concentration, session quality) reviewed alongside engagement. State this unprompted — it separates senior answers.</p>
+<p><strong>Privacy and safety filtering.</strong> Visibility checked at candidate generation using author privacy + viewer relationship; blocks/mutes applied before ranking (filtering after ranking leaks through counts and empty slots). Safety labels (graphic, misinformation demotion, age-gating) from classifiers at post creation, refreshed async; takedown propagates via status check at hydration from cache.</p>
+<p><strong>Cold start.</strong> New user: onboarding interest picks, popular-in-region, followed-suggested accounts; ranking features default to priors. New author: exploration impressions to a sample of likely-interested users, early engagement velocity decides wider distribution.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Chronological pull</td><td>Simplicity, trust, small graphs</td><td>Misses best content; spam floods</td></tr>
+<tr><td>Push inbox + ranked read (chosen)</td><td>Scale, latency, personalisation</td><td>Fan-out cost; two paths with celebrity pull</td></tr>
+<tr><td>Precomputed feed per user (batch)</td><td>Very read-heavy, tolerant staleness</td><td>Freshness; storage per user; feedback lag</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Ranking service timeout → serve pre-rank order; feature store degradation → chronological inbox; candidate source failure → quotas reallocate to surviving sources. Feed must never 500 because recommendations are down. Hot author pull: cache celebrity recent-post lists. Fan-out lag during spikes: inbox staleness bounded, pull path covers followed authors if lag exceeds threshold. Load shedding: reduce candidates scored (1,000 → 200) before adding latency.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Feed/ranking compute</td><td>EKS + SageMaker</td><td>GKE + Agent Platform (formerly Vertex AI)</td><td>AKS + Azure ML</td></tr>
+<tr><td>Inbox/feature store</td><td>DynamoDB + ElastiCache</td><td>Bigtable + Memorystore</td><td>Cosmos DB + Azure Managed Redis</td></tr>
+<tr><td>Stream</td><td>MSK/Kinesis</td><td>Pub/Sub/Dataflow</td><td>Event Hubs</td></tr>
+<tr><td>ANN retrieval</td><td>OpenSearch k-NN</td><td>Agent Platform Vector Search</td><td>Azure AI Search</td></tr>
+<tr><td>Media</td><td>S3 + CloudFront</td><td>Cloud Storage + CDN</td><td>Blob + Front Door</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Re-ranking every page; duplicates/skips while scrolling.</li>
+<li>Privacy filtering after ranking.</li>
+<li>Optimising clicks only; hide/report and quality unmeasured.</li>
+<li>Fan-out-on-write for celebrities; pull for everyone (read melts).</li>
+<li>No fallback when ranking/features fail.</li>
+<li>Training on raw engagement without position-bias correction.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0009-design-chat-messaging-whatsapp-like.html'>&larr; Design Chat / Messaging (WhatsApp-like)</a><a class='next' href='0011-design-e-commerce-catalogue-cart-orders.html'>Design E-Commerce: Catalogue, Cart &amp; Orders &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>"Following" chronological tab?</strong> Same candidates, quota 100% followed, sort by time; cheap to offer, builds trust.</p>
+<p><strong>How fresh is a viral post?</strong> Engagement velocity features update via streaming counters (seconds); candidate injection from trending source within ~1 minute.</p>
+<p><strong>Measure ranking quality offline?</strong> Replay logged impressions with logged propensities, plus interleaving/A-B online; offline metrics alone mislead due to feedback loops.</p>
+<p><strong>User hides a post — immediate effect?</strong> Hide writes to user filter set checked at candidate generation; also a strong negative training signal for that author/topic for this user.</p>
+<p><strong>Ads in feed?</strong> Reserved slots in re-rank with auction candidates scored on value + revenue; frequency caps and separation rules; organic ranking unchanged.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/degradation (15), capacity incl. scoring funnel maths (25), candidate generation + hybrid fan-out (20), ranking stages and feedback loops (20), pagination/seen/privacy (10), failure fallbacks (10).</p>
+<p>Closing: "Candidates come from a pushed inbox for normal authors, pull for celebrities, and embedding retrieval for recommendations; then a funnel — filter, pre-rank, heavy rank, diversity re-rank — fits 1,000 candidates into a 300 ms page at 400k requests a second. Pagination runs inside a ranked snapshot so scrolling never repeats, privacy and blocks filter before ranking, and every stage has a dumber fallback so the feed degrades to chronological instead of erroring. Engagement is the objective only with hide/report and quality guardrails beside it."</p></article><nav class='pager'><a href='0009-design-chat-messaging-whatsapp-like.html'>&larr; Design Chat / Messaging (WhatsApp-like)</a><a class='next' href='0011-design-e-commerce-catalogue-cart-orders.html'>Design E-Commerce: Catalogue, Cart &amp; Orders &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

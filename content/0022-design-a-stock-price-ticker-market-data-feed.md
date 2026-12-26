@@ -5,83 +5,129 @@ order: 22
 ---
 # Design a Stock Price Ticker / Market Data Feed
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Ingest exchange feeds (trades, quotes/order book updates) for ~50k symbols, normalise, and distribute to clients: watchlists (10–100 symbols/user), charts (OHLC candles 1m–1d), last-traded price, bid/ask, day change. Latency tiers: retail delayed/real-time (sub-second), not HFT colocation. Correctness: sequence gaps detected and recovered, corporate actions/splits adjusted in historical data, market hours/halts handled. Out of scope: order placement, matching engine.
 
-## Prompt
+Targets: exchange-tick-to-client p95 < 500 ms, no silent gaps (client knows if stale), 10M concurrent subscribers, historical candle query p95 < 200 ms.
 
-You are the system design lead facing this situation: **Design a Stock Price Ticker / Market Data Feed**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume consolidated feed 5M messages/s at peak (all symbols, options would multiply this), average 100 B normalised → 500 MB/s ingest. Most symbols are quiet; top 100 symbols generate majority of ticks. Clients: 10M concurrent, each watching 20 symbols; if every tick for watched symbols were pushed, a hot symbol ticking 1,000/s × 5M watchers = 5B deliveries/s — impossible and pointless for human eyes. Conflation is the core design: per client, per symbol, send latest value at most every 250 ms–1 s. Then deliveries = 10M clients × 20 symbols × 1/s worst case = 200M/s still high; realistic active watchlist symbols changing each second maybe 20% → 40M updates/s × 100 B = 4 GB/s egress. Feasible across a gateway fleet + CDN-like distribution tree, with binary delta encoding shrinking payloads.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Storage: raw ticks 5M/s × 100 B = 500 MB/s = 43 TB/day — retain raw days/weeks in object storage, candles forever: 50k symbols × 390 minutes/day × ~50 B = ~1 GB/day for 1m candles. Order book depth for top symbols: maintain in memory, snapshot periodically, do not persist every update long-term.
 
-## Structure
+## API and data model
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+```text
+WS subscribe {symbols:[...], fields:[ltp,bid,ask,change]} -> snapshot then deltas
+WS push {symbol, seq, ltp, bid, ask, ts_exchange, ts_server}
+REST GET /v1/candles?symbol&interval=1m&from&to
+REST GET /v1/quote?symbol (snapshot, cacheable 1s)
+```
 
-## Model solution outline
+```text
+Tick: {symbol, exchange_ts, seq (per symbol/feed), price, qty, type: trade|quote}
+Quote state (in-memory): symbol -> ltp, bid/ask + sizes, open/high/low, prev_close, volume
+Candle: {symbol, interval, bucket_start, o,h,l,c, volume, vwap}
+Reference data: symbols, listing exchange, tick size, lot, corporate actions, trading calendar
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+Sequence numbers per feed channel detect gaps; exchange timestamp vs receive timestamp both carried so clients can judge staleness.
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+```text
+Exchange feeds (FIX/ITCH-like, multicast/TCP) -> feed handlers (per exchange, A/B lines)
+  -> normalisation + gap detection/recovery -> conflation/distribution tier
+  -> gateway fleet (WS) -> clients (snapshot on subscribe, then deltas)
+  -> stream processor -> candles/aggregates -> time-series store
+  -> raw tick archive (object storage)
+Reference data service: symbols, calendars, corporate actions -> all tiers
+```
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+Feed handlers are exchange-specific and colocated/near exchange where licensing/latency requires; everything downstream speaks one normalised model. A/B feed arbitration: consume both lines, take first copy, dedupe by sequence.
 
-## Scaling
+## Diagram
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+[Exchange A/B lines] -> [Feed handlers: FIX/ITCH-like, seq check]
+                              | gap -> retransmit/snapshot recovery
+                              v
+                    [Normaliser + bad-tick filter]
+                       |                    |
+                       v                    v
+            [Latest-quote state]    [Stream processor -> 1s/1m candles]
+            [Order-book builders]   [Raw ticks -> object archive]
+                       |
+            [Distribution: aggregated interest]
+                       | conflate <=4 Hz/watchlist symbol
+                       v
+            [WS/SSE gateways] --snapshot, then deltas--> [10M clients]
+[Reference data: halts, splits, entitlements] -----> [all tiers]
+```
+
+## Deep dives
+
+**Conflation and fan-out.** Distribution tier maintains latest quote per symbol; gateways pull/subscribe to symbols their clients watch (aggregated interest, as in pub/sub case) and conflate per client at 4 Hz max for watchlist, faster (10–20 Hz) for an open chart/depth view of one symbol. Snapshot-then-delta with per-symbol seq; client detecting gap requests resnapshot. Delta encoding: send changed fields, price as integer ticks.
+
+**Order book.** For depth views, maintain book per symbol from incremental updates (price levels), snapshot on subscribe, diffs after; book building is CPU-heavy for hot symbols — dedicated book-builder processes per symbol shard, output conflated depth (top 5/20 levels) rather than every level change. Crossed/locked book and halt states flagged explicitly.
+
+**Candles and aggregation.** Stream processor buckets trades by exchange timestamp into 1s/1m candles; late/out-of-order ticks within grace update current candle, beyond grace go to correction path for historical store. VWAP, day OHLC from trade stream; adjusted historical series apply split/dividend factors at query time from corporate-actions table (store raw + factors, never rewrite history destructively).
+
+**Market states and reference data.** Pre-open, open, halt, close, after-hours per exchange calendar incl. holidays/half-days; symbol lifecycle (IPO, delisting, ticker change) versioned. Clients display state from server, not local clock. Price bands/circuit breakers shown; stale-data banner when feed heartbeat lost — never present frozen prices as live.
+
+**Licensing and entitlements.** Exchange data is licensed: real-time vs delayed (15 min) per user entitlement, per-exchange agreements, display vs non-display use, audit reporting of subscriber counts. Entitlement check at subscribe; delayed users get conflated delayed stream from same pipeline with timestamp honesty.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Direct exchange feeds (chosen at scale) | Latency, control, cost at volume | Feed-handler burden per exchange, licensing ops |
+| Vendor aggregator (LSEG/Bloomberg-class) | Coverage, normalised, fast start | Cost, latency, dependence |
+| Polling REST quotes | Tiny scale, delayed OK | Bandwidth, staleness, no depth |
+
+## Scaling and failure handling
+
+Feed handler failure: A/B line failover, gap-fill from exchange retransmission or snapshot recovery; downstream marks symbols stale until recovered. Gateway fleet scales by connections; hot symbol interest aggregated so distribution tier sends one copy per gateway. Market open spike: pre-scale before bell, connection admission with jitter, snapshot cache for popular symbols. Stream processor lag: candles delayed, live quotes unaffected (separate paths). Bad tick filtering: price sanity bands vs reference/last, quarantine outliers pending confirmation — one erroneous print must not trigger client alerts portfolio-wide.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Feed handlers/gateways | EC2/EKS near region, NLB | Compute Engine/GKE | VMs/AKS |
+| Stream processing | MSK + Flink | Pub/Sub + Dataflow | Event Hubs + Stream Analytics |
+| Candle store | Timestream for InfluxDB/DynamoDB + S3 | Bigtable + Cloud Storage | Cosmos DB + Blob |
+| Quote state/cache | ElastiCache Redis | Memorystore | Azure Managed Redis |
+| Historical query | Athena/Redshift | BigQuery | Synapse/Data Explorer |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Service check: AWS closed Amazon Timestream for LiveAnalytics to new customers on 20 June 2025 and points new workloads to Timestream for InfluxDB (AWS docs, https://docs.aws.amazon.com/timestream/latest/developerguide/AmazonTimestreamForLiveAnalytics-availability-change.html); Nasdaq's TotalView-ITCH 5.0 specification is at http://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Pushing every tick to every watcher (fan-out explosion).
+- No sequence/gap detection: silently wrong prices.
+- Client clock deciding market open/closed.
+- Storing adjusted prices destructively; corporate action errors unfixable.
+- Ignoring data licensing/entitlements in design.
+- Frozen feed displayed as live.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Price alerts?** Server-side alert engine on tick stream (crossing thresholds with hysteresis), push notification; not client polling.
 
-## Rubric
+**Options chain (100k contracts)?** Subscribe by underlying, conflate harder, Greeks computed in stream; snapshot pagination for chain view.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Historical replay for backtesting?** Raw tick archive + candle store with point-in-time reference data; survivorship-bias warning in API docs.
 
-## 60-90 second closing
+**Multi-exchange same symbol?** Consolidated quote: best bid/ask across venues (NBBO-style), per-venue breakdown on demand, venue seq spaces separate.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**WebSocket vs SSE?** WS for bidirectional subscribe changes; SSE simpler for one-way watchlists and plays well with HTTP infra — support both at gateway.
+
+## Rubric and closing
+
+Rubric: requirements/latency tiers (15), tick/fan-out/conflation maths (30), feed handling/gap recovery (20), candles/reference data (15), entitlements/staleness honesty (10), failure handling (10).
+
+Closing: "Exchange feeds are normalised once, gap-checked by sequence, and held as latest-quote state; gateways subscribe by aggregated client interest and conflate to human speed — four updates a second per symbol — because pushing every tick to ten million watchers is bandwidth suicide. Candles aggregate in a separate stream path, raw ticks archive for audit and replay, corporate actions adjust history at query time, and entitlements decide real-time versus delayed. If a feed stalls, clients see a stale banner, never frozen prices dressed as live."

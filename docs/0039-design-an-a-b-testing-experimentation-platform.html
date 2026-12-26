@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-a-b-testing-experimentation-platform">Design an A/B Testing / Experimentation Platform</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an A/B Testing / Experimentation Platform</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 39; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design experimentation for a consumer product: assign users to variants, log exposures and outcomes, analyse with correct statistics, guard against peeking and interference. Objective: assignment adds under 5 ms, results trustworthy enough to ship/kill on, 200 concurrent experiments without collisions. Constraints: users span devices; some experiments affect shared resources (marketplace supply, social graph) where user-level randomisation leaks; leadership wants daily readouts, statistics wants fixed horizons.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 80M MAU, 200 concurrent experiments, 10B exposure/outcome events/day.</li>
+<li>Randomisation unit? User by default; cluster/geo for marketplace and network effects.</li>
+<li>Primary metrics? Conversion, retention, revenue per user; guardrails latency, crashes, complaints.</li>
+<li>Decision process? Pre-registered hypothesis, MDE, duration; ship decision reviewed weekly.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Assignment: hash(user_id, experiment_id) -&gt; bucket 0..9999; stateless, cached
+  config; 50k assignment checks/s peak, each &lt;1 ms locally via SDK
+Events: 10B/day = 116k/s avg; exposure logging sampled/deduped per user-day
+  -&gt; ~800M exposure rows/day stored columnar
+Power: baseline conversion 5%, MDE 0.1 pp (2% relative), alpha .05, power .8
+  n per arm ~= 16 x p(1-p) / delta^2 = 16 x .0475 / .000001 = 760k users/arm
+  -&gt; at 2M eligible users/day, ~1 day traffic per arm; retention metrics need weeks
+Multiple testing: 200 experiments x 20 metrics -&gt; false positives guaranteed
+  without correction/FDR control on secondary metrics</code></pre>
+<p>The power calculation is a product feature: the platform should refuse to launch an experiment whose MDE is undetectable in its planned duration, or force the owner to widen MDE/duration explicitly.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>SDK: getVariant(experiment_key, user_context) -&gt; variant (local hash, cached config)
+POST /v1/experiments {key, hypothesis, primary_metric, mde, unit, layers, ramp_plan}
+POST /v1/experiments/{id}/ramp {pct}   POST /v1/experiments/{id}/stop {decision}
+GET  /v1/experiments/{id}/results -&gt; effect, CI, SRM check, guardrails, segments</code></pre>
+<pre><code>experiments(id, key, owner, unit, layer_id, status, primary_metric, mde, started_at)
+allocations(experiment_id, bucket_start, bucket_end, variant, ramp_pct)
+exposures(user_id, experiment_id, variant, first_exposed_ts, context)
+metric_daily(experiment_id, variant, date, users, conversions, revenue_minor, ...)</code></pre>
+<p>Exposure is logged once per user per experiment (first exposure) plus daily actives; analysing per-event instead of per-user inflates significance.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>SDK: hash(user, experiment) -&gt; bucket (offline from cached config)
+Config svc --signed allocations/targeting--&gt; SDKs (1-min refresh)
+Exposures + outcomes -&gt; warehouse join -&gt; metric registry (one def)
+Analysis: per-user aggregates -&gt; effect + CI, CUPED, SRM checks
+Launch gate: power/MDE check before an experiment may start</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Assignment via deterministic hashing into layers: mutually exclusive layers for experiments that must not overlap, orthogonal layers where interaction is acceptable and measured. SDKs embed the hash and fetch signed config (allocations, targeting) every minute; assignment works offline from cache, so experimentation never blocks product rendering. Targeting (country, app version, segment) evaluated before bucketing, with eligibility logged to detect sample-ratio mismatch.</p>
+<p>Event pipeline joins exposures to outcomes in the warehouse; metrics are defined once in a metric registry (SQL with owner, grain, and variance-reduction eligibility) so two teams cannot compute "conversion" differently. Analysis engine computes per-user aggregates, then effect with confidence intervals, CUPED variance reduction using pre-experiment covariates (typically 20-50% variance cut, equivalent to doubling sample), sequential testing boundaries if daily peeking is allowed, and SRM chi-square check that blocks result display when allocation is broken. Guardrail metrics run on a faster path with alerting; a crash-rate regression auto-pauses ramp.</p>
+<p>Ramp workflow: 1% -&gt; 10% -&gt; 50% with minimum dwell and automated checks at each step; kill switch reverts config in under a minute. Interference handling: marketplace experiments randomise by geo/cluster with switchback designs where supply is shared; social features use cluster randomisation on graph communities. Results UI shows effect, CI, power achieved, and decision recommendation, not just p-values.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Hash bucketing + layers + metric registry (recommended)</td><td>Many teams, many concurrent tests</td><td>Single team, few tests: spreadsheet suffices</td></tr>
+<tr><td>Buy experimentation vendor</td><td>Fast start, standard web product</td><td>Custom units (geo/cluster), data residency, cost at 10B events/day</td></tr>
+<tr><td>Feature-flag tool only, analyse manually</td><td>Flags already exist</td><td>Statistics errors, peeking, SRM undetected</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Config distribution via CDN; SDK failure defaults to control variant, never to a broken experience. Event loss is monitored by comparing exposure counts to assignment expectations; a pipeline gap marks results provisional. Warehouse cost controlled by pre-aggregating metric_daily and keeping raw events in cheap columnar storage with TTL. Experiment collisions are prevented by layer allocation service with transactional bucket claims.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Config/SDK delivery</td><td>CloudFront + S3, AppConfig</td><td>Cloud CDN + GCS</td><td>Front Door + Blob</td></tr>
+<tr><td>Event ingestion</td><td>Kinesis/MSK</td><td>Pub/Sub</td><td>Event Hubs</td></tr>
+<tr><td>Warehouse/analysis</td><td>Redshift/Athena + EMR</td><td>BigQuery + Dataflow</td><td>Fabric (Synapse for existing estates)</td></tr>
+<tr><td>Service tier</td><td>ECS/EKS</td><td>GKE/Cloud Run</td><td>AKS/Container Apps</td></tr>
+</tbody></table></div>
+<p>Metrics definitions and assignment hash must be portable; vendor lock-in there corrupts historical comparability.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Peeking daily and stopping on significance; false-positive rate balloons without sequential boundaries.</li>
+<li>Analysing events instead of users; heavy users dominate and CIs shrink fictitiously.</li>
+<li>No SRM check; a logging bug in one variant looks like a product effect.</li>
+<li>User-level randomisation in a marketplace where treated buyers consume control sellers' supply.</li>
+<li>Launching underpowered tests and calling "no significant difference" a null result.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Result is significant on day 2, owner wants to ship.</strong> Check pre-registered duration and sequential boundary; early effects are novelty-biased. If boundary crossed under the sequential design, shipping is legitimate; otherwise wait.</p>
+<p><strong>SRM alarm fires: 52/48 split.</strong> Stop analysis, find assignment or logging asymmetry (bot filtering, app version targeting, redirect loss); results are invalid until explained, not adjusted away.</p>
+<p><strong>Experiment affects both buyers and sellers.</strong> Switch to geo/cluster randomisation or switchbacks; accept larger variance and longer duration as the price of a clean estimate.</p>
+<p><strong>Leadership asks why CUPED changed the result.</strong> It uses pre-experiment behaviour to remove predictable variance; point estimate barely moves, CI narrows. Show both raw and adjusted.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Assignment and layering design 20; power/MDE maths 20; analysis correctness (SRM, peeking, CUPED) 25; interference handling 20; ramp/kill safety 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0038-design-an-ml-feature-store.html'>&larr; Design an ML Feature Store</a><a class='next' href='0040-design-multiplayer-game-state-matchmaking.html'>Design Multiplayer Game State &amp; Matchmaking &rarr;</a></nav>
+<p>"Deterministic hash assignment in mutually exclusive layers, SDKs that never block rendering, exposures logged per user, and metrics defined once in a registry. The platform enforces power at launch — a 0.1-point MDE on 5% conversion needs roughly 760k users per arm — and analysis uses CUPED, SRM checks, and sequential boundaries so daily readouts do not manufacture false wins. Marketplace and social experiments randomise by cluster or geo because user-level assignment leaks. Ramps are staged with guardrail auto-pause and a one-minute kill switch."</p></article><nav class='pager'><a href='0038-design-an-ml-feature-store.html'>&larr; Design an ML Feature Store</a><a class='next' href='0040-design-multiplayer-game-state-matchmaking.html'>Design Multiplayer Game State &amp; Matchmaking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

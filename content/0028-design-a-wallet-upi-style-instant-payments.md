@@ -5,83 +5,136 @@ order: 28
 ---
 # Design a Wallet / UPI-Style Instant Payments
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Users pay merchants/people instantly from bank account or wallet balance via alias (phone/VPA-style id), QR codes, collect requests; PIN/biometric authorisation; real-time confirmation to both parties; transaction history, dispute/refund flow; limits per user/bank; works on low-end phones and flaky networks. Interoperability: switch routes between payer bank, payee bank, and apps — design our PSP/app + switch-facing layer, not the national switch itself.
 
-## Prompt
+Targets: payment completion p95 < 5 s end-to-end, success rate > 99% excluding user/bank declines, no double debit on retries, status enquiry resolves ambiguity (never leave user unsure if money moved).
 
-You are the system design lead facing this situation: **Design a Wallet / UPI-Style Instant Payments**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume our app processes 50M payments/day: average 580/s, peak 5,000/s (festival/salary-day spikes 3x). Each payment = multiple hops (app → PSP → switch → payer bank → switch → payee bank → notifications). Our state per payment ~2 KB across records/logs; 50M × 2 KB = 100 GB/day. Status checks/retries multiply API calls 3–5x during incidents — design for 25k API req/s peak with idempotency everywhere.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Latency budget: app→PSP 300 ms, switch routing 500 ms, payer bank debit+PIN verify 1.5 s, payee credit 1 s, notifications async. Bank latency variance dominates; timeouts per hop with status-enquiry fallback rather than blind retry (retrying a debit is how double debits happen).
 
-## Structure
+Wallet float: if wallet balances held, total float is regulated (escrow/trust account, reconciliation daily); wallet-to-wallet transfers are ledger entries (previous case), wallet-to-bank goes through payout rails.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/payments {payee_alias|qr_payload, amount_minor, idempotency_key, note}
+ -> {txn_id, status: processing|success|failed, auth_required}
+POST /v1/payments/{id}/authorize {pin_block (encrypted)}  # or SDK-collected
+GET /v1/payments/{id}  (status enquiry)
+POST /v1/collect-requests {payer_alias, amount, expiry}
+GET /v1/history?cursor
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+users(id, phone, kyc_tier, status); bank_accounts(id, user_id, bank_code, masked_acct, is_primary)
+aliases(alias PK, user_id, account_id)  -- VPA-style, resolvable via switch directory
+transactions(id, idempotency_key UNIQUE, payer_user, payee_alias, amount_minor,
+  status, switch_ref, payer_bank_ref, payee_bank_ref, failure_code, created_at)
+wallet_ledger: double-entry accounts per user + escrow/settlement accounts
+limits(user/bank tier, per_txn_cap, daily_cap, velocity counters in Redis)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+PIN never touches our servers in plaintext: collected by certified SDK/keypad, encrypted to bank/switch keys (PIN block), we forward opaque blob.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+App --(TLS, device binding)--> PSP API: auth, limits, fraud checks, create txn (idempotent)
+  -> switch client: resolve alias, route debit to payer bank (PIN block forwarded)
+  -> payer bank debits -> switch -> payee bank credits -> final status
+  -> notifications (push/SMS) to payer & payee; history/ledger updates
+Status enquiry + reconciliation jobs resolve pending/unknown transactions
+Wallet path: ledger debit/credit internal; load/withdraw via bank rails + escrow recon
+```
 
-## Scaling
+Transaction state machine: initiated → auth_pending → debit_pending → credit_pending → success/failed/reversed; every transition persisted before external call (write-ahead intent) so crashes recover by enquiry, not guesswork.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+## Diagram
+
+```text
+[Payer app] --alias/QR + idempotency key--> [PSP API: auth, limits, fraud]
+     | encrypted PIN block (never plaintext)        | write-ahead txn state
+     v                                              v
+[Certified PIN SDK] -----------------------> [Switch client]
+                                                    | resolve VPA alias
+                                                    v
+                              [Payer bank: debit] -> [Switch] -> [Payee bank]
+                                                    |                    |
+     [Push/SMS both parties] <---- final status ----+---- credit --------+
+[Timeout?] -> [Status enquiry by original ref] -> success / auto-reversal
+              (never blind re-debit)
+[Wallet path] -> [Double-entry ledger] <-> [Escrow float, daily recon]
+```
+
+## Deep dives
+
+**Ambiguity and exactly-once money movement.** Network timeout after debit request: outcome unknown. Rule: never re-debit; run status enquiry with switch/bank using original reference until definitive success/failure; auto-reversal if debit succeeded but credit failed beyond window. Idempotency key from app (per payment intent) dedupes double-tap/retry. User UX shows "processing — do not pay again" with proactive final notification; support tooling sees full hop timeline.
+
+**Fraud and risk.** Account takeover (SIM swap, device change → cooling period/lower limits), social-engineering scams (collect-request fraud: user tricked into approving debit — clear UI distinguishing pay vs collect, warnings for first-time payee/large amount), mule accounts (velocity, fan-in/fan-out patterns), QR tampering (signed QR payloads, payee name confirmation from directory before PIN). Risk engine scores pre-debit; step-up or hold for review within regulatory timelines.
+
+**Limits and compliance.** KYC tiers drive wallet/payment limits; per-bank/per-user velocity caps in Redis counters checked atomically; sanctions/AML screening, transaction monitoring, suspicious-transaction reporting pipelines. Data localisation and audit retention per regulator. Escrow reconciliation for wallet float daily; breaks halt wallet loads until resolved.
+
+**Availability engineering.** Bank/switch degradation is routine: per-bank circuit breakers and success-rate dashboards, queue-and-inform vs fail-fast by failure type, status-enquiry capacity reserved during incidents (enquiry storms exceed payment volume). Multi-region active-passive for transaction core (strong consistency over availability for debit path), active-active for read/history.
+
+**Merchant payments.** Static QR (alias only) vs dynamic QR (amount+order id signed); merchant confirmation via webhook + soundbox/push; settlement reports, refunds to source, dispute chargeback-like flow per scheme rules. Offline/low-connectivity: deferred payment intents with clear risk caps, or USSD channel where market requires.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Bank-rail instant (UPI-style, chosen) | Interoperability, no float, instant settlement | Bank/switch dependence, scheme rules |
+| Closed wallet only | Full control, offline ledger speed | Acceptance limited, float regulation |
+| Card rails | Global acceptance, credit | Cost, settlement delay, chargebacks |
+| Account-to-account via aggregator | Faster launch | Margin, control, incident visibility |
+
+## Scaling and failure handling
+
+Stateless API scales; transaction DB sharded by user with strong consistency per transaction. Switch outage: payments fail fast with clear messaging, collect requests queue, no debit attempts blind. Payer bank slow: timeouts + enquiry, success-rate routing advice to user (try another account). Fraud attack wave: tighten velocity limits, step-up auth, temporary payee-category blocks. Reconciliation breaks (debit without credit): auto-reversal SLA, ops alerts, customer proactive refund.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| API compute | EKS/ECS in-region | GKE/Cloud Run in-region | AKS/Container Apps in-region |
+| Transaction DB | Aurora PostgreSQL | AlloyDB/Spanner | Azure SQL |
+| Limits/cache | ElastiCache Redis | Memorystore | Azure Managed Redis |
+| Events/notifications | MSK + SNS | Pub/Sub + FCM | Event Hubs + Notification Hubs |
+| Keys/HSM | CloudHSM/KMS | Cloud HSM/KMS | Managed HSM/Key Vault |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Note: data-residency rules may dictate in-country regions and certified HSMs for PIN/key material.
+
+Scheme check: NPCI describes UPI participants as payer/payee PSPs and remitter/beneficiary banks around a virtual address, matching the alias flow above (NPCI, https://www.npci.org.in/product/upi); scheme limits and dispute timelines change by circular, so verify current NPCI rules before launch.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Blind retry of debit after timeout → double debit.
+- PIN handled by app servers instead of certified encrypted block.
+- Collect request UX indistinguishable from receiving money.
+- No status-enquiry path; users told to "wait and check bank".
+- Wallet float not reconciled daily against escrow.
+- Limits checked non-atomically under concurrency.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Refund to source?** New credit transaction referencing original, scheme timelines, status visible; partial refunds for merchants.
 
-## Rubric
+**International remittance extension?** FX quote lock, correspondent/partner payout, compliance screening both ends; latency expectations reset honestly.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Recurring payments/mandates?** Mandate registration with payer auth, pre-debit notification, revocation; execution as scheduled debit with retries per scheme.
 
-## 60-90 second closing
+**Feature-phone channel?** USSD/IVR front-end to same transaction core, session security and limits adjusted.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Success-rate optimisation?** Per-bank routing/health, retry only on safe failure codes, user guidance to alternate account, bank-wise decline analytics shared with partners.
+
+## Rubric and closing
+
+Rubric: requirements/latency budget (15), capacity/ambiguity maths (15), state machine + enquiry/reversal (30), fraud/limits/compliance (20), wallet float/reconciliation (10), failure handling (10).
+
+Closing: "Every payment is a persisted state machine with an idempotency key; intent is written before any external hop, PIN blocks stay encrypted end to end, and timeouts resolve by status enquiry and auto-reversal — never by re-debiting. Alias resolution, per-bank circuit breakers and success-rate monitoring handle the reality that banks and switches degrade, while velocity limits, collect-request warnings and signed QRs fight fraud. Wallet money, where offered, sits in reconciled escrow behind a double-entry ledger."

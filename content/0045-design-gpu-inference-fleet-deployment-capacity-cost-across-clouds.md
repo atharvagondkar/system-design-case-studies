@@ -5,83 +5,119 @@ order: 45
 ---
 # Design GPU Inference Fleet Deployment, Capacity & Cost Across Clouds
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 45; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Plan GPU capacity for LLM inference across three clouds: forecast demand, choose instance types and commitment levels, place workloads by latency/residency/cost, keep utilisation high without breaking latency SLOs. Objective: cost per million tokens down 25% year over year at equal quality, p95 TTFT SLO held at peak, no single cloud quota able to halt growth. Constraints: GPU supply is rationed by quota and region; demand grows 8%/month with launch spikes; spot capacity is cheap but preemptible; finance wants commitments, engineering wants flexibility.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design GPU Inference Fleet Deployment, Capacity & Cost Across Clouds**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Demand shape? Assume peak 400k output tok/s today, growing 8%/month, diurnal peak/valley 3.5x.
+- Model mix? 70B flagship 50% tokens, 8B models 40%, embeddings/rerank 10%.
+- SLOs? Interactive TTFT p95 800 ms; batch completion windows in hours.
+- Residency? 30% tokens pinned to EU, rest placeable by cost.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Flagship: 200k tok/s peak / 2,500 tok/s per H100-class GPU = 80 GPUs
+  +30% headroom/failover = ~104 GPUs; at $2.20/GPU-hr committed =
+  $229/hr = ~$167k/month for flagship peak capacity
+8B tier: 160k tok/s / 12k per GPU = 14 GPUs; embeddings on L4-class: 8 GPUs
+Utilisation trap: diurnal 3.5x -> average utilisation of peak-sized fleet
+  ~35-40% unless batch backfill and multi-region follow-the-sun routing
+Growth: 8%/month compounds to 2.5x in a year; quota requests lead by a quarter
+Spot saving: 50-70% discount, preemption 5-15%/day -> batch only, checkpointed
+Commitment: 60% base on 1-yr committed, 25% on-demand, 15% spot/batch
+  blended rate vs all on-demand: roughly 30-40% saving at same capacity
+```
 
-## Structure
+The fleet is sized for peak but paid for around the clock; every design choice — batch backfill, routing across time zones, small-model deflection — is really a utilisation choice.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+Internal capacity service:
+GET  /capacity/forecast?weeks=12 -> tokens/s by model/region, confidence band
+POST /capacity/plan {commitments[], placements[]} -> projected cost/token, risk flags
+GET  /fleet/utilisation -> GPU-hours, tokens, cost per M tokens by pool/cloud
+POST /routing/policy {weights by cloud/region, latency caps, residency rules}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+pools(pool_id, cloud, region, gpu_type, model_tier, commitment_type, hourly_rate)
+fleet_nodes(node_id, pool_id, state, model_version, kv_occupancy, tokens_served)
+demand_daily(date, model_tier, region, peak_tok_s, avg_tok_s, tokens_total)
+cost_ledger(date, pool_id, gpu_hours, cost, tokens, cost_per_m_tokens)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Cost per million tokens by pool is the unit metric every placement and commitment decision is judged on.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Demand forecast (peak tok/s by tier/region) -> capacity plan
+  -> placement optimiser (cost s.t. residency, latency, quota,
+     no cloud >60% of flagship) -> GPU pools across clouds
+Request router -> pool by latency + headroom; follow-the-sun shift
+Batch/evals backfill troughs + spot (preemptible, checkpointed)
+Measured tok/s/GPU per model/quant feeds back into the plan
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Demand forecasting combines product launches, tenant pipelines, and trend, producing peak tok/s by model tier and region with confidence bands; capacity plan converts tokens to GPUs using measured tokens/s/GPU per model/quantisation/latency class from load tests, not vendor benchmarks. Placement optimiser assigns pools to clouds/regions minimising cost subject to residency, latency (user-to-region RTT), quota ceilings, and a diversification cap (no cloud above 60% of flagship capacity). Routing at request time sends traffic to pools by latency and headroom; follow-the-sun shifting moves placeable load to regions in their valley, raising fleet utilisation.
 
-## Deployment — AWS / Google Cloud / Azure
+Workload classes fill valleys: offline batch (evals, synthetic data, backfills) is scheduled into troughs and onto spot, preemptible with checkpointing. Model-tier routing deflects easy requests to 8B models; quantisation (FP8) and speculative decoding raise tokens/s/GPU after eval gates. Fleet operations: node provisioning with pre-pulled weights (70B weights load in minutes; warm pools for flagship), health checks on tokens/s and error rate, drain-before-terminate, driver/CUDA version matrix tested per cloud image.
 
-| Layer | AWS | Google Cloud | Azure |
+Procurement rhythm: quarterly quota and commitment reviews with each cloud, using forecast bands; commitments laddered (staggered start dates) so a demand miss does not strand a year of GPUs. Showback to product teams by tokens and tier makes demand owners see marginal cost before launches.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Multi-cloud fleet, committed base + spot batch (recommended) | Quota risk, residency, price leverage | Ops complexity across three stacks |
+| Single cloud deep commitment | Best discount, simplest ops | Quota/region failure, negotiating leverage gone |
+| Managed APIs, no fleet | Demand uncertain, utilisation would be low | Unit cost at sustained 400k tok/s peak |
+
+## Scaling and failure handling
+
+Region GPU capacity loss: routing shifts placeable traffic, pinned traffic degrades batch first, interactive SLO protected by headroom. Spot preemption storm: batch checkpoints resume elsewhere; interactive never on spot. Demand spike beyond forecast: burst to managed APIs under pre-negotiated rate limits, tighten batch, expedite quota. Forecast miss downward: laddered commitments and batch backfill absorb; renegotiate at quarter boundary with utilisation evidence.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| GPU pools | EC2 P5/G6, EKS | A3/H100, L4 on GKE | ND/NC series on AKS |
+| Commitments | Savings Plans / capacity reservations | Committed use discounts | Reserved instances / savings plan |
+| Spot | EC2 Spot | Spot VMs | Spot VMs |
+| Cost data | Cost Explorer / CUR | Billing export BigQuery | Cost Management export |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Normalise instance names to measured tokens/s and dollars; cloud marketing units do not compare.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Sizing on average demand, then missing TTFT SLO every daily peak.
+- Committing 100% for the discount; growth mix shifts and stranded GPUs eat the saving.
+- Benchmark tokens/s from vendor slides instead of your prompts, batch sizes, and latency class.
+- Interactive traffic on spot to hit a cost target.
+- Ignoring weights-load and warm-up time in autoscaling assumptions.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Finance wants 3-year commitments for maximum discount.** Counter with laddered 1-year commitments plus options; model mix in 3 years is unknowable, show stranded-capacity cost under a 30% demand-miss scenario.
+
+**One cloud offers 40% cheaper GPUs in a far region.** Check RTT against TTFT budget and residency; place batch and placeable async there first, interactive only if latency maths passes.
+
+**Utilisation is 32% despite backfill.** Look at diurnal shape per region, routing weights, and batch backlog depth; if batch demand is insufficient, sell capacity internally via cheaper batch pricing or cut on-demand pool.
+
+**New model doubles tokens/s/GPU.** Re-run capacity plan before renewing commitments; hardware refresh is a chance to shrink fleet, not just grow throughput.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Token-to-GPU capacity maths 25; utilisation strategy 25; commitment/spot economics 20; placement constraints 15; failure and quota risk 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Convert forecast tokens per second to GPUs using measured throughput per model and latency class, commit roughly 60% as base across clouds with a diversification cap, run on-demand for growth and spot only for checkpointed batch. Follow-the-sun routing and batch backfill attack the real enemy: a peak-sized fleet idling at 35% average utilisation. Every pool reports cost per million tokens, commitments are laddered quarterly against forecast bands, and burst to managed APIs is pre-negotiated so a launch spike is a routing decision, not an outage."

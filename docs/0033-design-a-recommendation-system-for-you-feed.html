@@ -116,74 +116,80 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-recommendation-system-for-you-feed">Design a Recommendation System (For-You Feed)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Recommendation System (For-You Feed)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 33; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design the ranked feed for a short-video app: each open returns a personalised sequence, refreshed as the user watches, skips, likes, and follows. Objective: maximise satisfied watch time per session subject to guardrails on reports, repetitive content, and creator diversity. Constraints: first video must start in under 1 second; ranking decision budget 150 ms p95; new users and new videos (cold start) are a large share; the system must not amplify borderline content even if it retains.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Catalogue size and upload rate? Assume 500M videos, 5M uploads/day, most never exceeding 100 views.</li>
+<li>Session shape? Assume 100M DAU, 30 videos watched per session, 2 sessions/day.</li>
+<li>Signals available? Watch time, completion, rewatch, skip speed, like, share, follow, report, plus content embeddings from audio/vision/text.</li>
+<li>Is watch time the objective or a proxy? Proxy; optimise predicted satisfied watch with explicit penalties, validate by holdout.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Feed requests: 100M DAU x 2 sessions x ~6 refills = 1.2B/day  (~14k/s avg, 50k/s peak)
+Candidates scored per request: retrieval 2,000 -&gt; light rank 500 -&gt; heavy rank 100 -&gt; slate 30
+Heavy model: 100 candidates x 200 features, 150 ms budget -&gt; batched GPU/CPU inference
+Events: 100M x 60 interactions/day = 6B events/day (~70k/s, peak 250k/s)
+Embedding index: 500M videos x 128 dims x 1 byte (quantised) = 64 GB per replica set
+Feature reads: 50k req/s x 500 candidates = 25M feature-vector reads/s (must be in-memory)</code></pre>
+<p>The 25M reads/s figure kills any design that fetches features per candidate from a remote store at request time; candidate features must be precomputed into the retrieval index or a co-located cache.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>GET  /v1/feed?cursor=&amp;session_id=   -&gt; {items:[{video_id, play_url, reason_codes}], next_cursor}
+POST /v1/events                     {event_id, user_id, video_id, type, watch_ms, ts, position}
+POST /v1/feed/feedback              {video_id, action: not_interested|report|hide_creator}</code></pre>
+<pre><code>videos(video_id, creator_id, created_at, duration_ms, language, safety_tier, embedding_ref)
+user_state(user_id, interest_vector, recent_video_ids, blocked_creators, updated_at)
+interactions(user_id, video_id, type, watch_ratio, ts)  -- append-only event log
+item_stats(video_id, impressions, completions, shares, reports, window) -- streaming aggregates</code></pre>
+<p>Event ingestion is idempotent on event_id; late events (offline mobile) accepted up to 24 h with event-time, not arrival-time, ordering for training.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Events -&gt; feature/embedding pipelines -&gt; quantised ANN index
+Feed req -&gt; retrieval (2,000: two-tower, followed, trending, fresh)
+  -&gt; safety filter -&gt; light rank (500) -&gt; heavy rank (100)
+  -&gt; value model -&gt; diversity re-rank -&gt; slate of 30
+Watch/like/share/report events -&gt; training + online features</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Three-stage funnel. Retrieval (candidate generation) merges several sources: two-tower embedding nearest neighbours over the quantised index, followed-creator recent uploads, trending by region/language, fresh-upload exploration pool, and similar-to-last-liked. Each source returns a few hundred; union is deduplicated and safety-filtered. Light ranking, a small gradient-boosted or shallow model with cheap features, cuts 2,000 to 500. Heavy ranking, a multi-task neural model, predicts P(complete), P(like), P(share), P(follow), P(report), expected watch ratio; a value model combines them:</p>
+<pre><code>score = 1.0*E[watch_ratio] + 2.0*P(share) + 1.5*P(follow) + 0.5*P(like)
+        - 8.0*P(report) - 0.3*repetition_penalty - freshness_decay</code></pre>
+<p>Weights are product decisions tuned by experiment, not learned end-to-end, so policy can move them. Re-ranking then builds the slate: diversity constraints (no more than 2 consecutive same creator/topic), exploration slots (roughly 10% fresh or uncertain items), and position-bias-aware ordering. Serving is stateless rankers behind a gateway; user interest vectors update in near-real-time from the event stream (a like changes the next refill, not tomorrow's batch). Training uses logged impressions with position and slate context to correct selection bias; features are point-in-time correct from the feature store to avoid leakage.</p>
+<p>Cold start: new user gets popularity-by-locale plus diverse topic probes, and the interest vector moves fast for the first 50 interactions (higher learning rate). New video enters the exploration pool with a guaranteed test audience (for example 200-500 impressions matched by topic embedding); promotion depends on completion rate versus topic baseline, which gives every upload a fair, bounded trial.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Funnel: retrieval + heavy ranker (recommended)</td><td>Large catalogue, latency budget tight</td><td>Small catalogue where scoring everything is feasible</td></tr>
+<tr><td>Single end-to-end transformer over history</td><td>Rich sequential signal, huge compute budget</td><td>Interpretability, policy control, cost per request</td></tr>
+<tr><td>Pure popularity / editorial</td><td>Launch, tiny catalogue, trust-first surface</td><td>Retention at scale; no personalisation moat</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Index sharding by video_id hash with replicas per region; embedding updates are versioned so a bad model deploy can roll back index and ranker together. If heavy ranker times out, serve light-ranker order; if retrieval fails, serve trending cache — the feed must never be empty. Event pipeline lag degrades personalisation gracefully; monitor feature staleness as an SLO. Feedback loops: popularity bias is countered by exploration budget and by training with inverse-propensity weighting; audit creator exposure concentration weekly.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Retrieval index</td><td>OpenSearch k-NN / custom on EC2</td><td>Agent Platform Vector Search</td><td>Azure AI Search</td></tr>
+<tr><td>Ranking serving</td><td>SageMaker / EKS GPU</td><td>Agent Platform (formerly Vertex AI) / GKE</td><td>Azure ML / AKS</td></tr>
+<tr><td>Event stream</td><td>Kinesis / MSK</td><td>Pub/Sub + Dataflow</td><td>Event Hubs</td></tr>
+<tr><td>Feature store</td><td>SageMaker Feature Store</td><td>Agent Platform Feature Store (V2, not legacy)</td><td>Azure ML feature store</td></tr>
+</tbody></table></div>
+<p>The portable parts are the event schema and value-model weights; keep them out of any vendor's proprietary ranking service.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Optimising raw watch time and discovering outrage retains best; guardrails must be in the score, not a dashboard.</li>
+<li>Training on clicks without position bias correction; the model learns to love slot 1.</li>
+<li>Feature leakage: using aggregate stats computed after the impression as training features.</li>
+<li>No exploration budget, so new creators never break in and the catalogue calcifies.</li>
+<li>Fetching per-candidate features remotely at 25M reads/s.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>How do you know a ranking change is good?</strong> Offline replay for sanity, then A/B with user-level randomisation, primary metric satisfied watch time, guardrails reports/session and 7-day retention; pre-register minimum detectable effect so noise is not shipped.</p>
+<p><strong>A harmful video is going viral before moderation.</strong> Safety tier gates retrieval, not just ranking: borderline items are capped in exploration until reviewed; a kill switch removes a video_id from all indexes within minutes via tombstone propagation.</p>
+<p><strong>Latency p95 creeps to 300 ms.</strong> Profile by stage; usual culprits are feature fetching and oversized heavy-rank candidate set. Cut candidates 500 to 300, cache user features at the ranker, quantise the model; measure quality loss per millisecond saved.</p>
+<p><strong>Users say the feed feels repetitive.</strong> Repetition penalty in re-ranking, topic-level fatigue from recent slate, and a diversity metric in the experiment guardrails; check whether exploration slots were silently squeezed by a score change.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Funnel architecture and latency budget 25; capacity maths 20; value model and guardrails 20; cold start and exploration 15; training bias/leakage handling 10; failure degradation 10.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0032-design-live-streaming-twitch-youtube-live.html'>&larr; Design Live Streaming (Twitch / YouTube Live)</a><a class='next' href='0034-design-real-time-fraud-detection-payments.html'>Design Real-Time Fraud Detection (Payments) &rarr;</a></nav>
+<p>"A three-stage funnel: multi-source retrieval over a quantised embedding index, a light ranker, then a multi-task heavy ranker whose predictions feed an explicit value model with report and repetition penalties. At a hypothetical 50k requests per second peak, candidate features must be precomputed and co-located, or the 150 ms budget is fiction. Cold start is handled by guaranteed exploration impressions for new videos and fast-moving interest vectors for new users. The metric is satisfied watch time under guardrails, proven by holdout experiments, not by offline AUC alone."</p></article><nav class='pager'><a href='0032-design-live-streaming-twitch-youtube-live.html'>&larr; Design Live Streaming (Twitch / YouTube Live)</a><a class='next' href='0034-design-real-time-fraud-detection-payments.html'>Design Real-Time Fraud Detection (Payments) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

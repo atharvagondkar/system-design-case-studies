@@ -5,83 +5,120 @@ order: 10
 ---
 # Design a Social News Feed
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Home feed mixing followed accounts, groups and recommended posts, ranked (not purely chronological), with cursor pagination that does not repeat or skip items mid-scroll. Actions: like/comment/share/hide ("see less"), which feed ranking signals. Freshness: a followed account's post eligible within seconds; ranking may lag slightly. Out of scope: stories, notifications, ads insertion (mention slot allocation only).
 
-## Prompt
+Targets: feed page p95 < 300 ms, availability 99.99% (feed is the home screen), graceful degradation to chronological followed-posts if ranking fails. Consistency is loose except hide/block (must take effect immediately for that user) and privacy (never surface a post the viewer may not see).
 
-You are the system design lead facing this situation: **Design a Social News Feed**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 1B DAU, each loading feed 10 times/day, 20 posts/page: 10B feed requests/day ≈ 116k/s average, 400k/s peak. Each request considers ~1,000 candidates, scores them, returns 20. Scoring 400k × 1,000 = 400M scores/s at peak if done naively per request — impossible in one stage, hence multi-stage ranking: cheap candidate generation and lightweight pre-ranking (in-memory features, simple model) cut 1,000 → 100, heavy model scores 100 → 20. Even then 40M heavy scores/s demands batching, GPU/CPU inference fleets, and caching of user/post features close to rankers.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Writes: 500M posts/day, 20B likes/comments/day. Fan-out-on-write for a median author (200 followers) = 100B inbox writes/day ≈ 1.16M/s — feasible in a sharded wide-column store; celebrity authors (10M+ followers) must be pulled at read time, as in the photo-sharing case. Feature storage: user embeddings 1B × 128 floats × 4 B = 512 GB; post features similar order — in-memory feature store sharded by id.
 
-## Structure
+Feed response: 20 posts × 1 KB metadata = 20 KB; peak egress 400k × 20 KB = 8 GB/s before media (CDN-served).
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+GET /v1/feed?cursor=<opaque>&limit=20 -> {items:[{post_id, author, media, counts, reason}], next_cursor}
+POST /v1/feed/feedback {post_id, action: hide|see_less|report}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+posts(id, author_id, created_at, visibility, media_ref, engagement_counters)
+feed_inbox(user_id, post_id, author_id, ts)        -- pushed candidates, capped ~2000/user
+follows(follower_id, followee_id); blocks/mutes(user_id, target_id)
+features: user_embedding, post_embedding, author_affinity(user,author) in feature store
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Cursor encodes (score, post_id, ranking_snapshot_id) so pagination continues within one ranked snapshot rather than re-ranking per page and repeating items.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Post -> Kafka --+-- fan-out -> feed_inbox (non-celebrity authors)
+                +-- indexing/features (embeddings, safety labels)
+Feed req -> candidates (inbox + celebrity pull + recommended)
+  -> privacy/seen/safety filter -> pre-rank -> heavy rank
+  -> diversity re-rank -> hydrate metadata -> page + cursor
+Engagement events -> Kafka -> counters, affinity, training data
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Post created -> Kafka -> fan-out workers -> feed_inbox (non-celebrity authors)
+                      -> indexing/feature pipeline (embeddings, quality, safety labels)
+Feed request -> candidate generation: inbox + celebrity pull + recommendations
+             -> filtering: privacy, blocks, seen, safety
+             -> pre-rank (light model) -> rank (heavy model) -> re-rank/diversity
+             -> hydrate metadata (cache) -> page + cursor
+Engagement events -> Kafka -> counters, affinity features, training data
+```
+
+Candidate sources have quotas (e.g. 60% followed, 40% recommended) adjusted by product policy and user controls ("following only" toggle = quota change, not separate system).
+
+## Deep dives
+
+**Ranking funnel.** Stage 1 retrieval: inbox recency, followed authors' recent posts, embedding nearest-neighbours for recommendations (ANN index over post embeddings vs user embedding), trending by region/interest. Stage 2 pre-rank: logistic model on cheap features (author affinity, age, media type, early engagement velocity). Stage 3 rank: gradient-boosted/deep model predicting P(like), P(comment), P(share), P(hide) combined into a value score with explicit weights — hides and reports weighted heavily negative. Stage 4 re-rank: diversity (not 10 posts from one author), freshness injection, ads slots, seen-post demotion. Latency budget split: retrieval 50 ms, pre-rank 20 ms, rank 80 ms, hydration 50 ms, slack for tail.
+
+**Seen state and pagination.** Record impressions (post_ids shown) in a per-user recent-seen set (Redis/Bloom + store) to avoid repeats across sessions; demote rather than hard-filter so a thin feed still fills. Snapshot cursor prevents the classic bug where new posts inserted at top shift page 2 into duplicates.
+
+**Feedback loops.** Engagement-trained ranking amplifies outrage/clickbait and popular authors (rich-get-richer). Countermeasures: value model includes hide/report and survey-based quality signals, exploration quota for new authors, position-bias correction in training, and guardrail metrics (hide rate, author concentration, session quality) reviewed alongside engagement. State this unprompted — it separates senior answers.
+
+**Privacy and safety filtering.** Visibility checked at candidate generation using author privacy + viewer relationship; blocks/mutes applied before ranking (filtering after ranking leaks through counts and empty slots). Safety labels (graphic, misinformation demotion, age-gating) from classifiers at post creation, refreshed async; takedown propagates via status check at hydration from cache.
+
+**Cold start.** New user: onboarding interest picks, popular-in-region, followed-suggested accounts; ranking features default to priors. New author: exploration impressions to a sample of likely-interested users, early engagement velocity decides wider distribution.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Chronological pull | Simplicity, trust, small graphs | Misses best content; spam floods |
+| Push inbox + ranked read (chosen) | Scale, latency, personalisation | Fan-out cost; two paths with celebrity pull |
+| Precomputed feed per user (batch) | Very read-heavy, tolerant staleness | Freshness; storage per user; feedback lag |
+
+## Scaling and failure handling
+
+Ranking service timeout → serve pre-rank order; feature store degradation → chronological inbox; candidate source failure → quotas reallocate to surviving sources. Feed must never 500 because recommendations are down. Hot author pull: cache celebrity recent-post lists. Fan-out lag during spikes: inbox staleness bounded, pull path covers followed authors if lag exceeds threshold. Load shedding: reduce candidates scored (1,000 → 200) before adding latency.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Feed/ranking compute | EKS + SageMaker | GKE + Agent Platform (formerly Vertex AI) | AKS + Azure ML |
+| Inbox/feature store | DynamoDB + ElastiCache | Bigtable + Memorystore | Cosmos DB + Azure Managed Redis |
+| Stream | MSK/Kinesis | Pub/Sub/Dataflow | Event Hubs |
+| ANN retrieval | OpenSearch k-NN | Agent Platform Vector Search | Azure AI Search |
+| Media | S3 + CloudFront | Cloud Storage + CDN | Blob + Front Door |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Re-ranking every page; duplicates/skips while scrolling.
+- Privacy filtering after ranking.
+- Optimising clicks only; hide/report and quality unmeasured.
+- Fan-out-on-write for celebrities; pull for everyone (read melts).
+- No fallback when ranking/features fail.
+- Training on raw engagement without position-bias correction.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**"Following" chronological tab?** Same candidates, quota 100% followed, sort by time; cheap to offer, builds trust.
 
-## Rubric
+**How fresh is a viral post?** Engagement velocity features update via streaming counters (seconds); candidate injection from trending source within ~1 minute.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Measure ranking quality offline?** Replay logged impressions with logged propensities, plus interleaving/A-B online; offline metrics alone mislead due to feedback loops.
 
-## 60-90 second closing
+**User hides a post — immediate effect?** Hide writes to user filter set checked at candidate generation; also a strong negative training signal for that author/topic for this user.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Ads in feed?** Reserved slots in re-rank with auction candidates scored on value + revenue; frequency caps and separation rules; organic ranking unchanged.
+
+## Rubric and closing
+
+Rubric: requirements/degradation (15), capacity incl. scoring funnel maths (25), candidate generation + hybrid fan-out (20), ranking stages and feedback loops (20), pagination/seen/privacy (10), failure fallbacks (10).
+
+Closing: "Candidates come from a pushed inbox for normal authors, pull for celebrities, and embedding retrieval for recommendations; then a funnel — filter, pre-rank, heavy rank, diversity re-rank — fits 1,000 candidates into a 300 ms page at 400k requests a second. Pagination runs inside a ranked snapshot so scrolling never repeats, privacy and blocks filter before ranking, and every stage has a dumber fallback so the feed degrades to chronological instead of erroring. Engagement is the objective only with hide/report and quality guardrails beside it."

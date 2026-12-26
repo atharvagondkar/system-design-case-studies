@@ -5,83 +5,119 @@ order: 44
 ---
 # Design Global Multi-Region Active-Active Deployment with Data Residency
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 44; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design active-active deployment across EU, US, and APAC for a SaaS product where EU customer data must stay in the EU, US data in the US, and users travel. Objective: p95 API latency under 150 ms in-region, region failure loses no committed data for in-region tenants and degrades gracefully for others, residency provable to auditors. Constraints: cross-region RTT 70-180 ms makes synchronous global consensus expensive; some data is global (product catalogue, feature flags), most is tenant-scoped; deletes and exports must honour residency too.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design Global Multi-Region Active-Active Deployment with Data Residency**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Tenancy model? Assume tenant pinned to home region at signup; users of a tenant may travel, data does not.
+- Scale? Assume 5,000 req/s global peak, 60% US, 30% EU, 10% APAC; 2 TB tenant data per region.
+- Consistency needs? Strong within tenant/region; eventual for global catalogue and analytics.
+- Failover expectation? Region loss: in-region tenants read-only or restored in second in-jurisdiction region; no silent cross-border failover for EU.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Latency budget: in-region p95 150 ms; cross-region DB write +70-180 ms RTT
+  -> synchronous cross-region writes break budget and availability (CAP)
+Replication bandwidth: write rate 800 rows/s/region avg, 2 KB/row
+  = 1.6 MB/s per stream; trivial bandwidth, latency is the constraint
+Failover capacity: EU region loss shifts 30% traffic; second EU region must
+  hold 100% EU load -> provisioned headroom cost ~+35% EU infra
+Global data: catalogue 50k items, flags/config small -> replicate everywhere,
+  versioned, eventual consistency fine
+Backup: cross-region backups only within jurisdiction for pinned tenants
+```
 
-## Structure
+Residency converts failover from a technical choice into a legal one: EU tenants fail over inside the EU or not at all, and that headroom cost is quoted to the business explicitly.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+All APIs region-routed: api.eu.example.com / api.us... / api.apac...
+  global router (DNS/anycast) sends tenant traffic to home region;
+  travelling user token carries home_region claim, requests proxied or redirected
+POST /v1/tenants {name, home_region}   -- immutable without migration workflow
+GET  /v1/admin/residency-report?tenant= -> data locations, backups, subprocessors
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+tenants(tenant_id, home_region, residency_class, created_at)
+-- every tenant table carries tenant_id; row-level security by tenant
+global_catalogue(item_id, version, payload, updated_at)  -- replicated, LWW by version
+outbox(region, event_id, tenant_id, type, payload, ts)   -- async integration events
+audit_log(tenant_id, actor, action, region, ts)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Tenant home region is in the auth token and checked at the data layer, so a routing bug cannot silently write EU data to a US database.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Tenant -> identity directory (tenant->home region, read-only)
+  -> home-region cell: app + tenant DB + storage + queues + search
+     (no cross-region sync calls in request path)
+Within jurisdiction: 2nd region (async replication, failover)
+Global: catalogue/config replicated; analytics residency-safe only
+EU tenants fail over inside EU or not at all (legal, not technical)
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Cell-based design: each region is a full cell (app tier, tenant database, object storage, queues, search) serving its pinned tenants. No cross-region synchronous calls in the request path. Global services are limited to identity directory (tenant-to-region mapping, replicated read-only), catalogue/config replication, and aggregated analytics with residency-safe anonymisation. Travelling users are routed to their tenant's home region; latency from another continent is accepted and explained, or read replicas of non-personal data are served locally.
 
-## Deployment — AWS / Google Cloud / Azure
+Within a jurisdiction, two regions run active-passive or active-active per tenant shard for EU/US; APAC single region with backups in-jurisdiction where required. Replication within jurisdiction is asynchronous with RPO seconds, or synchronous across AZs within a region for RPO zero on commits. Conflict handling is mostly avoided by single-writer-per-tenant: a tenant writes only in its home cell; failover promotes the replica and fences the old primary to prevent split-brain writes when it returns.
 
-| Layer | AWS | Google Cloud | Azure |
+Deployments roll region by region with canary tenants; schema migrations expand-only and backward compatible across versions because regions run different versions during rollout. Data residency evidence: infrastructure-as-code shows resource locations, backup policies are jurisdiction-scoped, support access is region-gated and audit-logged, and the residency report API answers auditor queries from the same metadata.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Cell per region, tenant pinned (recommended) | Residency hard requirement, latency local | Travelling-user latency, duplicated infra |
+| Global active-active, one logical DB (Spanner/Cosmos class) | Data can live anywhere, strong consistency global | Residency pinning fights the abstraction; cost |
+| Single region + CDN | Early product, no residency demand | Latency and region-loss risk at global scale |
+
+## Scaling and failure handling
+
+Region failure runbook: declare, fence primaries, promote in-jurisdiction replicas, shift DNS, verify tenant writes resume, reconcile outbox events. Partial failure (one AZ) is absorbed in-region. Replication lag alarms per tenant shard; lag beyond RPO target pages before it becomes data loss. Global router failure falls back to regional endpoints published to clients. Game days per jurisdiction twice a year, including the residency check that no EU data landed outside during failover.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Cells | EKS per region, Route 53 routing | GKE per region, Cloud DNS | AKS per region, Front Door |
+| Tenant DB | Aurora/RDS per region | Cloud SQL/Spanner regional | Azure SQL/Postgres per region |
+| Object storage | S3 regional, replication in-jurisdiction | GCS regional buckets | Blob with in-geo replication |
+| Policy evidence | SCPs, Config rules | Org policy, VPC-SC | Azure Policy, data residency controls |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Cloud choice matters less than cell discipline; prevent cross-region resources by policy, not by convention.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- "Active-active" with synchronous cross-region writes: latency and availability both fail at 180 ms RTT.
+- Backups, logs, or analytics quietly replicating EU personal data to a US bucket.
+- Support/engineer access from another jurisdiction without gating and audit.
+- Tenant region mutable by a settings toggle; migration is a workflow with data movement proof.
+- Split-brain after failover because the old primary was never fenced.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**EU region down, business asks to fail EU tenants to US "temporarily".** Refuse by design: policy blocks it, second EU region takes load; the residency promise is the product for those customers. Offer read-only degraded mode if second region is impaired.
+
+**A global enterprise wants one tenant across regions.** Offer tenant per region with federated identity and aggregated reporting, or a residency-waiver contract with data classes split; do not quietly make one tenant multi-home.
+
+**Latency complaints from travelling executives.** Serve non-personal reads locally, keep writes home-region, show region indicator; measure how many users actually travel before re-architecting.
+
+**Auditor asks where deleted data went.** Deletion propagates to replicas and backups on documented timelines per jurisdiction, with tombstone audit records; restore procedures re-apply deletions.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Cell/residency architecture 30; consistency and latency maths 20; failover within jurisdiction 20; deployment/schema discipline 15; audit evidence 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Cells, not one global system: each region serves its pinned tenants end to end, no synchronous cross-region calls in the request path, global data limited to catalogue and config replicated eventually. EU tenants fail over to a second EU region or degrade — never silently to the US — and that headroom cost is stated up front. Home region travels in the auth token and is enforced at the data layer, backups and logs obey the same residency as primary data, and the residency report is generated from infrastructure metadata an auditor can check."

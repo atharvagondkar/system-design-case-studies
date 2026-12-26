@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-ads-click-aggregation-billing-counters">Design Ads Click Aggregation &amp; Billing Counters</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Ads Click Aggregation &amp; Billing Counters</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Count ad impressions and clicks per campaign/ad/publisher, aggregate for reporting (near real time) and billing (exact, auditable), detect invalid traffic (bots, click fraud) before charging advertisers, and support budgets/pacing: stop serving when daily budget exhausted. Disputes require reconstructing counts from raw logs.</p>
+<p>Targets: billing counts exact and reproducible from raw events; reporting lag &lt; 5 min; budget overspend bounded (e.g. &lt; 5% before cutoff propagates); invalid-traffic filtering with measured false-positive rate — charging for bot clicks and not charging for real ones are both failures.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 100B impressions/day, 2B clicks/day (2% CTR). Impression events 100B × 200 B = 20 TB/day raw; clicks 2B × 300 B = 0.6 TB/day. Ingest rate: impressions ~1.16M/s average, 3M/s peak; clicks ~23k/s average, 70k/s peak. Counting every impression synchronously in a database is absurd; stream aggregation with local combining is mandatory.</p>
+<p>Aggregation cardinality: campaigns 1M × ads 10M × publishers 1M × hour — full cross-product impossible; aggregate at defined grains: (campaign, hour), (ad, hour), (publisher, hour), (campaign, publisher, day) for billing reconciliation. State for (ad, hour) counters: 10M ads × 24 h × 16 B ≈ 4 GB in stream state — fine. Per-(campaign,publisher) daily pairs actually observed maybe 500M → sketches or sparse state with careful memory.</p>
+<p>Budget pacing: campaign spend checked at ad-serving time; serving fleet needs current spend per campaign with &lt; 1 min staleness. 1M campaigns × 8 B spend counter = 8 MB — broadcastable to serving nodes every few seconds as deltas.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>Impression beacon: GET /imp?ad_id&amp;campaign_id&amp;publisher_id&amp;req_id&amp;ts&amp;sig -&gt; 204 (or server-side log)
+Click redirect:    GET /click?ad_id&amp;req_id&amp;sig -&gt; 302 landing page (log before redirect)
+Reporting API: GET /v1/reports?campaign&amp;from&amp;to&amp;grain=hour -&gt; impressions, clicks, spend</code></pre>
+<pre><code>Raw events (immutable): req_id, ad_id, campaign_id, publisher_id, user/device signals,
+  ts, ip_hash, ua, placement, cost_model (CPC/CPM), price
+Aggregates: (entity, window) -&gt; impressions, clicks, invalid_clicks, spend_minor
+Billing ledger: advertiser charges derived from validated aggregates, adjustments as entries
+Budget state: campaign_id -&gt; spent_today, cap, pacing curve</code></pre>
+<p>Signed beacons (HMAC over ids+timestamp) prevent forged impression/click injection by third parties; req_id joins impression→click for CTR and fraud analysis.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Ad server -&gt; impression stream --+-&gt; Kafka -&gt; stream aggregation
+Click redirector -&gt; click stream -+   |- IVT validation
+                                      |- windowed counters (min/hr)
+                                      +- budget spend -&gt; ad serving
+Raw events -&gt; immutable object storage -&gt; batch recompute/audit
+Validated aggregates -&gt; reporting store -&gt; billing ledger/invoices</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Ad server -&gt; impression log stream --------&gt; Kafka -&gt; stream aggregation
+Click redirector -&gt; click log stream ------&gt;   |- validation/IVT scoring
+                                               |- windowed counters (minute/hour)
+                                               |- budget spend updates -&gt; serving nodes
+Raw events -&gt; object storage (immutable, partitioned) -&gt; batch recomputation/audit
+Aggregates -&gt; reporting store; validated aggregates -&gt; billing ledger -&gt; invoices</code></pre>
+<p>Two paths deliberately: streaming for reporting/pacing (fast, approximate), batch recomputation from raw logs for billing finalisation (exact, reproducible). Differences reconciled with adjustment entries, never silent edits.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Counting correctly.</strong> Dedupe by req_id+event type (beacon retries, double-fires). Late events: mobile clicks delayed; windows allowed lateness (e.g. 1 h streaming, batch finalises at day+2). Exactly-once aggregation via stream processor checkpointing + idempotent sink upserts keyed by (entity, window). Time zones: billing day defined in advertiser timezone; store UTC, aggregate with tz-aware windows.</p>
+<p><strong>Invalid traffic (IVT).</strong> Layers: datacenter IP lists, known bot UA/fingerprints, velocity anomalies (one device 500 clicks/hour), click-to-impression ratio outliers per publisher, dwell/conversion absence, geo impossibility. Score events; billing excludes invalid, reporting shows gross vs valid. Publisher fraud (click farms, ad stacking, hidden impressions): viewability signals, placement audits, payment holds for anomalous publishers. False positives cost advertiser trust in opposite direction — sample-based human review and advertiser-facing IVT reports with categories.</p>
+<p><strong>Budget pacing and cutoff.</strong> Spend accrues from validated clicks (CPC) or impressions (CPM). Serving nodes receive spend deltas every ~10 s and local counters between syncs; overspend bound ≈ spend rate × propagation delay — for a campaign spending $10k/hour, 60 s delay ≈ $167 (1.7%) overshoot; state and cap contractually. Pacing algorithm spreads budget across day (probability of entering auction throttled by remaining budget vs remaining time) to avoid exhausting by 9 a.m. Frequency capping per user shares infrastructure with counters (approximate, Redis).</p>
+<p><strong>Attribution and conversions.</strong> Click → conversion window (e.g. 30 days) joins via click id stored by advertiser tag; aggregate conversions per campaign without exposing user-level data across advertisers. Privacy: consent signals, identifier deprecation (third-party cookies), aggregated reporting thresholds.</p>
+<p><strong>Auditability.</strong> Raw logs immutable (WORM object storage), aggregates reproducible by replaying batch job with versioned code; billing adjustments are ledger entries with reasons (IVT reclassification, make-good). Advertiser dispute = rerun counts for their campaign from raw and compare.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Stream + batch reconciliation (chosen)</td><td>Fast reporting, exact billing</td><td>Two paths to keep consistent</td></tr>
+<tr><td>Stream only</td><td>Simplicity</td><td>Billing disputes unanswerable</td></tr>
+<tr><td>Batch only (hourly)</td><td>Exactness, simplicity</td><td>Pacing/budget overspend, stale reporting</td></tr>
+<tr><td>Third-party ad server</td><td>Speed to market</td><td>Margin, data ownership, IVT control</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Kafka partitioned by campaign_id for aggregation locality; hot campaign (Super Bowl advertiser) salted across partitions with second-stage combine. Stream lag: reporting watermark displayed, pacing uses last known spend with conservative throttling as staleness grows. Click redirector must never fail closed: if logging pipeline is down, buffer locally/queue and still redirect — losing clicks is revenue loss, blocking clicks is advertiser harm. Batch recomputation catches streaming losses before invoicing.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ingest/stream</td><td>ALB + MSK + Flink</td><td>Cloud LB + Pub/Sub + Dataflow</td><td>Front Door + Event Hubs + Stream Analytics</td></tr>
+<tr><td>Raw archive</td><td>S3 Object Lock</td><td>Cloud Storage retention lock</td><td>Blob immutability</td></tr>
+<tr><td>Aggregates/reporting</td><td>DynamoDB/Redshift</td><td>Bigtable/BigQuery</td><td>Cosmos DB/Fabric</td></tr>
+<tr><td>Budget broadcast</td><td>ElastiCache + AppConfig</td><td>Memorystore + Pub/Sub</td><td>Azure Managed Redis + Service Bus</td></tr>
+<tr><td>Batch audit</td><td>EMR/Spark + Athena</td><td>Dataproc/BigQuery</td><td>Databricks/Fabric</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Billing directly from streaming counters with no raw-log recomputation.</li>
+<li>Unsigned beacons anyone can forge.</li>
+<li>Deduping clicks by user+ad, deleting legitimate repeat clicks.</li>
+<li>Budget cutoff checked only in database at serving time (latency + hot rows).</li>
+<li>IVT filtering with no false-positive measurement.</li>
+<li>Advertiser timezone ignored in daily budgets/reports.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0019-design-an-analytics-logging-pipeline.html'>&larr; Design an Analytics / Logging Pipeline</a><a class='next' href='0021-design-identity-auth-login-sessions-oauth-sso.html'>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Real-time advertiser dashboard vs final invoice differ?</strong> Expected: label dashboard preliminary, show IVT/late adjustments; finalise billing after batch window.</p>
+<p><strong>Publisher disputes invalidated clicks?</strong> Provide categorised IVT evidence aggregates; appeals process with sampled raw review under privacy constraints.</p>
+<p><strong>CPC auction pricing interaction?</strong> Clearing price computed at serving, stored on impression/click event; aggregation sums actual prices, not averages.</p>
+<p><strong>Frequency cap across devices?</strong> Identity graph where consented; otherwise per-device caps and probabilistic estimates stated as such.</p>
+<p><strong>Make-goods for under-delivery?</strong> Ledger credit entries linked to campaign; serving priority boost until delivered.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/billing exactness (20), volume/cardinality maths (20), stream+batch counting design (25), IVT and pacing (20), audit/privacy (10), failure behaviour (5).</p>
+<p>Closing: "Signed impression and click events stream into windowed aggregation for five-minute reporting and budget pacing, while immutable raw logs in object storage let batch recomputation produce the exact, auditable numbers billing runs on. Invalid traffic is scored and excluded with measured false-positive rates, spend deltas broadcast to serving nodes bound budget overspend to a stated percentage, and every adjustment is a ledger entry. Fast numbers are labelled preliminary; invoiced numbers can be reproduced from raw events on demand."</p></article><nav class='pager'><a href='0019-design-an-analytics-logging-pipeline.html'>&larr; Design an Analytics / Logging Pipeline</a><a class='next' href='0021-design-identity-auth-login-sessions-oauth-sso.html'>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -5,83 +5,115 @@ order: 34
 ---
 # Design Real-Time Fraud Detection (Payments)
 
-> Lens: none (Core)
+> Hypothetical teaching numbers for case 34; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design synchronous fraud scoring for card/UPI-style payments: every transaction gets allow, challenge (step-up auth), or block before authorisation completes. Objective: catch fraud at a false-positive rate the business can afford, inside a 100 ms p99 scoring budget, with auditable reasons for every decline. Constraints: labels arrive weeks later as chargebacks; attackers adapt within days; a blocked good customer costs more than the transaction; rules must be deployable in minutes during an attack.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design Real-Time Fraud Detection (Payments)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Volume and value distribution? Assume 20M transactions/day, median value $25, 99th percentile $800.
+- Current fraud and decline rates? Assume fraud 8 bps of value, good-customer decline rate 0.4% today.
+- Who bears fraud loss, issuer or merchant? Assume issuer; liability shift for authenticated transactions.
+- Latency budget inside authorisation? 100 ms p99 for scoring, hard timeout means fail-open or fail-closed by segment.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Throughput: 20M/day = 231/s avg, peak factor 6x -> ~1,400/s, design for 5,000/s
+Value at risk: 20M x $40 avg = $800M/day; fraud at 8 bps = $640k/day loss
+False positives: blocking 0.1% of good txns = 20k/day; at $40 margin-weighted
+                 cost ~$6 per insulted txn -> $120k/day, comparable to fraud caught
+Feature lookups per txn: ~40 (velocity counters, device, account, merchant)
+  5,000/s x 40 = 200k reads/s -> in-memory store, pipelined, no cross-region hop
+Velocity windows: counts/sums for 1m/10m/1h/24h per card, device, IP, merchant
+```
 
-## Structure
+The economics set the threshold: block only when P(fraud) x amount exceeds insult cost plus review cost. For a $25 transaction with $6 insult cost, blocking needs P(fraud) above roughly 20%; for $800, above 1%. One global threshold is therefore wrong.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/score  {txn_id, account_id, amount, currency, merchant_id, device_id,
+                 ip, channel, auth_method} 
+             -> {decision: allow|challenge|block, score, reason_codes[], model_version, latency_ms}
+POST /v1/outcomes {txn_id, label: fraud|good, label_source, ts}   -- delayed labels
+POST /v1/rules    {rule_id, expression, action, expires_at}       -- emergency rules
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+transactions(txn_id, account_id, amount_minor, merchant_id, device_id, ts, decision, score)
+features_snapshot(txn_id, feature_vector_hash, model_version)  -- replay/audit
+labels(txn_id, label, source, labelled_at)
+velocity(entity_type, entity_id, window, count, sum_minor, updated_at) -- in-memory store
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Storing the feature snapshot hash plus model version makes every decline reproducible for disputes and regulator queries.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Payment -> gateway -> scoring svc (same region as authorisation)
+  -> rules (hard blocks) -> ML score -> policy (score x amount)
+  -> allow / step-up challenge / block
+Feature store (in-memory velocity counters) <- async txn stream
+Decisions -> Kafka -> labels, case review, model retraining
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Synchronous path: API gateway to scoring service in the same region as authorisation. Feature assembly reads precomputed velocity counters and entity profiles from an in-memory store (Redis-class), updated asynchronously from the transaction stream so reads never wait on writes. A rules engine runs first for hard blocks (sanctioned merchant, confirmed stolen card, impossible velocity) because rules are explainable and instantly deployable; the ML model (gradient-boosted trees or a small neural net over tabular plus embedding features) scores the remainder; a policy layer converts score plus amount plus segment into allow/challenge/block using the expected-value threshold above. Step-up challenge (OTP/biometric) is the pressure valve: it converts would-be false positives into authenticated good transactions and shifts liability.
 
-## Deployment — AWS / Google Cloud / Azure
+Asynchronous path: every transaction and decision is published to a stream; stream processors update velocity counters, device-account graphs, and merchant risk stats within seconds. Labels join later; training uses matured labels only (for example transactions at least 45 days old) with sample weights correcting for the fact that blocked transactions never reveal whether they were fraud — the selective-labels problem. Champion/challenger models shadow-score live traffic before promotion. Attack response: analysts push emergency rules through the rules API with expiry; rule hit rates are monitored so a bad rule auto-disables if it blocks above a set rate.
 
-| Layer | AWS | Google Cloud | Azure |
+Device intelligence (fingerprint, emulator detection, IP reputation) is bought or built as features, never as a sole blocker. Graph features — how many accounts share this device, how new is this payee — catch mule networks that per-transaction features miss.
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Rules + ML + policy layer (recommended) | Attack response speed and auditability matter | Team too small to maintain both |
+| ML only | Stable fraud patterns, huge labelled data | Novel attack: no instant lever, weak explanations |
+| Vendor score only | Launch, low volume, no data team | Unit cost at 20M/day, no control of thresholds or data |
+
+## Scaling and failure handling
+
+Scoring is stateless; scale horizontally per region, keep feature store sharded by account_id with replicas. Timeout policy is segmented: low-value trusted accounts fail open (fraud loss bounded), high-value or new accounts fail to challenge. Feature store outage degrades to rules plus amount-based policy, and the degradation is alarmed, not silent. Peak events (sale days) are load-tested at 3x forecast; velocity counters use approximate counting with TTLs so memory stays bounded.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Scoring service | EKS / Lambda (careful cold starts) | GKE / Cloud Run | AKS / Container Apps |
+| Feature store | ElastiCache + DynamoDB | Memorystore + Bigtable | Azure Managed Redis + Cosmos DB |
+| Stream | MSK / Kinesis | Pub/Sub + Dataflow | Event Hubs |
+| Model training | SageMaker | Agent Platform (formerly Vertex AI) | Azure ML |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Keep scoring in-region with authorisation; a cross-cloud hop spends the whole 100 ms budget on network.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- One global score threshold regardless of amount; the maths above shows why that insults small-transaction customers.
+- Training on immature labels, so recent fraud looks like good traffic.
+- Ignoring selective labels: blocked transactions have no outcome, so naive training learns its own blocks were right.
+- Failing closed on timeout for everyone during an outage, turning a fraud-system incident into a payments outage.
+- Rules with no expiry or hit-rate alarm; yesterday's attack rule becomes today's false-positive source.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Fraud rate doubles overnight. First moves?** Segment by merchant, device, BIN range, and geography to find the attack shape; push a narrow emergency rule; lower challenge threshold for the affected segment only; check whether a data pipeline broke before assuming attackers.
+
+**How do you measure model quality with 45-day label delay?** Proxy labels (challenge failure, analyst-confirmed, issuer alerts) for daily monitoring, matured chargebacks for final judgement; track score distribution drift and approval rate as leading indicators.
+
+**A merchant complains declines spiked.** Pull reason codes and feature snapshots for their transactions, compare score distribution before/after, check for a bad rule or a merchant-category change; offer challenge instead of block for their segment while investigating.
+
+**Attackers test cards with $1 transactions.** Velocity rules on device/IP/card across merchants, amount-pattern features, and challenge on card-testing signatures; the $1 probes are cheap labels if you log them.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Expected-value thresholding 25; latency and feature architecture 25; label delay and selective labels 20; rules/ML/policy separation 15; failure policy by segment 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Score synchronously inside authorisation: hard rules first for instant attack response, an ML model over in-memory velocity and graph features, then a policy layer that blocks only when probability times amount beats the cost of insulting a good customer — so thresholds vary by amount, and step-up challenge absorbs the uncertain middle. At a hypothetical 5,000 transactions per second peak, features must be precomputed and in-region to hold 100 ms p99. Training respects 45-day label maturity and selective labels, or the model quietly learns to agree with itself."

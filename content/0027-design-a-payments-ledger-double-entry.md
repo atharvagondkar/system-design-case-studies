@@ -5,83 +5,137 @@ order: 27
 ---
 # Design a Payments Ledger (Double-Entry)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Core ledger for a payments platform: accounts (user wallets, merchant, fees, tax, settlement), transfers between accounts, holds/authorisations, captures, refunds, payouts — every movement as balanced double-entry journal entries, immutable history, balances derivable and auditable, multi-currency, idempotent APIs, reconciliation with banks/payment processors. This is the system of record for money; correctness outranks latency and availability.
 
-## Prompt
+Targets: no lost/duplicated postings, debits = credits always, balance queries p95 < 100 ms, posting throughput 5,000 journal entries/s peak, audit reconstruction for any account at any past time.
 
-You are the system design lead facing this situation: **Design a Payments Ledger (Double-Entry)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 50M transactions/day; each transaction = 1 journal entry with 2–6 lines (legs). Entries: 50M/day ≈ 580/s average, 5,000/s peak. Lines: ~200M/day. Storage per line ~200 B with indexes → 40 GB/day, ~15 TB/year. Partition by time and account shard; hot recent months on fast storage, archive older with query access for audits.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Balance reads: product surfaces check balance before payments — 100M reads/day. Derived balance by summing all lines per read is impossible for active accounts; maintain materialised balance per account updated in same transaction as posting, plus periodic verification by recomputation. Hot accounts: platform fee account receives a leg in most transactions → one row updated 5,000/s serialises. Solution: sharded sub-accounts for system accounts (fee_account_0..63, summed for reporting) or append-only balance deltas aggregated async for system accounts where real-time exact balance is not needed.
 
-## Structure
+Locking: transfer touches 2+ accounts; lock accounts in id order inside DB transaction to avoid deadlocks; contention only when same account in concurrent transfers (user wallet usually low, merchant/system accounts high — hence sharding).
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/transfers {idempotency_key, currency, legs:[{account, direction: debit|credit,
+                     amount_minor}], metadata:{order_id}} -> {journal_id, status: posted}
+POST /v1/holds {account, amount, expires_at} -> hold_id
+POST /v1/holds/{id}/capture {amount} / release
+GET /v1/accounts/{id}/balance -> {available, held, currency, as_of}
+GET /v1/accounts/{id}/statement?from&to&cursor
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+accounts(id, type, currency, status, allow_negative, shard_group)
+journal_entries(id, idempotency_key UNIQUE, ts, description, reversal_of, metadata)
+journal_lines(entry_id, account_id, direction, amount_minor, currency)
+balances(account_id, currency, balance_minor, version)  -- materialised, txn-updated
+holds(id, account_id, amount_minor, status, expires_at)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Amounts integer minor units; currency per line; entry must balance per currency (FX conversion uses explicit FX gain/loss and rate snapshot legs). Entries immutable: corrections are reversal entries referencing original.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Payment services -> ledger API (validate, idempotency) -> posting engine
+  -> DB transaction: insert entry+lines, update balances (ordered locks),
+     check available >= 0 where required, outbox event
+  -> events (Kafka via outbox) -> notifications, risk, analytics, statements
+Reconciliation service: bank/processor files vs ledger settlement accounts
+Verification jobs: recompute balances from lines, trial balance debits=credits
+```
 
-## Scaling
+Single strongly-consistent store (sharded by account with cross-shard transfer protocol if needed) — start with one primary cluster (Aurora/Spanner-class) because 5,000 entries/s is within a well-tuned relational primary; shard only when proven necessary, since cross-shard atomicity is where ledger bugs breed.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+## Diagram
+
+```text
+[Payment services] --POST /transfers (idempotency key)--> [Ledger API]
+                                                              |
+                                          validate: legs>=2, debits=credits
+                                                              v
+                                                    [Posting engine]
+                                                              |
+                              one DB transaction: lock accounts in id order,
+                              check available = balance - holds, insert
+                              entry+lines, update balances, write outbox
+                                                              |
+              +----------------------+------------------------+
+              v                      v                        v
+     [Materialised balances]  [Outbox -> Kafka events]  [Immutable journal]
+     [fee acct shards 0..63]   notifications/risk        corrections=reversals
+[Bank/processor files] -> [Reconciliation] -> breaks/suspense queue
+[Trial-balance job] ----> proves sum(debits)=sum(credits) per currency
+```
+
+## Deep dives
+
+**Posting invariants.** Validate: legs ≥ 2, debits = credits per currency, accounts exist/active/currency match, amount > 0, idempotency key unseen (return original result if seen with same payload; error if same key different payload). Available balance = balance − active holds; debit that would overdraw non-negative accounts rejected inside transaction after locking balance row. Version column on balances for optimistic checks in read paths.
+
+**Holds/captures/refunds.** Hold reduces available, not balance; capture posts journal entry moving funds and closes hold (partial capture releases remainder); expiry releases automatically. Refund = new entry reversing original legs (possibly partial, to original source account even if closed → suspense account workflow). Chargeback = forced reversal entry + fee legs, account may go negative per policy with collections workflow.
+
+**Reconciliation.** Settlement accounts mirror external reality: processor payouts, bank statements imported daily/intraday; match by reference/amount/date; breaks queued for ops with ageing alerts. Ledger is truth for internal balances; external accounts must reconcile to bank or something is wrong — unreconciled difference is a severity metric, not a rounding bucket. Suspense/clearing accounts hold unmatched items with mandatory clearance SLA.
+
+**Audit and reporting.** Statement = lines for account ordered by entry ts/id with running balance (computed from opening balance + lines). Point-in-time balance: materialised snapshots daily + replay lines since snapshot. Trial balance job proves sum debits = sum credits globally and per currency. Access controls: posting API restricted to payment services, human access read-only with break-glass, all queries audit-logged.
+
+**Multi-currency/FX.** Accounts single-currency; conversion transfer has 4 legs (debit INR user, credit INR FX account, debit USD FX account, credit USD recipient) with rate snapshot; FX accounts revalued periodically, gains/losses to P&L account. Rounding: minor-unit rounding difference leg to rounding account — never silently drop paise/cents.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Relational double-entry (chosen) | Correctness, audit, moderate throughput | Hot accounts; sharding complexity later |
+| Balance column + transaction log (single-entry) | Simplicity | No self-checking invariant; audit pain |
+| Event-sourced only, balances derived | Full history purity | Balance read cost; snapshot machinery |
+| Vendor ledger (Modern Treasury/Formance) | Speed, compliance features | Cost, control, integration fit |
+
+## Scaling and failure handling
+
+Scale reads via replicas (statements, balance reads with staleness label where acceptable); writes scale by sharding accounts with two-phase posting for cross-shard transfers only when single primary saturates — measure first. DB failure: synchronous replica failover, posting pauses rather than risking divergence; idempotency keys make client retries safe after failover. Poison entry blocking verification: quarantine and alert; ledger never auto-edits history. Clock: entry ordering by DB sequence, timestamps for display; backdated entries only via explicit value-date field with policy.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Ledger DB | Aurora PostgreSQL (Multi-AZ) | AlloyDB/Spanner | Azure SQL/Cosmos DB (strong) |
+| API compute | ECS/EKS | Cloud Run/GKE | Container Apps/AKS |
+| Events/outbox | MSK + SQS | Pub/Sub | Event Hubs/Service Bus |
+| Archive/audit | S3 Object Lock + Athena | Cloud Storage lock + BigQuery | Blob immutability + Synapse |
+| Keys/access | KMS + IAM | Cloud KMS + IAM | Key Vault + Entra ID |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Service check: the archive row relies on Amazon S3 Object Lock's WORM retention modes for audit copies (AWS docs, https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html); compliance mode cannot be shortened even by the account root user.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Floating-point money.
+- Updating/deleting journal entries to "fix" mistakes.
+- Balance check outside transaction (race overdraws).
+- Hot system account row serialising all postings.
+- Idempotency key without payload comparison.
+- Suspense account as permanent dumping ground.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Negative balance policy by account type?** User wallets no; merchant/settlement maybe within limits; system accounts yes; enforced per account flag in posting.
 
-## Rubric
+**Interest/fees accrual?** Scheduled accrual entries daily, capitalisation monthly; accrual accounts separate from principal.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Ledger for crypto assets?** Same double-entry with asset units and precision per asset; custody reconciliation against on-chain balances.
 
-## 60-90 second closing
+**High-throughput micropayments (100k/s)?** Batch netting: aggregate micro-transfers off-ledger with periodic net settlement entries, accepting intraday exposure limits.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**Regulatory reporting?** Derived read models from journal; report definitions versioned; auditors get read replica + reconstruction tooling.
+
+## Rubric and closing
+
+Rubric: requirements/invariants (25), throughput/hot-account maths (15), posting transaction design (25), holds/refunds/reconciliation (20), audit/multi-currency (10), failure stance (5).
+
+Closing: "Every movement is a balanced, immutable journal entry in integer minor units, posted in one transaction that locks accounts in order, checks available balance including holds, updates materialised balances and writes an outbox event. Corrections are reversals, system accounts are sharded to avoid hot rows, and reconciliation against banks with a trial-balance proof keeps the ledger honest. Throughput is modest; the design spends its complexity on never losing or duplicating money and being able to reconstruct any balance at any time."

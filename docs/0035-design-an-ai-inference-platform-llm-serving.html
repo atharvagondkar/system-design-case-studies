@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-ai-inference-platform-llm-serving">Design an AI Inference Platform (LLM Serving)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an AI Inference Platform (LLM Serving)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 35; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a multi-tenant platform serving several LLMs (chat, embeddings, rerankers) to internal product teams, with quotas, cost attribution, and SLOs per tenant. Objective: p95 time-to-first-token under 800 ms for interactive traffic, predictable cost per million tokens, no tenant able to starve others. Constraints: GPUs are scarce and expensive; models range from 8B to 70B parameters; some tenants need data residency; batch jobs must not hurt interactive latency.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Traffic shape? Assume 30M requests/day, average 800 input and 300 output tokens, peak 3x average.</li>
+<li>Model mix? Assume one 70B flagship, two 8B specialists, embedding and reranker models on CPU/small GPU.</li>
+<li>Tenancy and isolation? 40 internal teams, per-team quota and billing, two regulated tenants pinned to a region.</li>
+<li>Latency classes? Interactive streaming, nearline, and offline batch with separate queues.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Tokens/day: 30M x 1,100 = 33B tokens/day; output tokens 30M x 300 = 9B/day
+Peak output rate: 9B / 86,400 x 3 (peak factor) = ~312k output tokens/s
+70B model on H100-class GPU, continuous batching: ~2,500 output tok/s/GPU at
+  interactive latency -&gt; flagship share 40% of tokens -&gt; ~50 GPUs peak, ~90 with
+  headroom, redundancy, and residency pinning
+8B model: ~12k output tok/s/GPU -&gt; specialist share 45% -&gt; ~12 GPUs
+KV cache/token (70B GQA: 80 layers, 8 KV heads, head dim 128, fp16):
+  2 (K+V) x 80 x 8 x 128 x 2 bytes = ~328 KB/token (not hidden-size MHA)
+  1,100 tokens = ~360 MB/request; 40 concurrent = ~14 GB KV;
+  200k-context request = ~66 GB -&gt; paged KV, prefix sharing, admission</code></pre>
+<p>KV cache, not FLOPs, is usually the binding constraint at long context; capacity plans that count only tokens/s overpromise concurrency.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/chat/completions {model, messages[], stream, max_tokens, tenant_key,
+                           priority, idempotency_key} -&gt; SSE token stream
+POST /v1/embeddings       {model, inputs[]} -&gt; {vectors[], usage}
+GET  /v1/usage?tenant=&amp;window=      -&gt; tokens, cost, latency percentiles
+POST /v1/models/{id}/deploy         {weights_ref, replicas, canary_pct}</code></pre>
+<pre><code>tenants(tenant_id, quota_tok_per_min, monthly_budget, allowed_models, region_pin)
+requests(request_id, tenant_id, model, in_tokens, out_tokens, ttft_ms, total_ms, status, ts)
+deployments(model_id, version, weights_ref, quantisation, replicas, state)</code></pre>
+<p>Usage records are written asynchronously from the serving path; billing must never add latency to token generation.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client -&gt; gateway (auth, token quota, routing by model tier)
+  -&gt; model pools: continuous batching + paged KV cache
+     |- flagship 70B pool (prefix cache, speculative decoding)
+     |- 8B specialist pool      |- batch pool (spot, preemptible)
+Admission control on KV occupancy -&gt; 429 + retry-after when full
+Per-request TTFT/token/cost records -&gt; billing + capacity planning</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Gateway handles auth, tenant quota (token-bucket per tenant per model), request validation, and routing to a model pool. Each pool runs an inference engine with continuous batching and paged attention (vLLM/TensorRT-LLM class): requests join the running batch at each decode step instead of waiting for a fixed batch to finish, which is what makes GPU utilisation and latency compatible. Prefix caching reuses KV for shared system prompts — with a 600-token shared prompt across tenants of the same product, prefill cost drops sharply. Speculative decoding with a small draft model is enabled where acceptance rates justify it, measured per model pair.</p>
+<p>Scheduling separates latency classes: interactive requests preempt batch; batch runs on spare capacity and spot GPUs with checkpointed progress. Admission control rejects or queues when KV cache occupancy exceeds a threshold, returning 429 with retry-after rather than letting TTFT collapse for everyone. Autoscaling signals are queue depth and KV occupancy, not CPU; scale-up is slow (model load minutes), so keep warm headroom for the flagship and pre-warm before known launches. Model rollout is canary by tenant percentage with automatic rollback on error rate, TTFT, or output-quality smoke tests. Embeddings and rerankers run on separate cheaper pools so a chat spike cannot starve retrieval.</p>
+<p>Observability per request: TTFT, inter-token latency, tokens, cache hit, queue wait, tenant, model version. Cost attribution multiplies GPU-seconds by pool rate and allocates by tokens, published daily so teams see the price of a prompt change.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Self-hosted pools + gateway (recommended at this scale)</td><td>33B tokens/day, residency, custom models</td><td>Utilisation low; GPU ops burden</td></tr>
+<tr><td>Managed APIs only</td><td>Spiky/low volume, fastest launch</td><td>Unit cost, data residency, rate-limit dependence</td></tr>
+<tr><td>Hybrid: self-host base load, burst to API</td><td>Peak factor high, flagship demand uncertain</td><td>Two quality/latency profiles to eval and support</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<p>Break-even rule of thumb: self-hosting wins when sustained utilisation exceeds roughly 40-50% of provisioned GPUs; below that, API pricing usually beats idle hardware.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>GPU node failure drains its requests; streaming clients get a resumable error with request_id, not a silent hang. Region loss: regulated tenants fail closed in-region, others reroute with quota protection so the surviving region is not stampeded. Hot model version: canary metrics gate promotion. Long-context abuse: per-tenant max context and token quotas, priced so 100k-token prompts are a deliberate purchase.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>GPU serving</td><td>EKS + EC2 GPU / SageMaker</td><td>GKE + A3/H100, Agent Platform (formerly Vertex AI)</td><td>AKS + ND-series, Azure ML</td></tr>
+<tr><td>Gateway/quotas</td><td>API Gateway + custom</td><td>Apigee / custom on GKE</td><td>APIM + custom</td></tr>
+<tr><td>Weights storage</td><td>S3</td><td>GCS</td><td>Blob</td></tr>
+<tr><td>Metrics/billing</td><td>CloudWatch + Athena</td><td>Cloud Monitoring + BigQuery</td><td>Azure Monitor + Cost Mgmt</td></tr>
+</tbody></table></div>
+<p>Reserve capacity for base load (savings plans/committed use), spot for batch; GPU quota per region is a procurement task, not an afterthought.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Capacity planning on tokens/s while ignoring KV cache memory per concurrent request.</li>
+<li>Fixed batching: either latency or utilisation dies; continuous batching is the point.</li>
+<li>Autoscaling on CPU for GPU pools, or expecting scale-up in seconds when model load takes minutes.</li>
+<li>One queue for interactive and batch; a backfill job becomes a latency incident.</li>
+<li>No per-tenant quotas, so one team's retry storm becomes everyone's outage.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>TTFT p95 doubles after a deploy.</strong> Compare canary versus control on queue wait, prefill time, and KV occupancy separately; usual causes are lost prefix-cache hits from a prompt change or a quantisation/config regression. Roll back first, diagnose second.</p>
+<p><strong>A tenant wants 200k context.</strong> Price it: KV memory per request limits concurrency, so offer a dedicated long-context pool with its own quota and rate; suggest retrieval/chunking if the use case allows.</p>
+<p><strong>How do you cut cost 30%?</strong> Raise utilisation via batch backfill, route easy requests to the 8B model with a classifier, quantise flagship weights (FP8) after eval, and expand prefix caching. Verify quality on eval sets per change.</p>
+<p><strong>GPU supply is cut 20% next quarter.</strong> Protect interactive SLO, shed batch to APIs, tighten quotas by tenant priority, accelerate small-model routing; communicate token budgets before the cut lands.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Token/KV capacity maths 25; batching and scheduling design 25; tenancy, quotas, cost attribution 20; rollout and failure handling 15; build-versus-buy economics 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0034-design-real-time-fraud-detection-payments.html'>&larr; Design Real-Time Fraud Detection (Payments)</a><a class='next' href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>Design LLM Chat at Scale (ChatGPT-like Product) &rarr;</a></nav>
+<p>"A gateway enforcing per-tenant token quotas in front of model pools running continuous batching with paged KV cache, prefix sharing, and admission control based on KV occupancy — because at a hypothetical 33B tokens a day, memory, not FLOPs, limits concurrency. Interactive and batch traffic are separate classes, batch backfills spare and spot capacity, and every request emits TTFT, token, and cost records so teams see what their prompts cost. Self-host the base load, burst to managed APIs, and canary every model version with automatic rollback."</p></article><nav class='pager'><a href='0034-design-real-time-fraud-detection-payments.html'>&larr; Design Real-Time Fraud Detection (Payments)</a><a class='next' href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>Design LLM Chat at Scale (ChatGPT-like Product) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

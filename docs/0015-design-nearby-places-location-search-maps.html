@@ -116,74 +116,79 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-nearby-places-location-search-maps">Design Nearby Places / Location Search (Maps)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Nearby Places / Location Search (Maps)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Given user location, find nearby places (restaurants, ATMs, fuel) filtered by category, open-now, rating, price; ranked by distance blended with quality/relevance; support text search ("pizza near me", "pharmacy open now"), place details, and map viewport queries (places within visible bounds). Location updates from mobile clients for "nearby" freshness. Out of scope: turn-by-turn navigation/routing, live traffic, street imagery.</p>
+<p>Targets: nearby query p95 &lt; 150 ms, results fresh for open/closed status and closures, privacy: precise user location used transiently, not stored as history by default.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 200M places worldwide, 500M nearby queries/day ≈ 5,800/s average, 30,000/s peak. Each query searches radius 1–5 km in dense cities (thousands of candidates) or 25 km rural (few candidates) — adaptive radius to return ~50–200 candidates before ranking. Place record ~1 KB structured + photos on CDN: 200M × 1 KB = 200 GB index data; geospatial index with category/rating fields maybe 1–2 TB across shards — RAM-resident per region is feasible when sharded by geography.</p>
+<p>Updates: place data changes (hours, closures, new places) ~10M/day from feeds, owners, user edits — indexing pipeline must apply within minutes for closures, hours for enrichment. User location pings: only on query/app-open, not continuous tracking — 500M/day transient, no storage.</p>
+<p>Ranking features per place (rating, review count, popularity by time-of-day) precomputed in index; personalisation light (cuisine affinity) to keep latency.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/nearby?lat&amp;lng&amp;radius_m&amp;category=restaurant&amp;open_now=true&amp;limit=20
+GET /v1/search?q=pizza&amp;lat&amp;lng&amp;limit=20
+GET /v1/places/{id} -&gt; details, hours, photos, reviews summary
+GET /v1/viewport?bbox=...&amp;category=...&amp;zoom=15</code></pre>
+<pre><code>Place: {id, name, category_ids, lat, lng, geohash, rating, review_count,
+        price_level, hours (weekly + exceptions, timezone), status, popularity[24]}
+Index: geospatial grid/geohash cells -&gt; place ids; inverted index for name/category text</code></pre>
+<p>Hours stored as structured weekly intervals + holiday exceptions + place timezone; open-now computed at query time in place-local time — never store a boolean that goes stale.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Place feeds/edits -&gt; ingestion (validate, dedupe, geocode)
+  -&gt; place DB (source of truth) -&gt; index builders -&gt; geo shards
+Query -&gt; cells covering radius -&gt; fan out to shard(s)
+  -&gt; filter (category, open-now, distance) -&gt; rank -&gt; top 20
+Popular (cell, category) results cached briefly</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Place feeds/owner edits/user reports -&gt; ingestion: validate, dedupe, geocode
+   -&gt; place DB (source of truth) -&gt; index builders -&gt; geo/text index shards by region
+Query -&gt; API -&gt; determine cells covering radius -&gt; fan out to shard(s)
+      -&gt; candidate filter (category, open-now, distance) -&gt; rank -&gt; hydrate top 20
+      -&gt; cache popular (cell, category) results briefly</code></pre>
+<p>Shard by geography (geohash prefix / S2 cell region): a query touches 1–few shards; border queries fan out to neighbours and merge. Replicas per region serve local traffic; index updates stream via CDC with versioned snapshots for rebuilds.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Geospatial indexing.</strong> Options: geohash grid (prefix = cell; neighbours need 8 surrounding cells; cell size fixed per precision — choose precision by radius, e.g. geohash-6 ≈ 1.2×0.6 km), S2 cells (hierarchical, better covering of circles), quadtree (adaptive to density), or R-tree/PostGIS (exact, but harder to shard at 30k QPS). Practical answer: S2/geohash cells in a search engine (Elasticsearch geo_point / OpenSearch) or custom in-memory index; candidates from covering cells, exact haversine distance filter after. Dense city centre cell may hold 50k places — subdivide adaptively (quadtree behaviour) or pre-filter by category within cell lists sorted by popularity.</p>
+<p><strong>Ranking.</strong> Score = w1·distance_decay + w2·rating_quality (Bayesian average with review count, so 5.0 from 2 reviews loses to 4.6 from 2,000) + w3·popularity_now + w4·personal_affinity + text relevance for search queries. Distance decay is category-dependent: coffee 500 m matters, hospital 5 km fine. Open-now is a hard filter only if requested; otherwise closed places demoted, not hidden (user may plan ahead). Sponsored results labelled and slot-limited.</p>
+<p><strong>Text + geo search.</strong> "pizza" near location: inverted index over name/category/attributes intersected with geo cells; typo tolerance and synonyms (ATM/cash machine, petrol/gas). Autocomplete for place names shares the typeahead design with geo bias. Chain locations: many identical names — distance decides; deduplicate same place from multiple feeds by geo proximity + name similarity during ingestion, with merge audit trail.</p>
+<p><strong>Freshness and trust.</strong> Owner-verified data outranks scraped; user reports (closed, moved) need corroboration thresholds before suppressing a place (competitor sabotage is real). Temporary closures and holiday hours as exception intervals. Popularity from anonymised, aggregated visit signals with k-anonymity thresholds; never expose individual location trails.</p>
+<p><strong>Viewport queries.</strong> Map pan/zoom: query bounding box, return clustered pins at low zoom (precomputed cluster counts per cell/zoom), individual places at high zoom capped by importance. Cache by (tile, category, zoom) — map tiles are the natural cache key.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Search engine geo index (chosen)</td><td>Text+geo+facets, scale, ops maturity</td><td>Index size; ranking control limits</td></tr>
+<tr><td>PostGIS single/cluster</td><td>Moderate scale, exact geometry</td><td>30k QPS global sharding pain</td></tr>
+<tr><td>Custom in-memory grid</td><td>Lowest latency, full control</td><td>Build/operate everything</td></tr>
+<tr><td>Third-party Places API</td><td>MVP, coverage</td><td>Cost per query, data control, quotas</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Hot city shard (festival, dense metro): read replicas + result caching by cell/category; queries are read-only and cache-friendly (60 s TTL, open-now boundary effects minor). Index update lag: closures delayed minutes — acceptable with report fast-path for safety-critical categories. Region failure: queries route to neighbouring region replicas with slightly staler index. Bad ingestion batch: index snapshots versioned, rollback to previous; place DB untouched.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Geo/text index</td><td>OpenSearch</td><td>Agent Search (formerly Vertex AI Search) / Elastic on GKE</td><td>Azure AI Search</td></tr>
+<tr><td>Place DB</td><td>Aurora PostgreSQL + PostGIS</td><td>AlloyDB/Spanner</td><td>Azure SQL/Cosmos DB</td></tr>
+<tr><td>Cache</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+<tr><td>Ingestion stream</td><td>MSK/Kinesis</td><td>Pub/Sub/Dataflow</td><td>Event Hubs</td></tr>
+<tr><td>Photos</td><td>S3 + CloudFront</td><td>Cloud Storage + CDN</td><td>Blob + Front Door</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Single geohash cell lookup missing places across the border.</li>
+<li>Storing open_now as a boolean.</li>
+<li>Rating sort without review-count shrinkage.</li>
+<li>Euclidean distance on lat/lng degrees.</li>
+<li>Storing precise user location history "just in case".</li>
+<li>Duplicate places from multiple feeds shown side by side.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0014-design-file-storage-sync-dropbox-drive.html'>&larr; Design File Storage &amp; Sync (Dropbox / Drive)</a><a class='next' href='0016-design-a-distributed-job-scheduler.html'>Design a Distributed Job Scheduler &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Radius with zero results (rural)?</strong> Expand radius stepwise (1→5→25 km) until minimum results or max radius; tell user the expanded distance.</p>
+<p><strong>"Open now" across timezone/DST?</strong> Compute in place timezone with exception intervals; test DST transition nights explicitly.</p>
+<p><strong>Personalised ranking without location history?</strong> On-device affinity signals or coarse, consented, aggregated preferences; precise trail never leaves device by default.</p>
+<p><strong>Live busy-ness ("usually busy at 7pm")?</strong> Aggregated popularity histogram per place-hour with anonymity thresholds and smoothing for low-traffic places.</p>
+<p><strong>Indoor/mall places?</strong> Place hierarchy (mall → stores), floor metadata; geo cell contains parent, ranking surfaces both levels sensibly.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/privacy (15), capacity/index-size maths (15), geo indexing and border handling (25), ranking incl. Bayesian rating/open-now (20), ingestion dedupe/freshness (15), caching/failure (10).</p>
+<p>Closing: "Places live in a geo-sharded index keyed by S2/geohash cells; a query covers the radius with cells, filters exactly by haversine distance, category and open-now computed in place-local time, then ranks by distance decay, Bayesian rating and current popularity. Ingestion dedupes the same place across feeds and requires corroboration before user reports suppress a business. Results cache by cell and category, viewport queries cluster by zoom, and user location is used transiently — the system knows where places are, not where you have been."</p></article><nav class='pager'><a href='0014-design-file-storage-sync-dropbox-drive.html'>&larr; Design File Storage &amp; Sync (Dropbox / Drive)</a><a class='next' href='0016-design-a-distributed-job-scheduler.html'>Design a Distributed Job Scheduler &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

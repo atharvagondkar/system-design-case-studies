@@ -3,85 +3,112 @@ title: Design a Retail Store Associate Copilot (Edge + Cloud)
 group: AI System Design
 order: 89
 ---
+
 # Design a Retail Store Associate Copilot (Edge + Cloud)
 
-> Lens: FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+Retail store associates need a copilot for product lookup, inventory, clienteling and task management across 900 stores: edge devices with patchy connectivity, POS integration, and answers that match shelf reality.
 
-## Prompt
+**Objective.** North-star: associate product/inventory question resolved in under 30 s; conversion lift in pilot stores vs control (hypothetical). Guardrails: inventory answers show freshness and store scope, offline mode for core lookup, no customer PII on unmanaged devices.
 
-You are the system design lead facing this situation: **Design a Retail Store Associate Copilot (Edge + Cloud)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Device and connectivity reality?** Managed handhelds/tablets, store Wi-Fi with dead zones, peak Saturday load.
+- **Systems of record?** POS, inventory/WMS, CRM/loyalty, task management — APIs and their latency/freshness known.
+- **Associate workflows first?** Find item/size, check nearby store stock, product advice, queue/task list.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Capacity first for “Design a Retail Store Associate Copilot (Edge + Cloud)”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Stores | 900, associates 14k devices (hypothetical) | Peak 38k queries/hour Saturday |
+| Inventory data | 2.6M SKU-store positions, updates every 15 min | Real-time for high-value items |
+| Offline need | Core catalogue + last-known inventory cached per store | Sync on reconnect with conflict rules |
+| Latency | Lookup p95 under 2 s online, instant offline cached |  |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Associate device: cached catalogue/planograms/inventory (<400MB)
+  delta sync on reconnect; offline actions queued with conflict rules
+Query -> structured lookup (exact SKU/size) + grounded product advice
+Nearby-store availability -> reservation/hold -> POS integration
+Task engine: replenishment/price-check/click-collect, scan-verified
+MDM: enrolment, remote wipe, app version control
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Read the “Design a Retail Store Associate Copilot (Edge + Cloud)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Edge app caches store catalogue, planograms and last-known inventory; delta sync keeps cache under 400 MB per device.
+- Query service blends structured inventory lookup (exact SKU/size) with semantic product advice grounded in catalogue attributes and reviews policy.
+- Nearby-store availability with reservation/hold workflow integrated to POS, including expiry and no-show handling.
+- Task engine pushes replenishment, price-check and click-and-collect tasks prioritised by sales impact; completion verified by scan where relevant.
+- Device management: MDM enrolment, remote wipe, app version control, offline queue for actions taken disconnected.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Inventory accuracy is the trust killer: cycle-count data and shrink patterns adjust confidence display ('likely 2, verify shelf') for error-prone categories. Product content quality (attributes, compatibility) curated for head SKUs; generated advice constrained to catalogue facts, no invented specs. Clienteling uses loyalty data with consent and role-based access; associate sees preferences, not full purchase history by default.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Pilot A/B by store cluster: conversion, basket, task completion, lookup success, inventory-answer accuracy audits (shelf checks). Offline drills: kill store connectivity, verify core workflows. Online: query success, hold fulfilment rate, app crash/latency by device model. Rollout gated per region on inventory accuracy thresholds.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Devices/MDM ~$38/device/month loaded; platform/inference ~$96k/month at scale (hypothetical). Value: conversion lift 0.8 points on pilot-store sales annualises far above cost if real — hence cluster-randomised pilot before chain-wide claims. Training time per associate budgeted 45 min plus floor champions.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Pilot in store clusters with offline-first lookup and honest inventory confidence. Phase 1: device/MDM, catalogue/inventory cache and delta sync, POS hold integration in 40 pilot stores. Phase 2: cluster-randomised measurement of conversion, lookup success and inventory-answer accuracy. Phase 3: regional rollout gated on inventory accuracy and Saturday-peak latency. Training and floor champions budgeted per store; chain-wide claims wait for pilot evidence. Store operations sign-off is required per region, covering device charging/storage, associate training completion and inventory-count readiness, because technology readiness without store readiness produces shelf-level failure. Peak-trading readiness checks repeat before major sale events, when device, network and inventory accuracy are stressed simultaneously and associate patience for slow tools disappears. Regional champions report shelf-level issues weekly during rollout so fixes land before the next wave of stores goes live.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- POS-terminal-only lookup: wins on no new devices; loses mobility — associates leave customers to check stock.
+- Consumer app for customers instead: wins self-serve for some; loses assisted-sale categories and associate task coordination.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Saturday peak and sale events: read replicas for catalogue/inventory, cache warming per store assortment. Store network outage: offline mode with queued actions. New store onboarding via assortment/profile templates; device fleet staged updates by region with rollback.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: IoT/Amplify edge sync patterns, OpenSearch catalogue, Bedrock advice. GCP: Firebase offline sync, Agent Search (formerly Vertex AI Search). Azure: Cosmos DB offline sync, AI Search, Intune device management. POS/WMS integration and store networking dominate timeline in every cloud.
+
+## Traps that fail this case
+
+- Displaying inventory as certain when accuracy is 85%.
+- Generated product advice inventing specifications.
+- Offline actions silently conflicting on reconnect.
+- Chain-wide rollout before cluster-pilot conversion evidence.
+
+## Interview follow-ups
+
+**Customer told item in stock, shelf empty — recovery?** Confidence display, nearby-store hold, ship-to-home offer; discrepancy feeds cycle-count queue.
+
+**Associate device lost?** MDM wipe, session revocation, no PII at rest beyond encrypted cache with TTL.
+
+**Peak Saturday latency degrades?** Cache-first lookup, read scaling, degrade advice generation before inventory lookup.
+
+**How are tasks prioritised fairly?** Sales-impact ranking with workload caps per associate; completion data not used punitively without context.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Scope | Clarifying answers converted into hard constraints |
+| Numbers | Volumes, latency budgets and staffing computed step by step |
+| System | Components separated by trust and latency; audit everywhere |
+| Assurance | Offline/online evals with thresholds and slice checks |
+| Value | Dominant cost named; savings measured, not claimed |
+| Defence | Follow-ups answered with mechanisms, not slogans |
+
+## 60–90 second closing
+
+Store copilot success is shelf-truth plus speed: cached offline lookup, honest inventory confidence, POS-integrated holds and tasks. Cluster-pilot conversion and inventory accuracy audits earn chain-wide rollout.

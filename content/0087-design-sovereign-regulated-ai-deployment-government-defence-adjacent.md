@@ -3,85 +3,113 @@ title: Design Sovereign / Regulated AI Deployment (Government & Defence-Adjacent
 group: AI System Design
 order: 87
 ---
+
 # Design Sovereign / Regulated AI Deployment (Government & Defence-Adjacent)
 
-> Lens: FDE, FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+A government/defence-adjacent organisation needs sovereign AI deployment: classified-adjacent data, accredited enclave, air-gapped or restricted networks, supply-chain assurance and personnel controls — capability without compromising sovereignty.
 
-## Prompt
+**Objective.** North-star: approved AI use cases live inside accredited enclave within programme timeline; zero data flows outside boundary verified by audit (hypothetical). Guardrails: accreditation evidence complete, model provenance documented, incident response exercised with security authority.
 
-You are the system design lead facing this situation: **Design Sovereign / Regulated AI Deployment (Government & Defence-Adjacent)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Classification and accreditation regime?** Data classification levels, enclave accreditation path, and authorising official identified before architecture.
+- **Connectivity model?** Fully air-gapped, one-way data diode, or restricted egress — drives update and support design.
+- **Model sourcing rules?** Open weights with provenance review vs vendor models in enclave; country-of-origin constraints explicit.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design Sovereign / Regulated AI Deployment (Government & Defence-Adjacent)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Enclave | 2 data centres, 96 GPUs, 8k cleared users (hypothetical) |  |
+| Use cases | Document analysis, translation, logistics planning support | No autonomous weapons-adjacent functions in scope |
+| Update cadence | Quarterly model/software bundles via accredited transfer | Emergency patch path pre-approved |
+| Audit | 100% admin and model-access logging to sovereign SIEM | Retention per records schedule |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Accredited enclave (sovereign cloud/on-prem, separated network)
+Model supply chain: provenance, scanning, reproducible builds, SBOM
+Cleared users (hardware tokens, least privilege, two-person rule)
+  -> AI workloads (doc analysis, translation, logistics support)
+Classification tags + cross-domain guard + DLP (default-deny egress)
+Sovereign SOC, in-enclave vuln management, exercised incident plan
+Updates: quarterly accredited bundles + pre-approved emergency path
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design Sovereign / Regulated AI Deployment (Government & Defence-Adjacent)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Accredited enclave: physically/logically separated network, sovereign cloud or on-prem, hardware root of trust, FIPS-validated crypto modules as required.
+- Model supply chain: weights provenance, training-data disclosure where available, malware/backdoor scanning, reproducible builds, SBOM for every artefact.
+- Identity: cleared personnel only, hardware tokens, least-privilege roles, two-person rule for sensitive operations, session recording.
+- Data controls: classification tagging at ingestion, cross-domain guard for any data movement, DLP and egress monitoring with default-deny.
+- Operations: sovereign SOC integration, vulnerability management within enclave, exercised incident and rollback procedures.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Evaluation data created inside enclave from representative classified-adjacent material; vendor benchmarks irrelevant to acceptance. Model behaviour tested for memorisation/leakage of enclave data across classification boundaries. Prompt/response logs retained per classification with access strictly role-based. Translation and document models validated per language/domain by cleared linguists/analysts, not vendor scores.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Accreditation gates: security control evidence, penetration testing by cleared team, red-team for data exfiltration and model manipulation, supply-chain audit. Capability gates: task accuracy on enclave eval sets vs incumbent process. Continuous: audit log review, anomaly detection on access patterns, quarterly access recertification.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Enclave GPU estate and facilities dominate: ~$410k/month fully loaded at stated scale (hypothetical), plus cleared staffing premium 30-50%. Programme risk cost of failed accreditation dwarfs infra — early authorising-official engagement is the cheapest line item. Commercial cloud comparison is invalid where sovereignty forbids it; compare against incumbent manual process cost.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Stand up the accredited enclave with authorising-official engagement from day one. Phase 1: classification/data-flow design, model provenance review, supply-chain controls and accreditation evidence plan. Phase 2: enclave build, cleared operations, enclave-internal eval sets and red-team for exfiltration/manipulation. Phase 3: use-case onboarding per classification level with audit and access recertification. Capability expansion follows accreditation gates; schedule pressure never bypasses boundary verification. Personnel planning assumes cleared-staff scarcity from the start: automation of routine operations, train-the-trainer programmes and documented procedures so capability does not depend on a handful of individuals. Succession and cross-training are tracked as programme risks with owners and dates.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Commercial cloud government region: wins on speed/cost where accreditation permits; loses where sovereignty/classification forbids vendor operation.
+- No AI, process improvement only: wins on risk avoidance; loses analyst capacity and translation throughput competitors/allies gain.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Scale by adding enclave capacity in planned tranches; GPU procurement lead times drive schedule. Federation across enclaves only via accredited cross-domain solutions. Degraded operations: enclave runs autonomously during external network loss by design.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+Sovereign options: AWS GovCloud / dedicated regions, Azure Government / sovereign cloud, GCP sovereign controls — or on-prem OpenStack/Kubernetes where vendor operation is prohibited. Architecture keeps workloads portable across these; accreditation evidence is the deliverable, not cloud branding.
+
+## Traps that fail this case
+
+- Designing first, engaging authorising official later.
+- Model weights of unknown provenance in a classified enclave.
+- Support model assuming vendor remote access that clearance forbids.
+- Logging prompts at lower classification than the data they contain.
+
+## Interview follow-ups
+
+**Critical CVE in serving stack, air-gapped — patch path?** Pre-accredited emergency bundle process with scanning, two-person approval, staged deployment and rollback.
+
+**Model memorises enclave document — detection?** Canary strings, extraction red-teaming, output filtering by classification tag; retraining data governance review.
+
+**Cleared staff shortage?** Train-the-trainer, automation of routine ops, vendor staff only where clearance and contract allow — plan assumes scarcity.
+
+**Allied interoperability request?** Cross-domain guard review per data type; share models/evals only under formal agreement.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Sovereign AI is an accreditation and supply-chain programme with models inside it. Provenance, boundary verification and cleared operations decide success; capability claims wait for enclave evals.

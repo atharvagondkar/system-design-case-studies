@@ -116,74 +116,75 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-url-shortener-tinyurl-bit-ly">Design a URL Shortener (TinyURL / bit.ly)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a URL Shortener (TinyURL / bit.ly)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<blockquote>Hypothetical teaching numbers throughout.</blockquote>
+<h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
+<p>Functional: create a short code for a long URL (optional custom alias, optional expiry), redirect <code>GET /{code}</code> to the destination, disable/delete a link, and report click counts by day, country and referrer. Out of scope: link-in-bio pages, QR generation (a pure client-side rendering of the code), and editing a destination after creation — allowing edits turns every shared link into a bait-and-switch risk, so a changed destination means a new code.</p>
+<p>Non-functional targets: redirect p99 under 50 ms server-side, 99.99% redirect availability (a dead shortener breaks other people's printed material), creation p99 under 200 ms, and codes must never collide or be reissued after deletion. Reads dominate writes by roughly 100:1, so I optimise the redirect path ruthlessly and let creation be comparatively slow.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 100M new links/month and 10B redirects/month. A month is about 2.6M seconds. Creation: 100M / 2.6M ≈ 38/s average; with a 5x peak factor, ~200 creates/s — trivial for one database primary. Redirects: 10B / 2.6M ≈ 3,850/s average, ~20,000/s peak. That peak, not creation, sizes the system.</p>
+<p>Storage: keep links 5 years → 100M × 60 = 6B rows. A row (code 7 B, long URL ~200 B average, owner id, timestamps, expiry, flags) is ~500 B with index overhead → 6B × 500 B = 3 TB.</p>
+<p>Code space: Base62 (a–z, A–Z, 0–9) with 7 characters gives 62^7 ≈ 3.5 trillion codes; 6B used is 0.17% occupancy, so random codes almost never collide and are unguessable enough that enumeration is uneconomic. Six characters (56B) would still work but leaves less headroom for reserved words and abuse-driven burning of codes.</p>
+<p>Cache sizing: click traffic follows a power law; assume the hottest 1% of codes take 80% of redirects. Caching 10M hot mappings at ~300 B each is 3 GB — one Redis node holds it, replicated per region.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/links        {long_url, custom_alias?, expires_at?}  -&gt; 201 {code, short_url}
+GET  /{code}          -&gt; 302 Location: &lt;long_url&gt;   (404 unknown, 410 expired/disabled)
+DELETE /v1/links/{code} -&gt; 204
+GET  /v1/links/{code}/stats?from&amp;to -&gt; [{day, clicks, uniques, top_referrers}]</code></pre>
+<pre><code>links(code VARCHAR(16) PRIMARY KEY, long_url TEXT, owner_id BIGINT,
+      created_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, disabled BOOLEAN)
+click_events(code, ts, country, referrer_host, ua_class)  -- append-only, in analytics store</code></pre>
+<p>Creation is idempotent via an <code>Idempotency-Key</code> header so a retried POST does not mint two codes for one intent; note I deliberately do not dedupe by long URL, because two users shortening the same URL need separate codes for separate analytics and revocation.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Creator -&gt; API -&gt; code gen (random Base62) -&gt; links DB (hash shards)
+Clicker -&gt; CDN edge -&gt; redirect svc -&gt; Redis hot codes -&gt; DB replica
+                              | 302 to browser (miss backfills caches)
+                              +-&gt; async click event -&gt; Kafka -&gt; stats
+Abuse scanner -&gt; blocklist check -&gt; disable flag -&gt; cache purge</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Creator --POST--&gt; API service --&gt; code generator (random Base62 / counter+scramble)
+                              --&gt; links DB (sharded by hash(code))
+Clicker --GET /{code}--&gt; CDN/edge cache --miss--&gt; redirect service
+                              --&gt; Redis (hot codes) --miss--&gt; links DB replica
+                              --&gt; 302 to browser
+Redirect service --async click event--&gt; Kafka --&gt; aggregator --&gt; stats store
+Abuse scanner --async--&gt; checks long_url vs blocklists --&gt; disable flag</code></pre>
+<p>The redirect service is stateless and deployed in every region close to clickers; it checks edge cache, then regional Redis, then a regional read replica. A cache miss that finds the row backfills both caches with a TTL (e.g. 24 h, jittered). Negative results (unknown code) are cached briefly (60 s) to blunt enumeration scans.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Code generation.</strong> Three options. (1) Random 7-char Base62 with insert-and-retry on the rare primary-key conflict: simple, unguessable, but each create needs a uniqueness check against the shard owning that code — fine at 200/s. (2) A global counter encoded in Base62: no collisions ever, but codes are sequential and enumerable (competitors can count your volume; users can guess neighbours), so scramble the counter with a Feistel network or XOR with a secret before encoding. Counter ranges are pre-allocated to each API node in blocks of 10,000 so there is no per-request coordination. (3) Hash of the long URL truncated: deterministic, but the same URL from two users collides semantically and a changed expiry cannot be represented.</p>
+<p><strong>301 vs 302.</strong> A 301 (permanent) lets browsers and proxies cache forever — fastest, but you lose click analytics and can never disable or retarget the link. A 302 (or 307) forces every click through you: analytics and revocation work, at the cost of serving every redirect.</p>
+<p><strong>Abuse.</strong> A shortener is a phishing laundromat. Creation-time checks: URL parse and scheme allowlist (http/https only — block <code>javascript:</code>/<code>data:</code>), domain reputation and Safe-Browsing-style blocklist lookup, per-account and per-IP creation rate limits, and reserved-alias list. Post-creation, an async crawler re-checks destinations because a benign URL can be swapped to malware later; disabling sets the flag, purges caches via pub/sub invalidation, and returns 410.</p>
+<p><strong>Hot codes.</strong> One viral link can take 100k clicks/s alone. Edge caching absorbs most; the origin sees only cache-fill traffic.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Single Postgres + Redis cache</td><td>&lt; ~5k redirects/s, small team</td><td>Multi-region latency, 6B-row growth</td></tr>
+<tr><td>Sharded KV (Dynamo/Cassandra) by code</td><td>Huge write scale, simple access pattern</td><td>Ad-hoc queries (owner's links need a secondary index)</td></tr>
+<tr><td>Edge-only (CDN KV, e.g. Workers KV)</td><td>Redirect latency is the whole product</td><td>Propagation delay on disable; analytics still needs a pipeline</td></tr>
+</tbody></table></div>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>At 10x redirects (200k/s peak) the design holds: add redirect replicas and edge cache hit-rate does the work; the DB sees only misses. At 100x creation, switch to block-allocated scrambled counters and shard writes.</p>
 <h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
 <div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<tr><td>Redirect/API compute</td><td>ALB + ECS Fargate / Lambda@Edge</td><td>Cloud Run + Global LB</td><td>Container Apps + Front Door</td></tr>
+<tr><td>Edge cache</td><td>CloudFront</td><td>Cloud CDN</td><td>Azure Front Door cache</td></tr>
+<tr><td>Hot-code cache</td><td>ElastiCache Redis</td><td>Memorystore Redis</td><td>Azure Managed Redis</td></tr>
+<tr><td>Links store</td><td>Aurora PostgreSQL (sharded) / DynamoDB</td><td>Cloud SQL / Spanner / Bigtable</td><td>Azure SQL / Cosmos DB</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Using an auto-increment id directly as the code — enumerable, leaks volume.</li>
+<li>Synchronous click counting on the redirect path.</li>
+<li>301 redirects, then discovering you cannot revoke a phishing link.</li>
+<li>No negative caching, so a bot scanning random codes hammers the DB.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0093-design-human-feedback-annotation-data-operations.html'>&larr; Design Human Feedback &amp; Annotation Data Operations</a><a class='next' href='0002-design-a-rate-limiter.html'>Design a Rate Limiter &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>How do you guarantee uniqueness across regions?</strong> Random codes checked against the owning shard's primary key, or pre-allocated counter blocks per region with disjoint ranges; never "check then insert" without a unique constraint — the constraint is the guarantee, the check is an optimisation.</p>
+<p><strong>A celebrity posts a link; 500k clicks in a minute. What breaks?</strong> Nothing at origin if edge-cached; if uncached, Redis hot key and the stats counter. Mitigate with edge TTL even for tracked links (sample analytics), key sharding, and Kafka-based counting.</p>
+<p><strong>GDPR erasure of a user's links?</strong> Delete rows, purge caches, tombstone codes so they are never reissued, and drop click events by owner mapping in the analytics store within the retention window.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements and 301/302 reasoning (20), capacity maths (20), code generation and collision handling (20), redirect path caching and hot keys (20), abuse and revocation (10), analytics pipeline (10).</p>
+<p>Closing: "Reads outnumber writes 100:1, so I built a read-optimised system: random 7-character Base62 codes in a hash-sharded store, 302 redirects served from edge and Redis caches at 20k/s peak with the database seeing only misses, and click analytics pushed async through Kafka so counting never slows a redirect. The two decisions I would defend hardest are 302 over 301 — it keeps revocation and analytics — and never incrementing a counter synchronously.</p></article><nav class='pager'><a href='0093-design-human-feedback-annotation-data-operations.html'>&larr; Design Human Feedback &amp; Annotation Data Operations</a><a class='next' href='0002-design-a-rate-limiter.html'>Design a Rate Limiter &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

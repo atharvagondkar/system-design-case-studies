@@ -5,83 +5,135 @@ order: 26
 ---
 # Design Video Streaming (YouTube / Netflix-like VOD)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Upload videos, transcode to adaptive bitrate ladder, stream VOD to web/mobile/TV with instant start, seek, resume across devices; browse/search/recommendations surface; captions, thumbnails, content moderation/copyright matching. Live streaming is a separate case. Out of scope: creator monetisation depth, DRM specifics beyond licensing flow.
 
-## Prompt
+Targets: playback start p95 < 2 s, rebuffer ratio < 0.5%, availability 99.99% for playback of popular content, upload processing: watchable preview in minutes, full ladder within an hour for typical videos.
 
-You are the system design lead facing this situation: **Design Video Streaming (YouTube / Netflix-like VOD)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 500M DAU watching 1 hour/day average at 5 Mbps average bitrate → egress = 500M × 3,600 s × 5 Mbps / 8 ≈ 1.1 EB/day ≈ 104 Tbps average, peak ~250 Tbps. No origin serves that; CDN with >95% byte hit ratio and ISP-embedded caches is the architecture. Storage: uploads 1M videos/day × 10 min × 100 MB original = 100 TB/day ingest — unrealistic for most platforms, so scale down: 100k uploads/day × 500 MB = 50 TB/day originals. Ladder: 6 renditions (144p–4K) × codecs (H.264 + VP9/AV1) total maybe 1.5x original size in derivatives. Catalogue storage grows PBs/month; cold originals to archive tiers, popular derivatives on CDN SSD.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Transcoding compute: 100k videos/day × 10 min = 1M video-minutes/day; transcoding 1080p at ~2x realtime per core-class worker per rendition… total compute is a fleet-sizing exercise: chunked parallel transcoding (split video into GOP-aligned chunks, transcode in parallel, stitch) cuts wall-clock for a 10-min video to ~1–2 min.
 
-## Structure
+Viewing concentration: top 1% videos take majority of watch time — cache admission and pre-positioning follow that curve.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/uploads:initiate {size, title} -> resumable upload URL(s)
+POST /v1/videos {upload_id, metadata, visibility} -> video_id, status: processing
+GET /v1/videos/{id}/playback -> {manifest_url (HLS/DASH), captions, drm_license_url}
+POST /v1/watch-progress {video_id, position_s} (throttled)
+GET /v1/home, /v1/search?q
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+videos(id, owner_id, title, description, status, visibility, duration, created_at)
+renditions(video_id, codec, resolution, bitrate, manifest_ref, size)
+chunks/segments in object storage; manifests reference segment URLs (CDN)
+watch_history(user_id, video_id, position, updated_at); subscriptions, likes, comments
+copyright_fingerprints, moderation_labels per video
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Segments immutable, content-addressed URLs; manifest is the only mutable pointer (versioned).
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Upload -> object storage (resumable, chunked) -> processing pipeline:
+  probe -> split chunks -> parallel transcode ladder + thumbnails + captions (ASR)
+  -> moderation + copyright match -> package HLS/DASH manifests -> publish
+Playback: client -> manifest (API/CDN) -> segments from CDN edge (shield -> origin)
+  adaptive bitrate: player measures throughput, switches rendition per segment
+Discovery: metadata/search index, recommendation candidates, home feed service
+Progress/events -> Kafka -> history, analytics, recommendations features
+```
 
-## Scaling
+Per-title encoding: analyse complexity, choose ladder per video (animation needs lower bitrate than sports); AV1/VP9 save 30–50% bandwidth vs H.264 at higher encode cost — encode AV1 for popular/predicted-popular, H.264 for everything (compatibility), VP9 middle.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+## Diagram
+
+```text
+[Creator upload: resumable chunks] -> [Object storage: originals]
+                                            |
+                                            v
+                              [Probe -> GOP-aligned chunk split]
+                                            |
+              +-----------------------------+----------------------+
+              v                             v                      v
+     [Parallel transcode ladder]   [Thumbnails + ASR captions]  |
+     [360p preview first; AV1      [Moderation + copyright     |
+      only if popularity pays]      fingerprint match]         |
+              +-----------------------------+----------------------+
+                                            v
+                              [HLS/DASH manifests, versioned]
+                                            |
+[Player: ABR per segment] <- [CDN edge <- origin shield <- segments]
+[Watch events] -> [History/resume, recommendations, view counting]
+```
+
+## Deep dives
+
+**Adaptive streaming.** HLS/DASH segments 2–6 s; player ABR algorithm balances throughput estimate, buffer health, switch smoothness; start at conservative rendition for fast start, ramp up. Low-latency vs stability trade-off by segment duration. CDN cache key per segment; range requests for seek. Signed URLs/cookies for paid/private content; DRM (Widevine/FairPlay/PlayReady) license service for premium catalogue.
+
+**Processing pipeline.** DAG workflow with retries per chunk; priority queues (creator with large audience / predicted viral first, preview rendition 360p first so video is watchable fast). Thumbnail extraction + selection, sprite sheets for seek preview, ASR captions + translation, loudness normalisation. Copyright fingerprint matching against reference database before publish (block/monetise/track policies); moderation classifiers + human review queue for borderline.
+
+**CDN strategy.** Multi-CDN steering by performance/cost, origin shield tier, pre-positioning predicted hits (new release from big creator pushed to edges), cache admission for long tail (first view from shield, admit to edge on repeat). Egress cost dominates P&L: codec efficiency, ABR tuning (not over-serving bitrate beyond screen size), and download/offline quality caps are product decisions with direct margin impact.
+
+**Discovery and watch state.** Home feed = recommendation funnel (candidates from subscriptions, history embeddings, trending; ranking by predicted watch time/satisfaction with diversity and freshness). Search index over titles/descriptions/captions. Resume position synced with conflict rule (latest device wins, finished = reset). View counting deduped/validated for creator analytics and ads.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Build pipeline + multi-CDN (chosen) | Scale, cost control | Transcode/CDN ops burden |
+| Managed video platform (Mux/Cloudflare Stream) | Fast launch, moderate volume | Cost at 100 Tbps, control |
+| Single codec/resolution MP4 | Tiny audience | Bandwidth, device fit, seek |
+| Peer-assisted delivery | Egress cost extreme | Complexity, ISP/NAT reality, rights |
+
+## Scaling and failure handling
+
+Viral video: CDN absorbs; origin shield coalesces segment fetches; pre-warm on velocity detection. Transcode backlog: priority by predicted views, shed AV1 encodes first, preview renditions protected. CDN failure: multi-CDN failover via DNS/steering, manifests reference switchable hosts. Region failure: playback from other regions' CDN; uploads queue. Corrupt segment/rendition: manifest version rollback, re-encode chunk.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Storage/CDN | S3 + CloudFront | Cloud Storage + Media CDN | Blob + Front Door |
+| Transcoding | MediaConvert / ECS GPU-CPU fleet | Transcoder API / GKE | partner encoder / AKS |
+| Metadata/search | DynamoDB + OpenSearch | Bigtable + Vertex AI Search | Cosmos DB + AI Search |
+| Events | MSK/Kinesis | Pub/Sub | Event Hubs |
+| DRM/licenses | SPEKE partner / MediaPackage | Widevine via partner | PlayReady/Widevine partners |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Service check: Azure Media Services was retired on 30 June 2024, so the Azure column uses a partner encoder on AKS rather than a first-party transcoder (Microsoft Azure updates, https://azure.microsoft.com/updates/retirement-notice-azure-media-services-is-being-retired-on-30-june-2024/); HLS itself is documented in IETF RFC 8216 (https://www.rfc-editor.org/rfc/rfc8216).
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Serving original files; no ladder/ABR.
+- Transcoding whole video serially; hours to publish.
+- CDN cache key including signed query params per user (hit ratio zero).
+- AV1 for everything regardless of popularity/encode cost.
+- Copyright/moderation after publish at scale.
+- Counting every segment fetch as a view.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Live-to-VOD?** Live ingest records segments; VOD manifest published from same segments minutes after stream ends (separate live case for ingest).
 
-## Rubric
+**Offline downloads?** Encrypted rendition download with license expiry, device limits, quality caps by plan.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Shorts vertical feed?** Prefetch next videos' first segments, aggressive cache, ranking by completion; same pipeline, different player economics.
 
-## 60-90 second closing
+**Creator analytics freshness?** Stream aggregation minute-level for views/watch time, batch finalisation; revenue numbers labelled estimates until settled.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**4K HDR premium tier?** Higher ladder + DRM + device capability checks; bandwidth cost priced into plan.
+
+## Rubric and closing
+
+Rubric: requirements/playback targets (15), egress/storage/transcode maths (25), chunked pipeline + per-title ladder (20), ABR/CDN strategy (25), moderation/copyright/discovery (10), failure handling (5).
+
+Closing: "Uploads land in object storage and a chunked parallel pipeline transcodes a per-title ladder — preview first, AV1 where popularity justifies encode cost — with moderation and copyright checks before publish. Playback is HLS/DASH segments from a multi-CDN with shield tier and pre-positioning, because at a hundred terabits a second the CDN hit ratio is the business. Players adapt bitrate per segment, manifests are versioned pointers to immutable segments, and watch state syncs across devices."

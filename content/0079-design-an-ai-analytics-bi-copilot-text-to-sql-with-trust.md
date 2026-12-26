@@ -3,85 +3,112 @@ title: Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)
 group: AI System Design
 order: 79
 ---
+
 # Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)
 
-> Lens: AI PM, AI Engineer
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+Business users want a text-to-SQL analytics copilot over the warehouse: natural-language questions, trustworthy SQL, charts and explanations — without wrong numbers reaching decisions or row-level security being bypassed.
 
-## Prompt
+**Objective.** North-star: 80% of common questions answered correctly first try on the golden set; analyst ad-hoc request queue down 50% (hypothetical). Guardrails: zero row-level-security bypasses, every answer shows SQL and data freshness, ambiguous questions ask rather than guess.
 
-You are the system design lead facing this situation: **Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which data domains first?** Sales and product usage with mature semantic models; finance joins later after reconciliation tests.
+- **Who can ask what?** Warehouse RBAC and row-level security inherited per user; the copilot never uses a superuser connection.
+- **What counts as correct?** Result-set match on golden questions plus definition match (e.g. 'active user' per semantic layer).
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Start from demand, not from a diagram for “Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Users | 3,800 business users, 42k questions/day peak (hypothetical) |  |
+| Warehouse | 1,900 tables, 140 certified semantic models | Copilot restricted to certified layer initially |
+| Latency | p95 answer under 20 s incl. query execution | SQL generation under 4 s |
+| Query cost | Guardrail: estimated scan cap 2 TB/question | Result cache for repeated dashboard-style asks |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Question -> schema linking (semantic models + glossary synonyms)
+  -> ambiguous metric? clarifying question with options
+  -> LLM writes SQL vs certified semantic layer (not raw tables)
+  -> validator: read-only, allowed tables, dry-run cost (scan cap)
+  -> execute under user's warehouse identity (RBAC/RLS native)
+Answer: chart + SQL + definitions + freshness; feedback triaged
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+Components for “Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Semantic layer first: certified metrics/dimensions with definitions, owners and freshness; LLM generates SQL against semantic models, not raw tables.
+- Schema linking retrieves relevant models/columns via embeddings plus business glossary synonyms; ambiguous metric matches trigger clarifying question with options.
+- SQL validator: parse tree checks (read-only, allowed tables, mandatory filters), cost estimation via dry-run, and result sanity checks (row counts, null spikes, period comparisons).
+- Execution under user's own warehouse identity so RBAC/RLS enforce natively; results rendered with chart, SQL, definitions used and freshness timestamp.
+- Feedback loop: thumbs/edits captured, failed questions triaged weekly into semantic-model gaps vs generation errors.
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Golden set of 1,200 questions with verified SQL/results, refreshed as definitions change; definition drift (metric redefined) versions semantic models and invalidates cached answers. Few-shot examples drawn from certified query history, deduplicated and PII-screened. Join-path correctness is the dominant error class, so certified join graphs constrain generation rather than hoping the model infers keys.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Offline: execution accuracy and result-match on golden set by domain; gate 80% overall, 90% for finance-adjacent. Safety tests: prompt-injection attempts to bypass RLS or exfiltrate, must fail 100%. Online: answer acceptance rate, clarification rate, analyst override rate, warehouse cost per question. Wrong-answer incident review like a data-quality incident, with definition fixes tracked.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+LLM generation ~$0.02/question x 42k = $840/day; warehouse compute dominates at ~$0.11/question average after caching and scan caps = $4.6k/day. Analyst time released: 50% of 900 ad-hoc requests/week x 2.5 h = 1,125 h/week. Scan-cap and cache discipline decide whether the copilot is cheaper than the analysts it assists.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Build on the semantic layer with identity passthrough; raw-table generation is out of scope. Phase 1: certify sales and product-usage semantic models, golden set of 1,200 questions, SQL validator and scan caps. Phase 2: pilot with 300 users, acceptance and analyst-override telemetry, weekly failure triage into semantic gaps versus generation errors. Phase 3: expand domains only as their semantic models certify and execution accuracy gates pass. Every answer shows SQL, definitions and freshness.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Dashboard/BI only with more analyst capacity: wins for stable recurring questions; loses on ad-hoc long tail and queue latency.
+- LLM over raw schema without semantic layer: wins on demo speed; loses on definition consistency, join errors and security review — the usual production failure.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Question peaks align with Monday reporting; result cache and pre-aggregation for head questions flatten warehouse load. Concurrency governed by warehouse workload management per user group; expensive questions queue with honest ETAs. New domains onboard by certifying semantic models, not by prompt tweaks.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: Redshift + QuickSight ecosystem, Bedrock for generation, Lake Formation permissions. GCP: BigQuery with row-level security, Looker semantic layer, Agent Platform (formerly Vertex AI). Azure: Fabric (Synapse for existing estates), Power BI semantic models, Azure OpenAI. The semantic layer and identity passthrough matter more than which LLM writes the SQL.
+
+## Traps that fail this case
+
+- Generating SQL against raw tables with three definitions of revenue.
+- Superuser warehouse connection bypassing row-level security.
+- Confident answers to ambiguous questions instead of clarifying.
+- No scan-cost guardrails — one question, one enormous bill.
+
+## Interview follow-ups
+
+**User disputes a number — resolution path?** Show SQL, definitions, freshness and lineage; one-click analyst review; confirmed errors fix semantic model and golden set, not just the answer.
+
+**Metric definition changes mid-quarter?** Versioned semantic model, cached answers invalidated, answers cite definition version and effective date.
+
+**Injection via question text to dump tables?** Validator allowlists, read-only user identity, RLS enforcement in warehouse; adversarial suite gates releases.
+
+**How do you expand domains safely?** Certify semantic models with owners and golden questions per domain; domain launches gated on execution accuracy.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Framing | Objective plus guardrail metrics quantified up front |
+| Sizing | Exhibit arithmetic survives peak-factor and headroom checks |
+| Design | Data flow, stores and decision rights unambiguous |
+| Quality | Eval gates, drift/audit loops and rollback defined |
+| Cost | Unit economics tied to outcome, not raw usage |
+| Judgement | Alternates and failure handling argued with conditions |
+
+## 60–90 second closing
+
+Trust comes from the semantic layer, identity passthrough and visible SQL — the LLM is the interface, not the source of truth. Execution accuracy on golden questions and cost per answered question decide whether expansion is earned.

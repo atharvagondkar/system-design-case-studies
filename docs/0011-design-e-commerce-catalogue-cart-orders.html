@@ -116,74 +116,87 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-e-commerce-catalogue-cart-orders">Design E-Commerce: Catalogue, Cart &amp; Orders</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design E-Commerce: Catalogue, Cart &amp; Orders</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Browse/search a catalogue of 100M products from many sellers, product pages with price/stock by region, cart (guest + logged-in, merged on login), checkout with address/payment, order placement with inventory reservation, order tracking/cancellation/returns initiation. Sale events: 10x traffic spikes, flash deals on few SKUs. Out of scope: seller onboarding, logistics routing, recommendation ranking depth.</p>
+<p>Targets: catalogue/search p95 &lt; 200 ms, product page &lt; 300 ms, checkout correctness absolute — never oversell paid orders, never double-charge, order placement idempotent. Availability: browsing 99.99%, checkout 99.95% with graceful queueing during sales. Consistency: price/stock shown may be seconds stale; price/stock at payment must be exact and revalidated.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 100M DAU on sale day, 1B product-page views/day ≈ 11,600/s average, 100k/s peak. Orders: 20M/day normal, 100M on sale day ≈ 1,160/s average, 10,000/s peak checkout. Read:write ratio ~50:1 — catalogue is a caching/search problem; orders are a correctness problem.</p>
+<p>Catalogue storage: 100M products × ~2 KB structured data = 200 GB plus images (CDN/object storage, ~5 images × 200 KB × 100M = 100 TB). Search index with facets: several TB sharded. Price/stock updates: sellers update 10M SKUs/day; flash-sale stock decrements concentrate on few SKUs — one hot SKU selling 100k units in a minute = 1,700 decrements/s on one row, which serialises badly in a naive <code>UPDATE stock=stock-1</code>.</p>
+<p>Cart: 50M active carts × ~1 KB = 50 GB — Redis-sized. Orders: 20M/day × ~2 KB = 40 GB/day; years of orders = tens of TB, partitioned by time/customer, archived cold.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>GET /v1/search?q&amp;filters&amp;cursor
+GET /v1/products/{id}?region=IN -&gt; price, stock_status, delivery_estimate
+POST /v1/cart/items {sku, qty}; GET /v1/cart
+POST /v1/checkout {cart_id, address_id, payment_token, idempotency_key}
+ -&gt; 201 {order_id, status: confirmed|payment_pending}
+GET /v1/orders/{id}; POST /v1/orders/{id}/cancel</code></pre>
+<pre><code>products(id, seller_id, title, attributes JSONB, category_id, status)
+offers(sku, seller_id, price_minor, currency, region)   -- multiple sellers per product
+inventory(sku, warehouse_id, available, reserved)       -- source of truth, transactional
+carts(user_or_guest_id, items JSONB, updated_at)        -- Redis + DB persistence
+orders(id, user_id, status, total_minor, idempotency_key UNIQUE, created_at)
+order_items(order_id, sku, qty, unit_price_minor, seller_id, status)
+payments(order_id, provider_ref, status, amount_minor)</code></pre>
+<p>Money in integer minor units; order_items snapshot price/title at purchase (catalogue changes must not rewrite history).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Browse/search -&gt; CDN -&gt; catalogue/search (index + cache)
+Product page -&gt; cache -&gt; offer svc (price/stock, short TTL)
+Cart -&gt; cart svc (Redis, async persist)
+Checkout saga: validate -&gt; reserve stock -&gt; order -&gt; payment
+  -&gt; confirm allocation  |  failure -&gt; release stock / void pay
+Order events -&gt; Kafka -&gt; fulfilment, notifications, analytics</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Browse/search -&gt; CDN -&gt; catalogue/search service (index + cache) 
+Product page  -&gt; cache -&gt; product service; price/stock via offer service (short TTL)
+Cart          -&gt; cart service (Redis, persisted async)
+Checkout      -&gt; order service: validate -&gt; reserve inventory -&gt; create order
+              -&gt; payment provider -&gt; confirm/release reservation (saga)
+              -&gt; Kafka events: order_confirmed -&gt; fulfilment, notifications, analytics
+Inventory     -&gt; reservation service (sharded counters for hot SKUs)</code></pre>
+<p>Checkout is a saga, not a distributed transaction: reserve stock (TTL 10 min) → authorise payment → confirm order + convert reservation to allocation; any failure compensates (release stock, void payment). Each step idempotent; a reconciler fixes stuck sagas.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Inventory and overselling.</strong> Source of truth is transactional per SKU/warehouse. Normal SKUs: conditional update <code>UPDATE inventory SET available=available-:q WHERE sku=:s AND available&gt;=:q</code> — atomic, no oversell. Hot SKUs: pre-split stock into buckets (e.g. 64 counters) across nodes; checkout decrements a random bucket, rebalance when buckets skew; or queue flash-sale purchases through a per-SKU sequencer that admits exactly stock-many buyers. Displayed stock ("only 3 left") is cached/approximate; reservation is exact. Multi-warehouse: allocate nearest warehouse with stock, split shipments when needed, promise delivery date from allocation result.</p>
+<p><strong>Search and catalogue.</strong> Inverted index (OpenSearch-class) sharded by category/region, with facet aggregations, typo tolerance, and ranking by relevance × conversion × seller quality. Index updates stream from product DB via CDC; seconds of lag acceptable for title/attributes, but price/stock in search results are indicative — product page and checkout revalidate. Cache product pages at CDN with short TTL + purge on price change for hot items; personalised price (member discounts) bypasses shared cache or varies by segment key.</p>
+<p><strong>Cart.</strong> Redis hash per cart, TTL 30 days, persisted to DB async for logged-in users; guest cart merges on login (sum quantities capped by stock, keep latest price snapshot for display only). Cart stores sku+qty, never trusted price — checkout reprices everything and surfaces changes to the user before payment.</p>
+<p><strong>Payments and order states.</strong> Payment via provider token; 3-D Secure/OTP flows make payment asynchronous, so order states: created → payment_pending → confirmed / payment_failed → shipped → delivered / cancelled / returned. Webhooks from provider are source of truth for payment status, verified by signature, processed idempotently; never trust browser redirect alone. Refunds are new transactions linked to order, not edits.</p>
+<p><strong>Sale-day scaling.</strong> Pre-warm caches/indexes, autoscale stateless tiers, queue checkout admission (waiting room) when order rate exceeds safe downstream capacity — a fair queue beats cascading timeouts and double submissions. Read replicas and CDN absorb browsing; writes (orders/inventory) are the protected core with load shedding of non-essential features (recommendations, reviews) first.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Monolith + Postgres</td><td>&lt; ~1k orders/s, small catalogue</td><td>Sale spikes; team scale</td></tr>
+<tr><td>Microservices + saga (chosen)</td><td>Scale, independent deploy, flash sales</td><td>Operational and consistency complexity</td></tr>
+<tr><td>Managed commerce platform</td><td>Standard retail, speed</td><td>Custom flash-sale/marketplace rules, fees</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Search shard loss: replica serves, slight staleness. Payment provider down: orders queue in payment_pending, reservations extended briefly, users told honestly; failover provider for new attempts. Inventory service degradation: stop confirming orders rather than oversell — browsing continues. Region failure: catalogue reads from other regions; orders homed per region with replicated records; checkout may pause in affected region rather than risk split-brain stock.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Compute</td><td>EKS/ECS + ALB</td><td>GKE + Cloud LB</td><td>AKS + Front Door</td></tr>
+<tr><td>Catalogue/search</td><td>OpenSearch + ElastiCache</td><td>Agent Search (formerly Vertex AI Search)/Elastic on GKE</td><td>Azure AI Search</td></tr>
+<tr><td>Orders/inventory DB</td><td>Aurora PostgreSQL sharded</td><td>AlloyDB/Spanner</td><td>Azure SQL/Cosmos DB</td></tr>
+<tr><td>Cart/cache</td><td>ElastiCache Redis</td><td>Memorystore</td><td>Azure Managed Redis</td></tr>
+<tr><td>Events/media</td><td>MSK + S3/CloudFront</td><td>Pub/Sub + Cloud Storage/CDN</td><td>Event Hubs + Blob/Front Door</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Trusting cart price at checkout; not repricing.</li>
+<li><code>SELECT stock</code> then <code>UPDATE</code> race overselling hot SKUs.</li>
+<li>Double-charge on checkout retry (no idempotency key).</li>
+<li>Treating browser payment redirect as proof of payment.</li>
+<li>Search index as source of truth for price/stock.</li>
+<li>No reservation TTL: abandoned checkouts lock stock forever.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0010-design-a-social-news-feed.html'>&larr; Design a Social News Feed</a><a class='next' href='0012-design-hotel-booking-booking-com-like.html'>Design Hotel Booking (Booking.com-like) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Coupon/promotion engine?</strong> Rules evaluated at checkout server-side with usage counters reserved like inventory (global cap, per-user cap), discount snapshot on order.</p>
+<p><strong>Partial cancellation/returns?</strong> Order_items have own status; refund per item, restock on warehouse receipt/inspection, not on pickup promise.</p>
+<p><strong>Seller price wars / buy-box?</strong> Offers per seller; buy-box winner by price+delivery+seller rating computed async, cached; checkout binds to chosen offer.</p>
+<p><strong>Fraud checks?</strong> Risk scoring before payment capture (velocity, device, address mismatch); hold high-risk orders for review without blocking browsing.</p>
+<p><strong>Exactly-once order confirmation email?</strong> Outbox pattern: order event written in same DB transaction, relayed to Kafka; consumers dedupe by order_id.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/consistency split (15), capacity maths (15), catalogue/search caching (15), inventory reservation and hot SKU (25), checkout saga/payments idempotency (20), sale-day failure handling (10).</p>
+<p>Closing: "Browsing is a caching and search problem at 100k views a second; checkout is a correctness problem at 10k orders a second. I keep them separate: CDN and index for catalogue with indicative prices, exact repricing and atomic inventory reservation at checkout, a saga across reservation, payment and confirmation with idempotency keys throughout, and bucketed counters or a sequencer for flash-sale SKUs. If anything must fail on sale day, it is recommendations and then checkout admission queues — never oversold stock or double charges."</p></article><nav class='pager'><a href='0010-design-a-social-news-feed.html'>&larr; Design a Social News Feed</a><a class='next' href='0012-design-hotel-booking-booking-com-like.html'>Design Hotel Booking (Booking.com-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -116,74 +116,96 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-payments-ledger-double-entry">Design a Payments Ledger (Double-Entry)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Payments Ledger (Double-Entry)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Core ledger for a payments platform: accounts (user wallets, merchant, fees, tax, settlement), transfers between accounts, holds/authorisations, captures, refunds, payouts — every movement as balanced double-entry journal entries, immutable history, balances derivable and auditable, multi-currency, idempotent APIs, reconciliation with banks/payment processors. This is the system of record for money; correctness outranks latency and availability.</p>
+<p>Targets: no lost/duplicated postings, debits = credits always, balance queries p95 &lt; 100 ms, posting throughput 5,000 journal entries/s peak, audit reconstruction for any account at any past time.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 50M transactions/day; each transaction = 1 journal entry with 2–6 lines (legs). Entries: 50M/day ≈ 580/s average, 5,000/s peak. Lines: ~200M/day. Storage per line ~200 B with indexes → 40 GB/day, ~15 TB/year. Partition by time and account shard; hot recent months on fast storage, archive older with query access for audits.</p>
+<p>Balance reads: product surfaces check balance before payments — 100M reads/day. Derived balance by summing all lines per read is impossible for active accounts; maintain materialised balance per account updated in same transaction as posting, plus periodic verification by recomputation. Hot accounts: platform fee account receives a leg in most transactions → one row updated 5,000/s serialises. Solution: sharded sub-accounts for system accounts (fee_account_0..63, summed for reporting) or append-only balance deltas aggregated async for system accounts where real-time exact balance is not needed.</p>
+<p>Locking: transfer touches 2+ accounts; lock accounts in id order inside DB transaction to avoid deadlocks; contention only when same account in concurrent transfers (user wallet usually low, merchant/system accounts high — hence sharding).</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>POST /v1/transfers {idempotency_key, currency, legs:[{account, direction: debit|credit,
+                     amount_minor}], metadata:{order_id}} -&gt; {journal_id, status: posted}
+POST /v1/holds {account, amount, expires_at} -&gt; hold_id
+POST /v1/holds/{id}/capture {amount} / release
+GET /v1/accounts/{id}/balance -&gt; {available, held, currency, as_of}
+GET /v1/accounts/{id}/statement?from&amp;to&amp;cursor</code></pre>
+<pre><code>accounts(id, type, currency, status, allow_negative, shard_group)
+journal_entries(id, idempotency_key UNIQUE, ts, description, reversal_of, metadata)
+journal_lines(entry_id, account_id, direction, amount_minor, currency)
+balances(account_id, currency, balance_minor, version)  -- materialised, txn-updated
+holds(id, account_id, amount_minor, status, expires_at)</code></pre>
+<p>Amounts integer minor units; currency per line; entry must balance per currency (FX conversion uses explicit FX gain/loss and rate snapshot legs). Entries immutable: corrections are reversal entries referencing original.</p>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Payment services -&gt; ledger API (validate, idempotency) -&gt; posting engine
+  -&gt; DB transaction: insert entry+lines, update balances (ordered locks),
+     check available &gt;= 0 where required, outbox event
+  -&gt; events (Kafka via outbox) -&gt; notifications, risk, analytics, statements
+Reconciliation service: bank/processor files vs ledger settlement accounts
+Verification jobs: recompute balances from lines, trial balance debits=credits</code></pre>
+<p>Single strongly-consistent store (sharded by account with cross-shard transfer protocol if needed) — start with one primary cluster (Aurora/Spanner-class) because 5,000 entries/s is within a well-tuned relational primary; shard only when proven necessary, since cross-shard atomicity is where ledger bugs breed.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Payment services] --POST /transfers (idempotency key)--&gt; [Ledger API]
+                                                              |
+                                          validate: legs&gt;=2, debits=credits
+                                                              v
+                                                    [Posting engine]
+                                                              |
+                              one DB transaction: lock accounts in id order,
+                              check available = balance - holds, insert
+                              entry+lines, update balances, write outbox
+                                                              |
+              +----------------------+------------------------+
+              v                      v                        v
+     [Materialised balances]  [Outbox -&gt; Kafka events]  [Immutable journal]
+     [fee acct shards 0..63]   notifications/risk        corrections=reversals
+[Bank/processor files] -&gt; [Reconciliation] -&gt; breaks/suspense queue
+[Trial-balance job] ----&gt; proves sum(debits)=sum(credits) per currency</code></pre>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Posting invariants.</strong> Validate: legs ≥ 2, debits = credits per currency, accounts exist/active/currency match, amount &gt; 0, idempotency key unseen (return original result if seen with same payload; error if same key different payload). Available balance = balance − active holds; debit that would overdraw non-negative accounts rejected inside transaction after locking balance row. Version column on balances for optimistic checks in read paths.</p>
+<p><strong>Holds/captures/refunds.</strong> Hold reduces available, not balance; capture posts journal entry moving funds and closes hold (partial capture releases remainder); expiry releases automatically. Refund = new entry reversing original legs (possibly partial, to original source account even if closed → suspense account workflow). Chargeback = forced reversal entry + fee legs, account may go negative per policy with collections workflow.</p>
+<p><strong>Reconciliation.</strong> Settlement accounts mirror external reality: processor payouts, bank statements imported daily/intraday; match by reference/amount/date; breaks queued for ops with ageing alerts. Ledger is truth for internal balances; external accounts must reconcile to bank or something is wrong — unreconciled difference is a severity metric, not a rounding bucket. Suspense/clearing accounts hold unmatched items with mandatory clearance SLA.</p>
+<p><strong>Audit and reporting.</strong> Statement = lines for account ordered by entry ts/id with running balance (computed from opening balance + lines). Point-in-time balance: materialised snapshots daily + replay lines since snapshot. Trial balance job proves sum debits = sum credits globally and per currency. Access controls: posting API restricted to payment services, human access read-only with break-glass, all queries audit-logged.</p>
+<p><strong>Multi-currency/FX.</strong> Accounts single-currency; conversion transfer has 4 legs (debit INR user, credit INR FX account, debit USD FX account, credit USD recipient) with rate snapshot; FX accounts revalued periodically, gains/losses to P&amp;L account. Rounding: minor-unit rounding difference leg to rounding account — never silently drop paise/cents.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Relational double-entry (chosen)</td><td>Correctness, audit, moderate throughput</td><td>Hot accounts; sharding complexity later</td></tr>
+<tr><td>Balance column + transaction log (single-entry)</td><td>Simplicity</td><td>No self-checking invariant; audit pain</td></tr>
+<tr><td>Event-sourced only, balances derived</td><td>Full history purity</td><td>Balance read cost; snapshot machinery</td></tr>
+<tr><td>Vendor ledger (Modern Treasury/Formance)</td><td>Speed, compliance features</td><td>Cost, control, integration fit</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scale reads via replicas (statements, balance reads with staleness label where acceptable); writes scale by sharding accounts with two-phase posting for cross-shard transfers only when single primary saturates — measure first. DB failure: synchronous replica failover, posting pauses rather than risking divergence; idempotency keys make client retries safe after failover. Poison entry blocking verification: quarantine and alert; ledger never auto-edits history. Clock: entry ordering by DB sequence, timestamps for display; backdated entries only via explicit value-date field with policy.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ledger DB</td><td>Aurora PostgreSQL (Multi-AZ)</td><td>AlloyDB/Spanner</td><td>Azure SQL/Cosmos DB (strong)</td></tr>
+<tr><td>API compute</td><td>ECS/EKS</td><td>Cloud Run/GKE</td><td>Container Apps/AKS</td></tr>
+<tr><td>Events/outbox</td><td>MSK + SQS</td><td>Pub/Sub</td><td>Event Hubs/Service Bus</td></tr>
+<tr><td>Archive/audit</td><td>S3 Object Lock + Athena</td><td>Cloud Storage lock + BigQuery</td><td>Blob immutability + Synapse</td></tr>
+<tr><td>Keys/access</td><td>KMS + IAM</td><td>Cloud KMS + IAM</td><td>Key Vault + Entra ID</td></tr>
+</tbody></table></div>
+<p>Service check: the archive row relies on Amazon S3 Object Lock's WORM retention modes for audit copies (AWS docs, https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html); compliance mode cannot be shortened even by the account root user.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Floating-point money.</li>
+<li>Updating/deleting journal entries to "fix" mistakes.</li>
+<li>Balance check outside transaction (race overdraws).</li>
+<li>Hot system account row serialising all postings.</li>
+<li>Idempotency key without payload comparison.</li>
+<li>Suspense account as permanent dumping ground.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0026-design-video-streaming-youtube-netflix-like-vod.html'>&larr; Design Video Streaming (YouTube / Netflix-like VOD)</a><a class='next' href='0028-design-a-wallet-upi-style-instant-payments.html'>Design a Wallet / UPI-Style Instant Payments &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Negative balance policy by account type?</strong> User wallets no; merchant/settlement maybe within limits; system accounts yes; enforced per account flag in posting.</p>
+<p><strong>Interest/fees accrual?</strong> Scheduled accrual entries daily, capitalisation monthly; accrual accounts separate from principal.</p>
+<p><strong>Ledger for crypto assets?</strong> Same double-entry with asset units and precision per asset; custody reconciliation against on-chain balances.</p>
+<p><strong>High-throughput micropayments (100k/s)?</strong> Batch netting: aggregate micro-transfers off-ledger with periodic net settlement entries, accepting intraday exposure limits.</p>
+<p><strong>Regulatory reporting?</strong> Derived read models from journal; report definitions versioned; auditors get read replica + reconstruction tooling.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/invariants (25), throughput/hot-account maths (15), posting transaction design (25), holds/refunds/reconciliation (20), audit/multi-currency (10), failure stance (5).</p>
+<p>Closing: "Every movement is a balanced, immutable journal entry in integer minor units, posted in one transaction that locks accounts in order, checks available balance including holds, updates materialised balances and writes an outbox event. Corrections are reversals, system accounts are sharded to avoid hot rows, and reconciliation against banks with a trial-balance proof keeps the ledger honest. Throughput is modest; the design spends its complexity on never losing or duplicating money and being able to reconstruct any balance at any time."</p></article><nav class='pager'><a href='0026-design-video-streaming-youtube-netflix-like-vod.html'>&larr; Design Video Streaming (YouTube / Netflix-like VOD)</a><a class='next' href='0028-design-a-wallet-upi-style-instant-payments.html'>Design a Wallet / UPI-Style Instant Payments &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

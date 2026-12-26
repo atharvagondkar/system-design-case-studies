@@ -116,74 +116,79 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-distributed-message-queue-kafka-like">Design a Distributed Message Queue (Kafka-like)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Distributed Message Queue (Kafka-like)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
-<ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
-</ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
+<h2 id="requirements">Requirements</h2>
+<p>Publish/subscribe log: producers append messages to topics; consumers read in order per partition, at their own pace, with replay from any offset within retention. Consumer groups: each group gets every message, partitions split among group members. Durability: acknowledged messages survive broker loss. Throughput over per-message latency; ordering per key (same key → same partition → ordered). Out of scope: per-message routing/filtering, transactions across topics (mention exactly-once semantics), request-reply.</p>
+<p>Targets: produce p99 &lt; 50 ms with acks=all, consumer lag visible, retention 7 days default, no acknowledged data loss with single broker/AZ failure.</p>
+<h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
+<p>Assume 10M messages/s peak ingest, average 1 KB → 10 GB/s ingress. Replication factor 3 → 30 GB/s of disk writes cluster-wide. Retention 7 days: 10 GB/s × 604,800 s ≈ 6 PB logical, 18 PB with replication — before compression (batch compression typically 3–5x on text/JSON, bringing physical to ~4–6 PB). Consumers: fan-out to 5 groups average → egress up to 50 GB/s. These numbers demand sequential disk I/O, zero-copy reads, batching everywhere, and many brokers: at ~500 MB/s sustained write per broker (NVMe, replicated), ingest alone needs ~60 brokers; provision ~150 across 3 AZs for egress, rebuild headroom and failure.</p>
+<p>Partitions: parallelism unit. If a consumer instance processes 10k msg/s, a topic at 1M msg/s needs ≥100 partitions for one group to keep up. Cluster-wide maybe 200k partitions; per-broker partition count limits (metadata, file handles, leader election time) become a real constraint — thousands per broker is the practical ceiling, driving broker count as much as throughput.</p>
+<h2 id="api-and-data-model">API and data model</h2>
+<pre><code>Producer: send(topic, key, value, headers) -&gt; {partition, offset} (async, batched)
+Consumer: subscribe(group, topics); poll() -&gt; records; commit(offset per partition)
+Admin: create_topic(name, partitions, replication, retention); alter retention</code></pre>
+<pre><code>Topic -&gt; partitions (append-only logs); partition -&gt; segments (files, e.g. 1 GB)
+Record batch: base_offset, timestamp, producer_id, sequence, compressed records
+Offset index: sparse (offset -&gt; file position); time index: timestamp -&gt; offset
+__consumer_offsets: group -&gt; partition -&gt; committed offset (compacted topic)
+Metadata: controller quorum (KRaft/Raft) holds topic/partition/leader state</code></pre>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producers --batch, hash(key)--&gt; partition leaders (brokers)
+Leaders append segment log; followers fetch-replicate; ISR set
+acks=all -&gt; ack after ISR replication (min.insync.replicas=2)
+Consumers fetch + commit offsets; controller (Raft): elections
+Old segments -&gt; tiered object storage; brokers keep hot tail</code></pre>
+<h2 id="architecture">Architecture</h2>
+<pre><code>Producers --batch, partition by hash(key)--&gt; partition leaders (brokers)
+Leaders append to segment log; followers replicate (fetch); ISR tracks in-sync set
+acks=all: ack after ISR replication; min.insync.replicas=2
+Consumers fetch from leaders (or followers for rack-aware reads), commit offsets
+Controller: leader election, partition assignment, metadata via Raft quorum
+Tiered storage: old segments -&gt; object storage, brokers keep hot tail</code></pre>
+<p>The log is the design: append-only sequential writes, consumers read sequentially, page cache serves hot reads, <code>sendfile</code> zero-copy moves bytes disk→socket without user-space copies.</p>
+<h2 id="deep-dives">Deep dives</h2>
+<p><strong>Replication and durability.</strong> Leader appends, followers fetch and append; in-sync replicas (ISR) are those caught up within lag bound. <code>acks=all</code> + <code>min.insync.replicas=2</code> (RF=3) means acknowledged writes survive one broker loss and writes refuse rather than under-replicate silently when ISR shrinks — availability traded for durability, configurable per topic. Unclean leader election (promoting out-of-sync follower) risks acknowledged loss; disable by default. High watermark = min ISR offset; consumers only read up to it, so they never see messages that later vanish.</p>
+<p><strong>Producer semantics.</strong> Idempotent producer: producer_id + per-partition sequence numbers; broker dedupes retries, giving exactly-once append per partition session. Transactions: atomic writes across partitions/topics + offset commits (consume-transform-produce exactly-once) via transaction coordinator and markers; consumers read_committed skip aborted data. Cost: latency and complexity — offer it, default to at-least-once + idempotent consumers for most.</p>
+<p><strong>Consumer groups and rebalancing.</strong> Group coordinator assigns partitions to members; membership change triggers rebalance (stop-the-world in old protocol, cooperative/incremental in new — revoke only moved partitions). Static membership avoids rebalance on brief restarts. Committed offset semantics: commit after processing (at-least-once, duplicates on crash) vs before (at-most-once, loss) — default after, with idempotent sinks. Lag = log-end offset − committed; alert on lag growth rate, not absolute lag alone.</p>
+<p><strong>Retention and compaction.</strong> Time/size retention deletes whole segments. Log compaction keeps latest value per key forever (changelog/state topics): cleaner rewrites segments dropping superseded keys; tombstones (null value) delete keys after grace period. Tiered storage moves sealed segments to object storage, decoupling retention from broker disks — retention becomes cheap, broker disk sizes for throughput and hot window.</p>
+<p><strong>Hot partitions.</strong> Key skew (one celebrity/tenant key) overloads one partition: producer-side key salting for aggregate streams, more partitions (but repartitioning breaks key ordering continuity), or custom partitioner spreading hot keys while accepting ordering loss for those keys. Monitor per-partition throughput; a partition is a single-leader bottleneck by design.</p>
+<h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Log-based (Kafka-like, chosen)</td><td>Replay, high throughput, stream processing</td><td>Per-message ack/routing; small scale ops</td></tr>
+<tr><td>Queue (SQS/RabbitMQ)</td><td>Task distribution, per-message delete/DLQ</td><td>Replay, ordering at scale, consumer pace control</td></tr>
+<tr><td>Managed (MSK/Kinesis/Pub/Sub)</td><td>Ops offload</td><td>Cost, limits (shard/partition), lock-in</td></tr>
+<tr><td>DB outbox + polling</td><td>Low volume, transactional source</td><td>Throughput, latency, replay ergonomics</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Add brokers, reassign partitions (throttled replication to avoid saturating network). Broker death: leaders fail over to ISR followers in seconds; under-replicated partitions alert. AZ loss: RF=3 across AZs keeps ISR≥2 if min.insync=2 — writes continue. Disk full is the classic self-inflicted outage: retention enforcement, per-topic quotas, alerts at 70%. Controller quorum loss: metadata frozen, data path continues for existing leaders until elections needed.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Managed log</td><td>MSK / Kinesis</td><td>Pub/Sub / Managed Kafka</td><td>Event Hubs (Kafka API)</td></tr>
+<tr><td>Self-hosted</td><td>EKS/EC2 NVMe</td><td>GKE/Compute Engine</td><td>AKS/VMs</td></tr>
+<tr><td>Tiered storage</td><td>S3</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
+<tr><td>Schema registry</td><td>Glue Schema Registry</td><td>Pub/Sub schemas</td><td>Schema Registry</td></tr>
+<tr><td>Monitoring</td><td>CloudWatch + Prometheus</td><td>Cloud Monitoring</td><td>Azure Monitor</td></tr>
+</tbody></table></div>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>acks=1 or min.insync=1 silently losing acknowledged data on leader death.</li>
+<li>Too few partitions: consumer parallelism capped forever (increasing partitions breaks key ordering).</li>
+<li>Committing offsets before processing, then crashing.</li>
+<li>No compression/batching: 10x cost for same throughput.</li>
+<li>Treating it as a task queue with per-message deletes.</li>
+<li>Unbounded retention filling broker disks.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
-<h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0016-design-a-distributed-job-scheduler.html'>&larr; Design a Distributed Job Scheduler</a><a class='next' href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>Design Pub/Sub for Live Updates (Fan-out to Millions) &rarr;</a></nav>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Ordering across keys?</strong> Not provided; use one partition (throughput cap) or key design that co-locates what must be ordered.</p>
+<p><strong>Exactly-once end to end?</strong> Idempotent producer + transactions + read_committed + idempotent/external sink coordination; outside the log, the sink must participate or dedupe.</p>
+<p><strong>Schema evolution?</strong> Registry with compatibility checks (backward/forward), Avro/Protobuf; producers/consumers deploy independently.</p>
+<p><strong>Multi-region replication?</strong> Async mirroring (MirrorMaker-style) with offset translation; active-active same-topic writes conflict on ordering — prefer region-local topics + aggregation.</p>
+<p><strong>Consumer poison message?</strong> Skip after N failures to DLQ topic with original headers; partition must not stall forever on one record.</p>
+<h2 id="rubric-and-closing">Rubric and closing</h2>
+<p>Rubric: requirements/ordering scope (15), capacity incl. replication/retention maths (25), log/segment/zero-copy design (20), ISR durability semantics (20), consumer groups/offsets (10), failure/scaling (10).</p>
+<p>Closing: "Topics split into partitioned append-only logs; producers batch and partition by key, leaders append sequentially and replicate to followers, and acks=all with min.insync=2 means acknowledged messages survive a broker loss. Consumers pull at their own pace, commit offsets after processing, and replay from retention when they need to — that replay is what separates a log from a queue. Compression, page cache and zero-copy reads make 10 GB/s ingest feasible, tiered storage makes retention cheap, and idempotent producers plus transactions are available where exactly-once justifies their cost."</p></article><nav class='pager'><a href='0016-design-a-distributed-job-scheduler.html'>&larr; Design a Distributed Job Scheduler</a><a class='next' href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>Design Pub/Sub for Live Updates (Fan-out to Millions) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

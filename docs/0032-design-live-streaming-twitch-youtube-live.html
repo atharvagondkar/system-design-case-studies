@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-live-streaming-twitch-youtube-live">Design Live Streaming (Twitch / YouTube Live)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Live Streaming (Twitch / YouTube Live)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 32; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design ingest-to-playback for creators broadcasting live to many viewers, with chat, low delay for interactive streams, VOD replay, and moderation. Objective: p95 glass-to-glass delay under 8 seconds in standard mode and under 2 seconds in low-latency mode, rebuffering below 0.5% of watch time, 99.95% playback availability. Constraints: creators upload over unstable home uplinks; one viral stream can take 40% of concurrent viewers; copyrighted audio must be muted within minutes; egress dominates cost, so cache hit ratio is a first-class metric.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>One-way broadcast or interactive (auctions, gaming)? Assume both: two latency tiers, chosen per stream.</li>
+<li>Peak concurrency and creator count? Assume 2M concurrent viewers, 50k concurrent streams at peak, median stream only 12 viewers.</li>
+<li>Is chat in scope? Yes, but as a separate fan-out system; it must never block video.</li>
+<li>Recording retention? VOD kept 60 days for partners, 14 days otherwise; clips permanent.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Ingest: 50k streams x 6 Mbps source        = 300 Gbps aggregate ingest
+Renditions per stream: 1080p6 + 720p3 + 480p1.5 + 360p0.8 + audio0.128
+                                           = ~11.4 Mbps stored/served ladder
+Transcode output: 50k x 11.4 Mbps          = 570 Gbps into origin (mostly unwatched)
+Viewer egress: 2M viewers x 2.5 Mbps avg   = 5 Tbps at peak
+Segment size: 2 s segments, 720p at 3 Mbps = 750 KB per segment
+Chat: 2M viewers, 1% send/min              = ~333 msgs/s average, 50k/s on a viral channel
+Storage: 50k streams x 2 h x 11.4 Mbps / 8 = ~513 TB/day before VOD expiry</code></pre>
+<p>The median stream has 12 viewers, so transcoding every stream into five renditions immediately wastes roughly 70% of encode compute. Just-in-time transcoding for the long tail, full ladder only above 100 viewers, is the central cost decision.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/streams                 {title, latency_mode, category} -&gt; {stream_id, ingest_key, rtmp_url}
+POST /v1/streams/{id}/end
+GET  /v1/streams/{id}/playback   -&gt; {hls_url, dash_url, webrtc_url?, token, expires_at}
+POST /v1/streams/{id}/chat       {body, client_msg_id}  (idempotent)
+GET  /v1/channels/{id}/vod?cursor=</code></pre>
+<pre><code>streams(stream_id, creator_id, state, latency_mode, started_at, region, viewer_peak)
+renditions(stream_id, quality, bitrate_kbps, codec, segment_prefix)
+segments(stream_id, quality, seq, pts_ms, s3_key, duration_ms)  -- manifest source
+chat_messages(stream_id, seq, user_id, body, ts, moderation_state)</code></pre>
+<p>Segment sequence numbers, not wall-clock, order playback; presentation timestamps align audio/video renditions for ABR switching.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Creator --RTMP/SRT/WebRTC--&gt; regional ingest (key check, probe)
+  -&gt; source segments -&gt; object storage
+  -&gt; transcoder pool (JIT ladder; full ladder if popular)
+  -&gt; packager: HLS/DASH, 2s CMAF (LL mode: 200ms parts)
+  -&gt; multi-CDN -&gt; viewers        chat: WS gateways (separate)
+Audio fingerprint -&gt; mute VOD ranges; takedown -&gt; slate in 1 segment</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Creator pushes RTMP/SRT/WebRTC to a regional ingest edge; SRT preferred for lossy uplinks because it retransmits within a latency budget. Ingest validates the stream key, probes codecs, and writes source segments to object storage while a transcoder pool (GPU NVENC) produces the ladder for popular streams; small streams get source-plus-360p and on-demand renditions when a viewer requests a quality that does not exist yet, with the first viewer waiting one segment.</p>
+<p>A packager emits HLS/DASH manifests referencing 2-second CMAF segments; low-latency mode uses partial segments (200 ms parts) and blocking playlist reload. Manifests are generated from the segments table by a stateless service behind CDN with 1-second TTL; segments themselves are immutable and cached for the VOD lifetime. Multi-CDN steering by measured throughput per ASN/region protects against one CDN's regional failure during a final.</p>
+<p>Chat runs on WebSocket gateways sharded by stream_id; messages go through a per-stream sequencer, automated filters (rate limit, banned terms, link policy), then fan-out via pub/sub. A 500k-viewer channel cannot deliver every message to every viewer usefully, so slow-mode, sampled display, and per-viewer rate caps are product features, not afterthoughts. Viewer counts are approximate, computed from CDN logs and heartbeat sampling, never exact counters on the hot path.</p>
+<p>Moderation: audio fingerprinting on a 30-second sliding window mutes VOD ranges; live takedown is a stream-state flip that makes the packager serve a slate within one segment.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>HLS/DASH over CDN (recommended)</td><td>Mass audiences, cost per viewer-hour matters</td><td>Sub-second interaction required</td></tr>
+<tr><td>WebRTC SFU for everyone</td><td>Auctions, co-hosting, &lt;1 s delay</td><td>Egress cost: SFU media is not CDN-cacheable; 2M viewers is prohibitive</td></tr>
+<tr><td>Peer-to-peer assisted delivery</td><td>Bandwidth cost crisis, desktop-heavy audience</td><td>NAT failures, rights-holder objections, unpredictable quality</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<p>Hybrid is the answer: WebRTC for hosts/guests and low-latency small rooms, HLS for the mass audience, same ingest.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Hot stream: pre-warm CDN caches when viewer growth exceeds 10k/min, pin segments at mid-tier caches, and shed chat before video. Ingest region failure: creators reconnect to a backup ingest URL with the same key; segments already stored remain playable, manifest shows a discontinuity tag. Transcoder saturation: degrade ladder (drop 1080p) before delaying segments; delay destroys liveness for everyone, resolution only for some. Thundering herd at stream start: signed playback tokens issued by a cached endpoint, manifest TTL jitter.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ingest/transcode</td><td>IVS or MediaLive + EC2 GPU</td><td>Livestream API / GKE GPU</td><td>Partner encoder / AKS GPU (Azure Media Services retired 2024)</td></tr>
+<tr><td>Storage/CDN</td><td>S3 + CloudFront</td><td>GCS + Cloud CDN</td><td>Blob + Front Door</td></tr>
+<tr><td>Chat</td><td>API Gateway WebSocket / ECS</td><td>GKE + Pub/Sub</td><td>SignalR / AKS</td></tr>
+<tr><td>Fingerprinting</td><td>Custom fingerprinting on ECS/EKS</td><td>custom on Dataflow</td><td>custom on AKS</td></tr>
+</tbody></table></div>
+<p>Managed IVS-style ingest wins until transcode customisation or egress pricing at 5 Tbps forces self-managed packagers.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Transcoding the full ladder for 12-viewer streams; compute bill with no viewers.</li>
+<li>Exact viewer counters and per-viewer state in the playback path.</li>
+<li>Treating chat fan-out as trivial because average rate is low; one channel is the load.</li>
+<li>6-second segments with a "low latency" claim; segment duration sets the floor.</li>
+<li>No discontinuity handling on creator reconnect, so players stall on timestamp gaps.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>A stream jumps from 1k to 800k viewers in 3 minutes. What breaks?</strong> CDN cache fill and manifest origin first. Mitigate with request collapsing at mid-tier, pre-warming triggered by growth rate, and serving stale manifests for 2 seconds rather than erroring.</p>
+<p><strong>How do you cut egress cost 30%?</strong> Raise cache hit ratio (longer segment reuse, fewer renditions), AV1 for top streams where decode support exists (30-40% bitrate saving), and cap default quality on mobile data. Measure cost per viewer-hour by rendition.</p>
+<p><strong>Creator's uplink drops to 1 Mbps mid-stream.</strong> Ingest accepts, transcodes down, player ABR drops to 360p; show "source unstable" to creator with bitrate graph. Never buffer-ingest to catch up; liveness beats completeness, gaps become VOD discontinuities.</p>
+<p><strong>Chat raid with 20k bot accounts.</strong> Account-age and follower-only modes, per-IP/ASN rate limits, shadow-drop filtered messages so bots get no signal, human mods get a bulk-action queue.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Capacity maths with ladder/egress numbers 25; ingest-transcode-CDN architecture 25; latency tier trade-offs 15; chat and moderation separation 15; failure and hot-stream handling 10; cost awareness 10.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0031-design-collaborative-document-editing-google-docs-like.html'>&larr; Design Collaborative Document Editing (Google Docs-like)</a><a class='next' href='0033-design-a-recommendation-system-for-you-feed.html'>Design a Recommendation System (For-You Feed) &rarr;</a></nav>
+<p>"Ingest regionally over SRT, transcode just-in-time so the 12-viewer median stream does not burn a five-rendition ladder, package 2-second CMAF segments to multi-CDN HLS, and reserve WebRTC for hosts and genuinely interactive rooms. At a hypothetical 2M concurrent viewers that is 5 Tbps of egress, so cache hit ratio and AV1 on top streams are where the money is. Chat is a separate sharded fan-out that can degrade without touching video. The design flips only if sub-second delay becomes the default product, at which point egress cost, not engineering, is the argument to have."</p></article><nav class='pager'><a href='0031-design-collaborative-document-editing-google-docs-like.html'>&larr; Design Collaborative Document Editing (Google Docs-like)</a><a class='next' href='0033-design-a-recommendation-system-for-you-feed.html'>Design a Recommendation System (For-You Feed) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

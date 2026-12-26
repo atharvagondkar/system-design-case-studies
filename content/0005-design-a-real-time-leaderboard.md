@@ -5,83 +5,119 @@ order: 5
 ---
 # Design a Real-Time Leaderboard
 
-> Lens: none (Core)
+> Hypothetical teaching numbers throughout.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Show top 100 players globally and per region/friend group, plus "your rank" and neighbours (±5) for any player, updated within ~1 second of a score change. Scores only increase within a season (points/XP); seasons reset monthly with archived final standings. Ties need a deterministic rule — earlier achievement ranks higher.
 
-## Prompt
+Non-functional: rank lookup p99 < 50 ms, top-100 reads p99 < 20 ms (cacheable), score ingestion must not lose updates during a tournament final spike. Exact rank for every player is required — approximate rank ("top 3%") is a different, easier product; I will note where approximation becomes necessary.
 
-You are the system design lead facing this situation: **Design a Real-Time Leaderboard**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 50M players per season, 5M daily active, each generating 20 score events/day: 100M updates/day ≈ 1,160/s average, ~10,000/s peak, and a tournament final might spike to 100,000/s for minutes. Reads: 20M leaderboard views/day ≈ 230/s average, 5,000/s peak — but top-100 is identical for everyone, so it is served from cache and origin read load is mostly "my rank" lookups.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Storage per board: 50M members × (member id 8 B + score 8 B + overhead). In a Redis sorted set, real overhead is ~100–150 B/member once dict and skiplist pointers count: 50M × 130 B ≈ 6.5 GB for one global board. Regional boards (say 10) and friend boards multiply this; friend boards cannot be materialised per user (50M boards), so they are computed at read time from friends' scores.
 
-## Structure
+The maths says one Redis sorted set can hold the global board, but a single node at 100k writes/s plus rank queries is hot; shard by player id for writes, or accept one well-provisioned primary with replicas for reads since 10k writes/s is well within Redis capacity (~100k+ simple ops/s).
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```http
+POST /v1/scores        {player_id, delta, event_id, season_id} -> {score, rank}
+GET  /v1/leaderboard?scope=global|region:IN&limit=100
+GET  /v1/leaderboard/me?scope=global -> {rank, score, neighbours:[...]}
+GET  /v1/leaderboard/friends -> ranked friends (computed on read)
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Redis ZSET  board:{season}:{scope}   member=player_id, score=points (tie-break encoded)
+Redis HASH  player:{id}              display name, avatar, region
+Postgres    score_events(event_id PK, player_id, delta, ts)  -- durable log, dedupe
+            seasons(id, starts_at, ends_at, status)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Tie-breaking inside a sorted set: members with equal score sort lexicographically, which is arbitrary. Encode score as `points * 10^7 + (10^7 - seconds_into_season / 100)`-style composite so earlier achievement wins — check float64 precision: integers up to 2^53 are exact, so points up to ~10^8 with 7 tie-break digits is safe.
 
-## Alternate solutions
+## Diagram
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+```text
+Game servers -> Kafka (by player) -> score writer (dedupe event_id)
+  -> Postgres event log -> Redis sorted sets (ZINCRBY)
+Client -> API --+-- top-100 from cache (1s TTL)
+                +-- my rank: ZREVRANK + neighbours
+                +-- friends: pipelined ZSCORE, sort in API
+Season end -> snapshot job -> object-storage archive -> new boards
+```
 
-## Scaling
+## Architecture
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+```text
+Game servers --score events--> Kafka (partitioned by player_id)
+   --> score writer (dedupe by event_id) --> Postgres event log
+                                          --> Redis ZINCRBY board keys
+Client --> API --> top-100: CDN/Redis cache (1s TTL)
+               --> my rank: ZREVRANK + ZRANGE neighbours
+               --> friends: fetch friends' scores (pipeline ZSCORE), sort in API
+Season end --> snapshot job --> archive to object storage --> new empty boards
+```
+
+Kafka partitioning by player keeps one player's events ordered; the writer is idempotent because `event_id` is the Postgres primary key and Redis increments only after a successful insert — replaying the topic rebuilds Redis exactly, which is also the disaster-recovery story.
+
+## Deep dives
+
+**Why sorted sets.** `ZINCRBY` update O(log N), `ZREVRANK` exact rank O(log N), `ZREVRANGE 0 99` top-100 — all three core operations are native. The alternative, SQL `ORDER BY score DESC LIMIT 100` with an index, serves top-100 well but "my rank" needs `COUNT(*) WHERE score > mine`, an index scan over potentially millions of rows per request.
+
+**Sharding beyond one node.** If players reached 500M, one ZSET is ~65 GB and write-hot. Shard by player hash into S sorted sets: updates stay O(log N/S), but global top-100 requires merging S top-100s (fine, cached), and exact global rank requires summing `ZCOUNT score > mine` across all shards — S queries per rank lookup, parallelisable, ~ms each.
+
+**Read scaling and freshness.** Top-100 changes constantly but nobody can tell if it is 1 second stale: cache with 1 s TTL plus request coalescing, cutting origin reads to ~1/s per scope. "My rank" is personal, uncacheable at CDN, but a 1–2 s Redis-side cache per player absorbs refresh spam.
+
+**Season rollover.** Freeze writes at season end (events carry `season_id`; late events for a closed season are rejected or credited to the new season per product rule — decide explicitly), snapshot boards, award prizes from the snapshot (never from live mutable state), then start empty boards. Keep last season's board read-only for a week so players can view final rank.
+
+**Cheating and corrections.** Score events are signed by game servers; the writer validates delta bounds (a single event cannot add more than the game's maximum). Admin adjustments are compensating events in the log, not silent Redis edits, so replay stays truthful. Banned players are removed from boards (`ZREM`) and their events flagged; ranks below shift up automatically.
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Redis sorted sets | Exact rank, real-time, ≤ ~100M members/board | Memory cost; persistence is replay-based |
+| Postgres + index | Small boards, top-k only | Arbitrary rank queries at scale |
+| Approximate (histogram/quantiles) | Billions of players, "top x%" suffices | No exact rank or neighbours |
+
+## Scaling and failure handling
+
+10x writes (100k/s sustained): shard boards by player hash; writers scale with Kafka partitions. Redis primary failure: promote replica (seconds of possibly lost increments, recovered by replaying Kafka from last offset — dedupe makes replay safe). Kafka lag during a final: scores appear late but never wrong; surface lag metric and shed friend-board computation first.
 
 ## Deployment — AWS / Google Cloud / Azure
 
 | Layer | AWS | Google Cloud | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
-
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+| Event stream | MSK/Kinesis | Pub/Sub | Event Hubs |
+| Sorted sets | ElastiCache Redis | Memorystore Redis | Azure Managed Redis |
+| Event log | Aurora PostgreSQL | Cloud SQL/AlloyDB | Azure SQL |
+| API + cache | ECS + CloudFront | Cloud Run + Cloud CDN | Container Apps + Front Door |
+| Archive | S3 | Cloud Storage | Blob Storage |
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- SQL `COUNT WHERE score > mine` per rank lookup.
+- No tie-break rule, so equal scores order by player id and users notice.
+- Incrementing Redis without a durable, deduped event log — a crash loses scores permanently.
+- Materialising per-user friend boards.
+- Awarding prizes from live state while late events still arrive.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Rank among friends only?** Fetch friend ids (≤ ~500), pipeline `ZSCORE` for each, sort in the API — sub-ms in Redis, no extra storage.
 
-## Rubric
+**Percentile ("top 2%")?** `ZREVRANK / ZCARD`; cheap and often what the UI actually needs for mid-ranked players.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Multiple score types (weekly, all-time, per-mode)?** One sorted set per board; writes fan out to each (3–5 ZINCRBYs per event, still fine at 10k/s). Beyond ~20 boards, derive secondary boards from the event log in batch.
 
-## 60-90 second closing
+**Memory cost concern at 50M members?** ~6.5 GB per board in Redis; prune inactive players (no event in 30 days) to a cold store and re-add on return — their rank is recomputed from stored score.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Rubric and closing
+
+Rubric: requirements incl. tie-breaks/seasons (15), capacity and memory maths (20), sorted-set operations mapping (25), sharding and exact-rank cost (15), durability/replay and anti-cheat (15), caching/freshness (10).
+
+Closing: "The hard operation is not top-100, it is exact rank for any of 50M players, so the core is a Redis sorted set per board — ZINCRBY for updates, ZREVRANK for rank, both O(log N) — fed by a deduped, durable event log in Postgres via Kafka so Redis can always be rebuilt by replay. Tie-breaks are encoded into the score, top-100 is cached for one second, friend boards are computed on read, and seasons snapshot before prizes are awarded.

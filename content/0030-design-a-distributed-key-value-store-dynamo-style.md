@@ -5,83 +5,129 @@ order: 30
 ---
 # Design a Distributed Key-Value Store (Dynamo-style)
 
-> Lens: none (Core)
+> All scale figures are hypothetical teaching numbers.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Requirements
 
+Highly available key-value store for shopping-cart/session/catalogue-class workloads: get/put/delete by key, tunable consistency per request, always-writable during network partitions and node failures (AP in CAP terms), incremental scale-out, no single point of failure. Values up to ~1 MB. Out of scope: secondary indexes/transactions (mention limits), strong consistency as default.
 
-## Prompt
+Targets: p99 read/write < 50 ms intra-region, availability 99.99%+ for writes, durability via replication across AZs, predictable behaviour under failure over perfect consistency.
 
-You are the system design lead facing this situation: **Design a Distributed Key-Value Store (Dynamo-style)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Capacity estimation, step by step
 
-## Clarifying questions to ask first
+Assume 10B keys, average value 1 KB → 10 TB logical; replication factor N=3 → 30 TB physical, plus version metadata/tombstones/compaction headroom ×1.5 → ~45 TB. Nodes with 4 TB NVMe usable → ~12 nodes minimum for storage; throughput drives more: 2M ops/s peak (70% reads), node handling ~50k ops/s with quorum coordination → 40+ nodes. Provision ~60 nodes across 3 AZs: 45 TB / 60 = 0.75 TB and 2M / 60 ≈ 33k ops/s per node, leaving headroom below the hypothetical 50k ops/s node limit.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+Quorum maths: N=3, write quorum W=2, read quorum R=2 → R+W>N, a strict-quorum read intersects the write quorum and sees the latest acknowledged write, absent concurrent versions or sloppy-quorum writes. Latency is set by the second-fastest of 3 responses (p99 of 2-of-3 beats waiting for 3-of-3). Sloppy quorum + hinted handoff during failures keeps writes available when a replica is down (write to next healthy node with hint to deliver later).
 
-## Structure
+Vector clock metadata per key small (few entries); sibling versions from concurrent writes stored until reconciled — application or last-writer-wins policy decides.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and data model
 
-## Model solution outline
+```text
+PUT key value {context: vector_clock, W} -> ok / siblings conflict info
+GET key {R} -> value(s) + context; DELETE key (tombstone)
+Client library: coordinator selection, quorum, retries, sibling reconciliation hooks
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+Partitioning: consistent hashing ring, virtual nodes (vnodes) per physical node
+Replication: key -> preference list of N nodes on ring (AZ-aware placement)
+Storage engine per node: LSM tree (memtable + SSTables, Bloom filters, compaction)
+Versioning: vector clocks; tombstones with grace period before purge
+Membership: gossip protocol, failure detection (phi accrual), Merkle-tree anti-entropy
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+```text
+Client -> coordinator node (any node / client-side routing to preference list)
+Write: coordinator -> N replicas in parallel; ack after W replicas persist (fsynced WAL + memtable; memtable alone is RAM)
+Read: coordinator -> R replicas; return newest by vector clock; read repair stale
+Background: hinted handoff delivery, anti-entropy (Merkle trees), compaction, rebalancing
+Ring membership via gossip; vnode tokens balance load and speed recovery
+```
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+LSM storage suits write-heavy quorum replication: sequential WAL + memtable flush, Bloom filters avoid disk reads for absent keys, compaction merges SSTables dropping tombstones/superseded versions after grace.
 
-## Scaling
+## Deep dives
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+**Consistent hashing and vnodes.** Key hashed to ring position; next N distinct physical nodes (skipping same-AZ duplicates) hold replicas. Vnodes (tens of tokens/node; Apache Cassandra's current `num_tokens` default is 16, legacy clusters used 256) smooth load imbalance and let a joining node take small slices from many nodes, parallelising rebalance. Adding capacity = add nodes, ring rebalances incrementally, no downtime, no rehash-everything.
+
+**Quorum and consistency tuning.** R=W=1: fastest, stale reads, write conflicts likely. R+W>N: read-your-acknowledged-write absent concurrency. W=N: durable writes, unavailable if any replica down. Per-operation choice lets cart writes favour availability (merge siblings: union of items) while payment-adjacent reads use stronger settings. Sloppy quorum sacrifices strict guarantee during failures for availability — state exactly when (only when preference-list nodes unreachable).
+
+**Conflicts and reconciliation.** Concurrent writes create siblings (vector clocks incomparable). Application merge functions: cart union, counter increments as commutative ops, or LWW with timestamps (clock skew can silently drop writes — acceptable only where loss is tolerable). Read repair and anti-entropy converge replicas; sibling explosion monitored as application bug signal. Delete = tombstone version; purge only after all replicas acknowledge + grace period, else deleted keys resurrect from a stale replica rejoining.
+
+**Failure detection and recovery.** Gossip membership with phi-accrual suspicion; temporary failure → hinted handoff (coordinator stores hint, delivers on return; hints expire). Permanent loss → replica repair streams ranges from surviving replicas, throttled. Merkle trees per token range compare replica state efficiently to find divergent keys without full scans.
+
+**Hot partitions and skew.** Celebrity key / hot tenant overloads its replicas: client-side caching, key splitting for counters, adaptive replication (extra copies of hot keys served for reads). Partition size variance from value-size skew handled by vnode load metrics and token movement.
+
+## Diagram
+
+```text
+ Client --> coordinator (any node)
+                | hash(key) -> ring position
+                v
+        preference list N=3 (AZ-aware, vnodes)
+        /             |              \
+ [Replica AZ-1] [Replica AZ-2] [Replica AZ-3]
+  WAL+memtable   WAL+memtable   WAL+memtable
+  SSTables       SSTables       SSTables
+ Write ack at W=2; read R=2, newest vector clock,
+ then read-repair stale replicas.
+ Down replica: sloppy quorum -> hinted handoff on return
+ Background: gossip, Merkle anti-entropy, compaction
+ Siblings -> app merge (cart union) or LWW if loss is OK
+```
+
+## Alternates and trade-offs
+
+| Approach | Wins when | Loses when |
+| --- | --- | --- |
+| Dynamo-style AP (chosen) | Always-writable, scale-out, partition tolerance | Conflicts/siblings; no transactions/indexes |
+| CP store (Spanner/Cockroach/etcd-class) | Strong consistency, SQL/transactions | Write availability under partition, latency |
+| Single-primary DB + replicas | Simplicity, queries | Write scaling, failover windows |
+| Managed DynamoDB/Cassandra | Ops offload, proven | Cost model, tuning limits, lock-in |
+
+Decision rule: if the business can merge concurrent versions (carts, sessions, catalogues), AP wins; if it cannot (balances, inventory), choose CP and pay availability/latency.
+
+## Scaling and failure handling
+
+Node join/leave: token ranges stream, quorum operations continue. AZ loss: N=3 across AZs, W=2/R=2 still satisfiable in surviving AZs. Network partition: both sides accept writes (sloppy quorum), siblings reconciled after heal — availability chosen explicitly. Disk failure: replica rebuilt from peers; WAL + synchronous quorum ack bounds loss. Compaction debt: monitor pending bytes; throttle writes before read latency collapses.
 
 ## Deployment — AWS / Google Cloud / Azure
 
-| Layer | AWS | Google Cloud | Azure |
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Managed equivalent | DynamoDB (not the Dynamo paper system; eventual/strong reads, no exposed vector clocks) | Bigtable / Firestore (stronger consistency; not AP equivalents) | Cosmos DB (five tunable consistency levels) |
+| Self-hosted | EC2 NVMe + Cassandra/Scylla | Compute Engine + Cassandra | VMs + Cassandra |
+| Backup | S3 snapshots | Cloud Storage | Blob Storage |
+| Monitoring | CloudWatch + Prometheus | Cloud Monitoring | Azure Monitor |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Sources (verify current docs): Apache Cassandra configuration https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory ; AWS DynamoDB consistency https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CostOptimization_TableUsagePatterns.html ; Microsoft Cosmos DB consistency levels https://learn.microsoft.com/mt-mt/azure/cosmos-db/consistency-levels .
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- LWW everywhere by default; silent lost updates under clock skew.
+- Tombstones purged too early; deleted data resurrects.
+- N=3 all in one AZ (replication theatre).
+- No sibling handling in application; conflicts become errors/loss.
+- Ring without vnodes: brutal rebalance and hot nodes.
+- Treating AP store as transactional database.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Secondary index / query by attribute?** Materialised views/index tables maintained async (eventual), or choose a CP/SQL store; scatter-gather queries do not scale.
 
-## Rubric
+**Multi-region active-active?** Replication across regions async with vector clocks; conflict rate rises with latency; region-local quorum + cross-region anti-entropy.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+**Read latency optimisation?** R=1 with read repair, client-side coordinator near replicas, hedged requests, Bloom filters + block cache tuning.
 
-## 60-90 second closing
+**Backup/restore point-in-time?** Snapshots per node coordinated by token range + WAL archive; restore is a rebuild, test it.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+**When to choose CP instead?** Money, inventory, uniqueness constraints — anywhere merge is impossible or regulated.
+
+## Rubric and closing
+
+Rubric: requirements/AP stance (20), capacity/quorum maths (20), hashing/vnodes/replication placement (20), conflicts/tombstones/repair (25), failure/partition behaviour (10), alternates judgement (5).
+
+Closing: "Consistent hashing with virtual nodes spreads ten billion keys across the fleet; each key lives on three AZ-separated replicas, writes ack at W=2 and reads at R=2 so acknowledged writes are visible, and sloppy quorum with hinted handoff keeps the store writable through node and AZ failures. Vector clocks expose concurrent versions as siblings for the application to merge — carts union, counters commute — while tombstones, read repair and Merkle anti-entropy converge replicas. It trades strict consistency for always-on writes, and I would only pay that trade where merge semantics exist."

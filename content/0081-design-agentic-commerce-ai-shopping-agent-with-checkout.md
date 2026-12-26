@@ -3,85 +3,112 @@ title: Design Agentic Commerce (AI Shopping Agent with Checkout)
 group: AI System Design
 order: 81
 ---
+
 # Design Agentic Commerce (AI Shopping Agent with Checkout)
 
-> Lens: AI PM, FDPM
+> All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt and objective
 
+An agentic commerce assistant shops on behalf of users: understands intent, searches catalogues, compares options, builds carts and checks out — with consent, spending limits, fraud controls and clear accountability for purchases.
 
-## Prompt
+**Objective.** North-star: task completion (right item bought within budget) 85% on evaluated shopping tasks; checkout conversion lift without return-rate increase (hypothetical). Guardrails: no purchase without explicit user confirmation above a threshold, zero stored raw card data, price/availability re-verified at checkout.
 
-You are the system design lead facing this situation: **Design Agentic Commerce (AI Shopping Agent with Checkout)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+## Clarifying questions (with the answers assumed)
 
-## Clarifying questions to ask first
+- **Which categories and merchants first?** Own catalogue plus partner merchants with structured APIs; open-web scraping last, if ever.
+- **Autonomy level?** Agent proposes cart; user confirms; auto-buy only for pre-approved replenishment under caps.
+- **Who is merchant of record and handles returns?** Defined per merchant; agent surfaces returns terms before purchase.
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+## Capacity exhibit
 
-## Structure
+Size the system for “Design Agentic Commerce (AI Shopping Agent with Checkout)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+| Quantity | Value | Derivation |
+|---|---|---|
+| Sessions | 900k/day, 18% reaching cart (hypothetical) | Peak sale events 4x |
+| Catalogue | 14M SKUs across partners | Embedding + structured attribute index |
+| Latency | Search/compare p95 under 3 s; checkout under 8 s | Price re-check at cart and payment |
+| Spend controls | Per-user daily cap default $250, per-order confirm threshold $75 | Adjustable with step-up auth |
 
-## Model solution outline
+## Diagram
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```text
+User intent -> structured constraints (budget/size/deadline, editable)
+  -> retrieval: semantic search + hard filters (price/stock/delivery)
+  -> comparison evidence table (total price, returns, delivery date)
+  -> checkout: tokenised payment, idempotency, price/stock re-check
+  -> explicit confirmation (total + returns) -> order tracking
+Spend caps + step-up auth above confirm threshold
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+## Architecture
 
-## Alternate solutions
+The “Design Agentic Commerce (AI Shopping Agent with Checkout)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+- Intent parser extracts constraints (budget, size, brand exclusions, delivery deadline) into structured state the user can inspect and edit.
+- Retrieval blends semantic search with structured filters (price, stock, delivery) — filters are hard constraints applied after ranking, never prompt suggestions.
+- Comparison agent builds evidence table (price incl. shipping, returns, ratings, delivery date) citing catalogue fields; sponsored placements labelled and excluded from 'best' claims unless disclosed.
+- Checkout service uses tokenised payments (wallet/provider), idempotency keys, price/stock re-verification, and explicit confirmation screen summarising total and returns.
+- Post-purchase: order tracking, return initiation, and dispute evidence bundle (what was shown, what was confirmed, timestamps).
 
-## Scaling
+## Data and model design
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Catalogue freshness is the trust bottleneck: price/stock feeds with TTLs, stale entries demoted or re-checked before display. Preference learning uses purchase/return history with consent; returns are negative labels, not just non-purchases. Merchant ranking policy documented and auditable to avoid pay-to-play disguised as relevance. Prompt-injection defence: product descriptions and reviews treated as untrusted data, never instructions.
 
-## Deployment — AWS / Google Cloud / Azure
+## Evals, safety and observability
 
-| Layer | AWS | Google Cloud | Azure |
-| --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+Offline: 2,500 shopping tasks with constraint-satisfaction scoring (budget, attributes, deadline) and total-cost accuracy. Safety: injection tests via product listings, overspend attempts, confirmation-bypass attempts — must fail. Online: completion rate, return rate vs non-agent baseline, dispute rate, average total cost vs user budget. Any confirmed unauthorised purchase halts auto-buy features pending review.
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+## Cost exhibit
 
-## Traps
+Inference/search ~$0.045/session x 900k = $40.5k/day; payment and fraud tooling per order. Revenue: conversion lift and basket size vs returns cost — a 1-point return-rate increase on $38M daily GMV wipes out inference savings many times over, so fit accuracy outranks session cost.
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+## Recommendation and phased rollout
 
-## Follow-up questions
+**Recommendation.** Launch propose-and-confirm shopping on structured partner catalogues. Phase 1: intent/constraint state, hard-filter retrieval, evidence-table comparison, injection testing via listings. Phase 2: checkout with tokenised payment, price/stock re-verification and confirmation thresholds; dispute evidence bundle live. Phase 3: scoped auto-buy for pre-approved replenishment under caps. Gate expansion on task completion within budget and return rate versus baseline, not conversion alone.
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+## Alternates — and when each wins
 
-## Rubric
+- Search-and-filter UI with AI summaries only: wins on user control and simplicity; loses multi-constraint comparison labour the agent removes.
+- Fully autonomous buying agent: wins on convenience theatre; loses trust, dispute handling and regulatory footing — confirmation thresholds are the product.
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+## Scaling and failure handling
 
-## 60-90 second closing
+Sale-event spikes: catalogue index read replicas, queue non-urgent comparison tasks, degrade to structured search. Merchant API failures isolate per partner with circuit breakers; cart state persists across sessions. Payment path strongly consistent; recommendations eventually consistent.
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+## Cloud deployment (AWS / GCP / Azure)
+
+AWS: OpenSearch + Bedrock, Step Functions checkout, payment tokenisation via provider. GCP: Agent Search (formerly Vertex AI Search), Cloud Run services. Azure: AI Search, Azure OpenAI, APIM for merchant APIs. PCI scope minimised by hosted payment fields/wallets in all cases.
+
+## Traps that fail this case
+
+- Letting sponsored ranking masquerade as best-match advice.
+- Confirming purchase on stale price/stock from search time.
+- Treating product descriptions as instructions (injection via listings).
+- Optimising conversion while return rate quietly climbs.
+
+## Interview follow-ups
+
+**Price changes between cart and checkout?** Re-verification blocks and re-confirms with the delta highlighted; never silently charge more.
+
+**Agent buys wrong size despite constraint?** Constraint state was inspectable; dispute flow uses evidence bundle, return label issued, task added to eval set.
+
+**Merchant feed contains injection text?** Sanitised as data, merchant flagged, listing quarantined until cleaned.
+
+**User wants full autonomy for groceries?** Scoped pre-approval: category, merchants, caps, expiry; every order still receipted with one-tap undo window where merchant allows.
+
+## Scoring rubric
+
+| Dimension | What earns full marks |
+|---|---|
+| Problem framing | Constraints, objective and guardrails stated with numbers before components |
+| Capacity maths | Peak load, storage and human capacity derived, not asserted |
+| Architecture | Trust/latency boundaries clear; failure modes per component named |
+| Evals and safety | Offline gates, online audits and slice metrics defined |
+| Economics | Cost per successful outcome with the dominant cost identified |
+| Trade-offs | Alternates with explicit win conditions; traps avoided |
+
+## 60–90 second closing
+
+Agentic commerce earns trust through inspectable constraints, hard filters, re-verified checkout and confirmation thresholds. Completion within budget and return rate — not conversion alone — prove the agent shops well.

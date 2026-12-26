@@ -5,83 +5,135 @@ order: 62
 ---
 # Design a Personalisation Engine (Next-Best-Action)
 
-> Lens: AI PM, AI Engineer
+> Hypothetical teaching numbers for case 62; every figure is an assumption to be challenged, not a reported metric.
 
-> Company numbers are hypothetical teaching data, not internal or leaked figures.
+## Prompt, objective, constraints
 
+Design a next-best-action engine deciding, per customer and moment, the single best action across channels: offer, message, content, service nudge, or deliberately nothing. Objective: incremental revenue/retention per customer measured by holdout, contact fatigue capped, decisions explainable to marketing, service, and regulators. Constraints: channels compete (email, push, in-app, agent desktop) and historically spam independently; some actions are regulated (credit offers, collections); customer consent and preferences are hard constraints; uplift, not propensity, is the goal.
 
-## Prompt
+## Clarifying questions, with assumed answers
 
-You are the system design lead facing this situation: **Design a Personalisation Engine (Next-Best-Action)**. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.
+- Scale? Assume 30M customers, 5M decisions/day across channels, 200 candidate actions.
+- Actions? Offers, education content, service alerts, retention saves, collections reminders, do-nothing.
+- Decision latency? In-app/push triggers under 200 ms; batch campaigns daily.
+- Measurement? Permanent 5% holdout for incrementality; per-action experiments.
 
-## Clarifying questions to ask first
+## Capacity maths
 
-- Who is affected, how many, and what does success look like in one metric plus one guardrail?
-- What is the time horizon and what is explicitly out of scope?
-- What data exists today, and where is it known to lie?
-- What constraints are hard: budget, latency, regulation, team size, existing contracts?
+```text
+Decisions: 5M/day, peak 500/s real-time triggers; score 200 actions/customer
+  naive = 100k model scores/s -> precompute eligibility + propensity nightly,
+  real-time layer applies context, caps, and ranking over ~20 eligible actions
+Features: customer profile 300 features, materialised vector per customer
+  30M x 3 KB = 90 GB online store
+Fatigue: cap 3 marketing contacts/week/customer across channels
+  -> global contact ledger checked in real-time path (<10 ms)
+Holdout: 5% of 30M = 1.5M customers; detects 0.2 pp retention delta
+  at 80% power roughly (baseline 80% retention, paired design helps)
+Value: if NBA lifts retention 0.3 pp on 30M = 90k customers retained;
+  at hypothetical $120 margin/customer-year = $10.8M/year
+```
 
-## Structure
+Eligibility precomputation plus a thin real-time decision layer is what makes 200 actions scoreable inside 200 ms.
 
-1. **Frame** — restate the problem as an outcome gap with a measurable baseline.
-2. **Segment** — split users/requests by value and risk; the average hides the decision.
-3. **Options** — at least three: do nothing/minimal, the recommended path, and the aggressive path.
-4. **Economics** — cost per successful outcome, not cost per attempt; include human review and failure cost.
-5. **Risk and guardrails** — worst credible failure, detection, rollback, owner.
-6. **Rollout** — smallest measurable launch, eval gate, expansion criteria, kill criterion.
+## API and schema
 
-## Model solution outline
+```text
+POST /v1/decide {customer_id, channel, context} 
+  -> {action_id|null, reason_codes[], expires_at, holdout: bool}
+POST /v1/actions {name, channel, eligibility_rules, creative_ref, cost, priority_class}
+POST /v1/outcomes {customer_id, action_id, outcome, value, ts}
+GET  /v1/customers/{id}/contact-history
+PUT  /v1/customers/{id}/preferences {consent, channel_opt_outs, frequency_cap}
+```
 
-Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.
+```sql
+customers(customer_id, segment, consent_state, preferences JSONB, value_tier)
+actions(action_id, name, channel, eligibility JSONB, cost_minor, regulated_class, state)
+decisions(decision_id, customer_id, channel, action_id, scores JSONB, reason_codes, ts, holdout)
+contact_ledger(customer_id, channel, action_id, sent_at, outcome)
+propensities(customer_id, action_id, uplift_score, model_version, computed_at)
+```
 
-Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.
+Every decision logs candidate scores and reason codes, including do-nothing, so "why did she get this offer?" is answerable.
 
-## Alternate solutions
+## Architecture
 
-- **Minimal / rules-first** — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.
-- **Platform / build-for-reuse** — wins when three or more teams share the problem; loses on time-to-first-value.
-- **Buy / partner** — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.
-State the evidence that would switch you between these.
+Three layers. Eligibility and consent layer: hard rules (consent, opt-outs, regulated-action criteria, frequency caps, suppression lists) evaluated nightly into eligible action sets and rechecked real-time for consent/caps. Scoring layer: uplift models per action family estimate incremental effect versus do-nothing (trained on randomised campaign/holdout data, not observational propensity), combined with action cost and customer value into expected incremental value; service/retention actions scored on save probability times margin. Arbitration layer: channel/context-aware ranking with priority classes (service alerts beat marketing), fatigue caps via global contact ledger, diversity/cooldown rules, and do-nothing when expected value below threshold.
 
-## Scaling
+Real-time triggers (app open, transaction, support call) call decide API; batch channels consume ranked lists generated nightly with same arbitration logic. Creative/content personalisation fills templates with customer data under brand/compliance approval; LLM-generated variants only within approved claims library, human-approved for regulated actions. Feedback: outcomes joined to decisions, uplift models retrained on experiment data, permanent holdout measures total programme incrementality, per-action A/B for new actions before entering arbitration pool.
 
-At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.
+Governance: action registry with owner, eligibility, cost, regulated class, expiry; fairness monitoring (offer distribution by protected-class proxies where legally required), explainability reason codes, customer preference centre honoured across channels within minutes.
 
-## Deployment — AWS / Google Cloud / Azure
+## Diagram
 
-| Layer | AWS | Google Cloud | Azure |
+```text
+[Nightly: 30M profiles, 200 actions] -> [Eligibility + consent rules]
+                                            |
+                                            v
+                                  [Uplift scores per action family]
+                                            |
+[Trigger: app open/txn/call] -> [Decide API <200 ms]
+                                            |
+                          recheck consent + global contact ledger
+                          (cap 3 marketing contacts/week)
+                                            |
+                          [Arbitration: expected incremental value,
+                           priority class, cooldowns, do-nothing]
+                                            |
+              +-----------------------------+----------------------+
+              v                             v                      v
+        [Email/push/in-app]         [Agent desktop]        [No contact]
+[5% permanent holdout] -> [Incrementality]   [Outcomes -> retrain uplift]
+```
+
+## Alternates, and when each wins
+
+| Option | Wins when | Loses when |
+| --- | --- | --- |
+| Central NBA arbitration + uplift (recommended) | Many channels/actions competing | One channel, few campaigns |
+| Per-channel campaign tools | Team autonomy, speed | Fatigue, cannibalisation, no incrementality |
+| Propensity targeting only | No experiment data yet | Targets people who would buy anyway; wasted spend |
+
+## Scaling and failure handling
+
+Decide API stateless with cached profiles/eligibility; contact ledger strongly consistent per customer via partitioned store. Scoring pipeline failure: serve last night's propensities with freshness flag; consent service failure: fail closed for marketing, service alerts still allowed. Campaign surge: batch generation throttled, real-time protected. Bad action creative: kill switch per action across channels in minutes.
+
+## Deployment: AWS / GCP / Azure
+
+| Layer | AWS | GCP | Azure |
 | --- | --- | --- | --- |
-| Model serving | Bedrock / SageMaker | Vertex AI / Gemini Enterprise | Microsoft Foundry / Azure OpenAI |
-| Retrieval | OpenSearch / Kendra | Vertex AI Search | Azure AI Search |
-| Orchestration | Step Functions / Lambda | Cloud Run / Workflows | Container Apps / Functions |
-| Observability | CloudWatch / X-Ray | Cloud Monitoring / Trace | Azure Monitor / App Insights |
-| Identity & policy | IAM / SCPs | IAM / VPC-SC | Entra ID / Azure Policy |
+| Decide API | ECS/EKS + ElastiCache | GKE/Cloud Run + Memorystore | AKS/Container Apps + Azure Managed Redis |
+| Scoring/batch | EMR/Amazon SageMaker AI | BigQuery/Vertex AI | Synapse/Azure ML |
+| Profile/ledger | DynamoDB/RDS | Bigtable/Cloud SQL | Cosmos DB/Azure Database for PostgreSQL |
+| Channels | SES, AWS End User Messaging, in-app API | SendGrid/partner, FCM, in-app API | Communication Services, Notification Hubs |
 
-Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.
+Consent and contact ledger are the system of record; channel vendors are interchangeable.
+
+Service check: Amazon Pinpoint support ended on 30 October 2026, with messaging APIs continuing under AWS End User Messaging (AWS docs, https://docs.aws.amazon.com/pinpoint/latest/userguide/migrate.html) — hence SES/AWS End User Messaging in the channels row.
 
 ## Traps
 
-- Solving the stated symptom without checking the baseline or segment mix.
-- Quoting model quality without cost per successful outcome.
-- No guardrail metric, no rollback, no owner for silent degradation.
-- Treating hypothetical numbers as facts instead of labelled assumptions.
+- Propensity instead of uplift: discounts to customers who would have paid full price.
+- Per-channel frequency caps that sum to spam.
+- No holdout: programme value asserted, never measured.
+- Consent checked nightly only; opt-out ignored for a day across channels.
+- Regulated actions arbitrated like marketing offers without eligibility/explainability.
 
-## Follow-up questions
+## Follow-ups, with answers
 
-- What metric would make you kill this after launch?
-- Where does a human stay in the loop, and what does that cost at 10x?
-- How do you eval this before launch and monitor it after?
-- What breaks first at 10x and 100x?
-- Build, buy, or partner — and what flips the answer?
+**Marketing wants to blast a campaign bypassing arbitration.** Priority-class exception with expiry, still subject to consent/caps, measured against holdout; bypasses logged and reported.
+
+**Uplift model says best action is do-nothing for 60% of customers.** That is the point: contact only where incremental value exceeds cost/fatigue; show saved spend and holdout retention to prove it.
+
+**Customer complains about too many messages.** Contact ledger shows every channel touch; preference centre and caps enforced real-time; complaint triggers suppression review.
+
+**New action has no uplift data.** Enters via randomised exploration allocation with capped volume, graduates to arbitration when uplift estimate is credible.
 
 ## Rubric
 
-- **Structure and framing** — 20 pts
-- **Quantification and economics** — 25 pts
-- **Solution depth and trade-offs** — 25 pts
-- **Risk, evals and guardrails** — 15 pts
-- **Communication and recommendation** — 15 pts
+Uplift/incrementality design 25; arbitration/fatigue/consent 25; real-time decision architecture 20; capacity maths 15; governance/explainability 15.
 
 ## 60-90 second closing
 
-"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."
+"Eligibility and consent first, uplift scoring second, arbitration last: nightly precomputation narrows 200 actions to the eligible few, the real-time layer applies context, global frequency caps, and expected incremental value, and do-nothing wins whenever no action clears the threshold. A permanent 5% holdout proves incrementality — at a hypothetical 30M customers, 0.3 points of retention is 90k customers — and every decision logs scores and reason codes so any offer can be explained."
