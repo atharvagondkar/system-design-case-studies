@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design Agent-to-Agent (A2A) Interoperability Between Organisations · System Design Case Studies</title>
+<meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
+<link rel="stylesheet" href="assets/style.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
+</head><body data-prefix="">
+<header class="topbar">
+<button id="menuBtn" aria-label="Menu">&#9776;</button>
+<a class="brand" href="index.html">System Design Case Studies</a>
+<button id="searchBtn">Search <kbd>Ctrl K</kbd></button>
+<button id="themeBtn" aria-label="Toggle theme">&#9789;</button>
+</header>
+<div class="layout">
+<aside id="sidebar"><nav><details class='nav-group' open><summary>AI System Design<span class='count'>48</span></summary><ul>
+<li><a href='0046-design-enterprise-rag-at-scale-permission-aware.html'>Design Enterprise RAG at Scale (Permission-Aware)</a></li>
+<li><a href='0047-design-a-multi-agent-workflow-orchestration-platform.html'>Design a Multi-Agent Workflow Orchestration Platform</a></li>
+<li><a href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>Design an MCP Tool Platform for Enterprise Agents</a></li>
+<li><a class='active' href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>Design Agent-to-Agent (A2A) Interoperability Between Organisations</a></li>
+<li><a href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>Design an Agent Harness: Memory, Context and Tool Runtime</a></li>
+<li><a href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>Design an LLM Evals Platform (Offline, Online, Release Gates)</a></li>
+<li><a href='0052-design-llm-observability-and-telemetry-platform.html'>Design LLM Observability and Telemetry Platform</a></li>
+<li><a href='0053-design-llm-inference-serving-on-a-gpu-fleet-vllm.html'>Design LLM Inference Serving on a GPU Fleet (vLLM)</a></li>
+<li><a href='0054-design-a-real-time-voice-agent-phone-support.html'>Design a Real-Time Voice Agent (Phone Support)</a></li>
+<li><a href='0055-design-multimodal-document-ai-invoices-forms-contracts.html'>Design Multimodal Document AI (Invoices, Forms, Contracts)</a></li>
+<li><a href='0056-design-real-time-fraud-risk-ai-for-fintech-payments.html'>Design Real-Time Fraud &amp; Risk AI for Fintech Payments</a></li>
+<li><a href='0057-design-a-payments-ai-assistant-merchant-consumer.html'>Design a Payments AI Assistant (Merchant &amp; Consumer)</a></li>
+<li><a href='0058-design-a-customer-support-copilot-agent-assist-auto-resolve.html'>Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</a></li>
+<li><a href='0059-design-a-sales-crm-copilot.html'>Design a Sales / CRM Copilot</a></li>
+<li><a href='0060-design-a-coding-agent-for-large-repositories.html'>Design a Coding Agent for Large Repositories</a></li>
+<li><a href='0061-design-ai-search-recommendation-semantic-personalised.html'>Design AI Search &amp; Recommendation (Semantic + Personalised)</a></li>
+<li><a href='0062-design-a-personalisation-engine-next-best-action.html'>Design a Personalisation Engine (Next-Best-Action)</a></li>
+<li><a href='0063-design-ai-content-moderation-at-platform-scale.html'>Design AI Content Moderation at Platform Scale</a></li>
+<li><a href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</a></li>
+<li><a href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>Design Legal Contract AI (Review, Redlines, Clause Library)</a></li>
+<li><a href='0066-design-insurance-claims-ai-fnol-to-settlement-support.html'>Design Insurance Claims AI (FNOL to Settlement Support)</a></li>
+<li><a href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>Design Customer-VPC / Private AI Deployment (Restricted Egress)</a></li>
+<li><a href='0068-design-a-multi-cloud-llm-gateway-routing-fallback-governance.html'>Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)</a></li>
+<li><a href='0069-design-ai-data-pipelines-feature-store-for-ml-llm-products.html'>Design AI Data Pipelines &amp; Feature Store for ML/LLM Products</a></li>
+<li><a href='0070-design-a-fine-tuning-preference-learning-rlhf-dpo-platform.html'>Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform</a></li>
+<li><a href='0071-design-ai-guardrails-red-team-platform.html'>Design AI Guardrails &amp; Red-Team Platform</a></li>
+<li><a href='0072-design-token-economics-llm-cost-optimisation-platform.html'>Design Token Economics &amp; LLM Cost Optimisation Platform</a></li>
+<li><a href='0073-design-latency-semantic-caching-for-llm-applications.html'>Design Latency &amp; Semantic Caching for LLM Applications</a></li>
+<li><a href='0074-design-human-in-the-loop-review-operations-for-ai-decisions.html'>Design Human-in-the-Loop Review Operations for AI Decisions</a></li>
+<li><a href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</a></li>
+<li><a href='0076-forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment.html'>Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</a></li>
+<li><a href='0077-design-pilot-to-production-scaling-for-ai-features.html'>Design Pilot-to-Production Scaling for AI Features</a></li>
+<li><a href='0078-design-a-vendor-model-selection-bake-off-system.html'>Design a Vendor / Model Selection Bake-Off System</a></li>
+<li><a href='0079-design-an-ai-analytics-bi-copilot-text-to-sql-with-trust.html'>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)</a></li>
+<li><a href='0080-design-edge-ai-for-robotics-warehouse-automation.html'>Design Edge AI for Robotics / Warehouse Automation</a></li>
+<li><a href='0081-design-agentic-commerce-ai-shopping-agent-with-checkout.html'>Design Agentic Commerce (AI Shopping Agent with Checkout)</a></li>
+<li><a href='0082-design-a-meeting-organisational-knowledge-agent.html'>Design a Meeting &amp; Organisational Knowledge Agent</a></li>
+<li><a href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</a></li>
+<li><a href='0084-design-ai-supply-chain-forecasting-planning-copilot.html'>Design AI Supply-Chain Forecasting &amp; Planning Copilot</a></li>
+<li><a href='0085-design-churn-prediction-retention-ai.html'>Design Churn Prediction &amp; Retention AI</a></li>
+<li><a href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>Design Permission-Aware Enterprise Search (Beyond RAG)</a></li>
+<li><a href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</a></li>
+<li><a href='0088-design-an-sre-incident-response-ai-copilot.html'>Design an SRE / Incident-Response AI Copilot</a></li>
+<li><a href='0089-design-a-retail-store-associate-copilot-edge-cloud.html'>Design a Retail Store Associate Copilot (Edge + Cloud)</a></li>
+<li><a href='0090-design-hr-recruiting-copilot-fair-compliant-hiring-support.html'>Design HR Recruiting Copilot (Fair, Compliant Hiring Support)</a></li>
+<li><a href='0091-design-a-secure-sandbox-for-agent-code-tool-execution.html'>Design a Secure Sandbox for Agent Code/Tool Execution</a></li>
+<li><a href='0092-design-a-deep-research-agent-long-horizon-cited-reports.html'>Design a Deep Research Agent (Long-Horizon, Cited Reports)</a></li>
+<li><a href='0093-design-human-feedback-annotation-data-operations.html'>Design Human Feedback &amp; Annotation Data Operations</a></li>
+</ul></details>
+<details class='nav-group'><summary>Core System Design<span class='count'>45</span></summary><ul>
+<li><a href='0001-design-a-url-shortener-tinyurl-bit-ly.html'>Design a URL Shortener (TinyURL / bit.ly)</a></li>
+<li><a href='0002-design-a-rate-limiter.html'>Design a Rate Limiter</a></li>
+<li><a href='0003-design-search-autocomplete-typeahead.html'>Design Search Autocomplete (Typeahead)</a></li>
+<li><a href='0004-design-a-notification-system.html'>Design a Notification System</a></li>
+<li><a href='0005-design-a-real-time-leaderboard.html'>Design a Real-Time Leaderboard</a></li>
+<li><a href='0006-design-an-api-gateway.html'>Design an API Gateway</a></li>
+<li><a href='0007-design-a-cdn-content-delivery-network.html'>Design a CDN (Content Delivery Network)</a></li>
+<li><a href='0008-design-photo-sharing-instagram-like-upload-feed-media.html'>Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</a></li>
+<li><a href='0009-design-chat-messaging-whatsapp-like.html'>Design Chat / Messaging (WhatsApp-like)</a></li>
+<li><a href='0010-design-a-social-news-feed.html'>Design a Social News Feed</a></li>
+<li><a href='0011-design-e-commerce-catalogue-cart-orders.html'>Design E-Commerce: Catalogue, Cart &amp; Orders</a></li>
+<li><a href='0012-design-hotel-booking-booking-com-like.html'>Design Hotel Booking (Booking.com-like)</a></li>
+<li><a href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>Design Ticket Booking (Concerts / Movies, Seat Selection)</a></li>
+<li><a href='0014-design-file-storage-sync-dropbox-drive.html'>Design File Storage &amp; Sync (Dropbox / Drive)</a></li>
+<li><a href='0015-design-nearby-places-location-search-maps.html'>Design Nearby Places / Location Search (Maps)</a></li>
+<li><a href='0016-design-a-distributed-job-scheduler.html'>Design a Distributed Job Scheduler</a></li>
+<li><a href='0017-design-a-distributed-message-queue-kafka-like.html'>Design a Distributed Message Queue (Kafka-like)</a></li>
+<li><a href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>Design Pub/Sub for Live Updates (Fan-out to Millions)</a></li>
+<li><a href='0019-design-an-analytics-logging-pipeline.html'>Design an Analytics / Logging Pipeline</a></li>
+<li><a href='0020-design-ads-click-aggregation-billing-counters.html'>Design Ads Click Aggregation &amp; Billing Counters</a></li>
+<li><a href='0021-design-identity-auth-login-sessions-oauth-sso.html'>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</a></li>
+<li><a href='0022-design-a-stock-price-ticker-market-data-feed.html'>Design a Stock Price Ticker / Market Data Feed</a></li>
+<li><a href='0023-design-food-delivery-doordash-swiggy-like.html'>Design Food Delivery (DoorDash / Swiggy-like)</a></li>
+<li><a href='0024-design-ride-hailing-uber-like.html'>Design Ride-Hailing (Uber-like)</a></li>
+<li><a href='0025-design-web-search-crawler-index-ranking.html'>Design Web Search: Crawler + Index + Ranking</a></li>
+<li><a href='0026-design-video-streaming-youtube-netflix-like-vod.html'>Design Video Streaming (YouTube / Netflix-like VOD)</a></li>
+<li><a href='0027-design-a-payments-ledger-double-entry.html'>Design a Payments Ledger (Double-Entry)</a></li>
+<li><a href='0028-design-a-wallet-upi-style-instant-payments.html'>Design a Wallet / UPI-Style Instant Payments</a></li>
+<li><a href='0029-design-a-distributed-cache-redis-like.html'>Design a Distributed Cache (Redis-like)</a></li>
+<li><a href='0030-design-a-distributed-key-value-store-dynamo-style.html'>Design a Distributed Key-Value Store (Dynamo-style)</a></li>
+<li><a href='0031-design-collaborative-document-editing-google-docs-like.html'>Design Collaborative Document Editing (Google Docs-like)</a></li>
+<li><a href='0032-design-live-streaming-twitch-youtube-live.html'>Design Live Streaming (Twitch / YouTube Live)</a></li>
+<li><a href='0033-design-a-recommendation-system-for-you-feed.html'>Design a Recommendation System (For-You Feed)</a></li>
+<li><a href='0034-design-real-time-fraud-detection-payments.html'>Design Real-Time Fraud Detection (Payments)</a></li>
+<li><a href='0035-design-an-ai-inference-platform-llm-serving.html'>Design an AI Inference Platform (LLM Serving)</a></li>
+<li><a href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>Design LLM Chat at Scale (ChatGPT-like Product)</a></li>
+<li><a href='0037-design-vector-search-rag-platform.html'>Design Vector Search / RAG Platform</a></li>
+<li><a href='0038-design-an-ml-feature-store.html'>Design an ML Feature Store</a></li>
+<li><a href='0039-design-an-a-b-testing-experimentation-platform.html'>Design an A/B Testing / Experimentation Platform</a></li>
+<li><a href='0040-design-multiplayer-game-state-matchmaking.html'>Design Multiplayer Game State &amp; Matchmaking</a></li>
+<li><a href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>Design a Multi-Cloud LLM / Agent Platform Deployment</a></li>
+<li><a href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</a></li>
+<li><a href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>Design a Zero-Downtime Monolith-to-Cloud Migration</a></li>
+<li><a href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>Design Global Multi-Region Active-Active Deployment with Data Residency</a></li>
+<li><a href='0045-design-gpu-inference-fleet-deployment-capacity-cost-across-clouds.html'>Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds</a></li>
+</ul></details>
+<details class='nav-group'><summary>Start here<span class='count'>1</span></summary><ul>
+<li><a href='index.html'>Home</a></li>
+</ul></details></nav>
+<div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
+</aside>
+<main><article><h1 id="design-agent-to-agent-a2a-interoperability-between-organisations">Design Agent-to-Agent (A2A) Interoperability Between Organisations</h1>
+<blockquote>Lens: AI Engineer, FDPM</blockquote>
+<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
+<h2 id="prompt">Prompt</h2>
+<p>You are the system design lead facing this situation: <strong>Design Agent-to-Agent (A2A) Interoperability Between Organisations</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
+<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<ul>
+<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
+<li>What is the time horizon and what is explicitly out of scope?</li>
+<li>What data exists today, and where is it known to lie?</li>
+<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+</ul>
+<h2 id="structure">Structure</h2>
+<ol>
+<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
+<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
+<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
+<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
+<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
+<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
+</ol>
+<h2 id="model-solution-outline">Model solution outline</h2>
+<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
+<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
+<h2 id="alternate-solutions">Alternate solutions</h2>
+<ul>
+<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
+<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
+<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
+</ul>
+<p>State the evidence that would switch you between these.</p>
+<h2 id="scaling">Scaling</h2>
+<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
+<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
+<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
+<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
+<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
+<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+</tbody></table></div>
+<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="traps">Traps</h2>
+<ul>
+<li>Solving the stated symptom without checking the baseline or segment mix.</li>
+<li>Quoting model quality without cost per successful outcome.</li>
+<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
+<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+</ul>
+<h2 id="follow-up-questions">Follow-up questions</h2>
+<ul>
+<li>What metric would make you kill this after launch?</li>
+<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
+<li>How do you eval this before launch and monitor it after?</li>
+<li>What breaks first at 10x and 100x?</li>
+<li>Build, buy, or partner — and what flips the answer?</li>
+</ul>
+<h2 id="rubric">Rubric</h2>
+<ul>
+<li><strong>Structure and framing</strong> — 20 pts</li>
+<li><strong>Quantification and economics</strong> — 25 pts</li>
+<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
+<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
+<li><strong>Communication and recommendation</strong> — 15 pts</li>
+</ul>
+<h2 id="60-90-second-closing">60-90 second closing</h2>
+<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>&larr; Design an MCP Tool Platform for Enterprise Agents</a><a class='next' href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>Design an Agent Harness: Memory, Context and Tool Runtime &rarr;</a></nav>
+<footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+</div>
+<div id="searchOverlay" hidden><div class="search-box">
+<input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
+<div id="searchResults"></div></div></div>
+<div id="selToolbar" hidden><button data-act="copy">Copy</button><button data-act="chatgpt">ChatGPT</button><button data-act="claude">Claude</button></div>
+<script src="assets/app.js"></script>
+</body></html>
