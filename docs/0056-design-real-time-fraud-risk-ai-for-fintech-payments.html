@@ -116,74 +116,87 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-real-time-fraud-risk-ai-for-fintech-payments">Design Real-Time Fraud &amp; Risk AI for Fintech Payments</h1>
-<blockquote>Lens: AI PM, AI Engineer</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Real-Time Fraud &amp; Risk AI for Fintech Payments</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 56; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design AI fraud and risk for a fintech: account opening (KYC/synthetic identity), payments, card spending, account takeover, money-mule detection, with real-time decisions and analyst case management. Objective: fraud losses under 10 bps of volume, good-user friction (challenges/declines) under 1%, decisions in 150 ms p99 for payments, every adverse decision explainable. Constraints: attackers use AI-generated documents and deepfake liveness bypass attempts; labels delayed and partial; regulators require fair-lending-style bias testing even for fraud models; growth team wants instant onboarding.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 5M users, 2M payments/day, 50k account openings/day, avg payment $60.</li>
+<li>Loss/friction today? Assume fraud 14 bps, challenge rate 2.5%, manual review 3% of openings.</li>
+<li>Products? Wallet/UPI-style payments plus cards; mule accounts are a known abuse.</li>
+<li>Decision points? Onboarding, login/device change, payee addition, payment, withdrawal.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Payments scoring: 2M/day = 23/s avg, peak 300/s; budget 150 ms p99
+  feature reads per payment ~60 -&gt; 18k reads/s peak (in-memory)
+Onboarding: 50k/day, document+liveness checks 5-20 s async acceptable,
+  decision synchronous where possible, review queue for grey zone
+Value: 2M x $60 = $120M/day; fraud 14 bps = $168k/day; target 10 bps
+  saves $48k/day; challenge friction: 1% of good payments challenged,
+  30% abandon -&gt; 6k lost payments/day, margin cost must be counted
+Graph: 5M users, devices/payees edges ~40M; mule detection on streaming
+  graph features (fan-in/fan-out, account age, pass-through ratio)
+Review capacity: analysts 40, cases 15/day each = 600 cases/day;
+  alert generation must prioritise by expected loss, not score alone</code></pre>
+<p>Analyst capacity is a hard constraint in the design: alert thresholds are set so expected-loss-ranked cases fit 600/day, with auto-actions for the clear tail.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/risk/evaluate {event_type, user_id, device_id, amount, payee_id, context}
+  -&gt; {decision: allow|challenge|review|block, score, reason_codes[], case_id?}
+POST /v1/onboarding/verify {documents[], liveness_ref, device_id} -&gt; risk tier
+GET  /v1/cases?queue=&amp;priority=   POST /v1/cases/{id}/disposition {label, action}
+POST /v1/labels {entity, label, source, ts}  -- chargebacks, analyst, law-enforcement</code></pre>
+<pre><code>risk_events(event_id, user_id, type, amount_minor, score, decision, reasons, ts)
+entities(user_id, kyc_tier, account_age_days, risk_tier, device_ids[], status)
+graph_edges(src_type, src_id, dst_type, dst_id, relation, first_seen, last_seen, count)
+cases(case_id, entity, priority_expected_loss, state, assignee, disposition, sla_due)
+labels(entity_type, entity_id, label, source, labelled_at)</code></pre>
+<p>Reason codes are generated from top contributing features mapped to plain language, stored with the decision for support and regulators.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Onboarding: doc/liveness checks + identity graph -&gt; risk-tier limits
+Session: device/behaviour signals -&gt; step-up auth when risky
+Payment -&gt; feature store (velocity, payee age) -&gt; rules + ML score
+  -&gt; allow / challenge / review / block (expected-loss policy)
+Graph stream: fan-in, pass-through, dormancy-burst -&gt; analyst cases</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Layered defence by decision point. Onboarding: document authenticity (template/forgery models), liveness with deepfake detection, identity graph checks (same document/device/address across accounts), bureau/watchlist screening, risk-tiered limits for new accounts (low initial caps rising with good behaviour). Session risk: device fingerprint, behavioural biometrics, impossible travel, credential-stuffing signals feed step-up auth. Payment risk: real-time feature store (velocity, payee age, amount anomaly versus user history), gradient-boosted model plus rules for known attack patterns, policy layer converting score/amount/tier to allow/challenge/review/block using expected-loss maths.</p>
+<p>Mule/AML detection is graph-and-behaviour: streaming features for fan-in from many senders, rapid pass-through (in-out within minutes, balance near zero), dormancy then burst; cases generated with network visualisation for analysts, account restrictions graduated (limit, freeze, exit) with due-process notices. Model lifecycle: training on matured labels, champion/challenger, drift and bias monitoring by segment (age, region, device class) with fairness reports; adversarial testing with synthetic attack simulations quarterly.</p>
+<p>Case management prioritises by expected loss and SLA; analyst dispositions become labels; automation handles clear fraud (confirmed mule network) and clear good (trusted payee, normal pattern) so humans see the ambiguous middle. Feedback to product: friction metrics by segment reviewed jointly with growth, threshold changes are experiments with loss/friction readout.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Layered models + rules + graph + cases (recommended)</td><td>Multiple attack types, regulated</td><td>Tiny fintech: vendor suite first</td></tr>
+<tr><td>Vendor risk suite end-to-end</td><td>Speed, shared fraud signals</td><td>Cost, control, data sharing terms</td></tr>
+<tr><td>Rules only</td><td>Very low volume, simple product</td><td>Adaptive attackers, mule networks invisible</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<p>Shared consortium signals (device/account reputation) complement internal models in all options.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scoring stateless in-region; feature store replicated; timeout policy by amount/tier (small trusted allow, large/new challenge). Attack surge: emergency rules, tightened new-account limits, challenge threshold lowered for affected segment, analyst surge queue by expected loss. Model service outage degrades to rules plus limits, alarmed. Label pipeline delay monitored; stale labels freeze threshold auto-tuning.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Scoring/features</td><td>EKS + ElastiCache/DynamoDB</td><td>GKE + Memorystore/Bigtable</td><td>AKS + Redis/Cosmos DB</td></tr>
+<tr><td>Graph/stream</td><td>MSK + Neptune/custom</td><td>Pub/Sub + Dataflow, graph on BigQuery/custom</td><td>Event Hubs + Cosmos Gremlin/custom</td></tr>
+<tr><td>Document/liveness AI</td><td>Rekognition + custom models</td><td>Document AI + custom</td><td>AI Vision/Document Intelligence + custom</td></tr>
+<tr><td>Cases</td><td>ECS + RDS</td><td>Cloud Run + Cloud SQL</td><td>Container Apps + Azure Postgres</td></tr>
+</tbody></table></div>
+<p>Keep scoring in-region with payments; document images processed in residency boundary.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Optimising fraud bps while friction quietly kills growth; joint loss-plus-friction objective.</li>
+<li>New-account instant high limits; mule farms monetise before labels arrive.</li>
+<li>Alerts generated by score alone, drowning 600-case/day analyst capacity.</li>
+<li>Bias testing skipped because "it is only fraud"; proxy discrimination still harms and regulators ask.</li>
+<li>Deepfake/document checks as single gate without graph and behaviour layers.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Mule network onboarding 5k accounts/week.</strong> Graph signals: shared devices/addresses, document template clusters, immediate fan-in behaviour; tighten new-account limits, bulk-review cluster, share signals to consortium.</p>
+<p><strong>Challenge rate doubled after model release.</strong> Segment by reason codes and user cohort; check feature pipeline break versus true risk; rollback challenger if friction without loss benefit.</p>
+<p><strong>Regulator asks why a user was blocked.</strong> Reason codes, feature snapshot, model version, and case notes reconstruct the decision; appeal path with human review exists.</p>
+<p><strong>Growth wants onboarding under 2 minutes for all.</strong> Risk-tiered: low-risk instant with limits, grey zone step-up/review; show loss/friction trade-off by tier with experiment data.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Layered defence across lifecycle 25; expected-loss policy and friction maths 20; graph/mule detection 20; case capacity prioritisation 15; explainability/bias governance 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0055-design-multimodal-document-ai-invoices-forms-contracts.html'>&larr; Design Multimodal Document AI (Invoices, Forms, Contracts)</a><a class='next' href='0057-design-a-payments-ai-assistant-merchant-consumer.html'>Design a Payments AI Assistant (Merchant &amp; Consumer) &rarr;</a></nav>
+<p>"Defence in layers: onboarding document, liveness, and identity-graph checks with risk-tiered limits; session and payment scoring over in-memory velocity features inside 150 ms; graph behaviour for mule networks; and case management prioritised by expected loss to fit analyst capacity. Policy converts score and amount into allow, challenge, review, or block, counting friction cost alongside fraud loss — at a hypothetical $120M a day, moving 14 to 10 bps is worth $48k daily, but only if good-user challenges stay under 1%."</p></article><nav class='pager'><a href='0055-design-multimodal-document-ai-invoices-forms-contracts.html'>&larr; Design Multimodal Document AI (Invoices, Forms, Contracts)</a><a class='next' href='0057-design-a-payments-ai-assistant-merchant-consumer.html'>Design a Payments AI Assistant (Merchant &amp; Consumer) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

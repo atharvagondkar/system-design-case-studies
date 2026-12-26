@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-multimodal-document-ai-invoices-forms-contracts">Design Multimodal Document AI (Invoices, Forms, Contracts)</h1>
-<blockquote>Lens: AI PM, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Multimodal Document AI (Invoices, Forms, Contracts)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 55; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design document AI extracting structured data from invoices, forms, and contracts: fields, line items, clauses, signatures, with confidence and human review for uncertain extractions. Objective: straight-through processing 85% of invoices, field accuracy above 99% on amounts/dates after review, audit trail from extracted value to page region. Constraints: layouts vary by vendor and country; scans are skewed, stamped, handwritten in places; a wrong amount or bank detail is a payment-fraud vector; contracts need clause-level provenance for legal.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Volume/mix? Assume 1M documents/day: 70% invoices, 20% forms, 10% contracts (avg 12 pages).</li>
+<li>Sources? Email attachments, uploads, scanner feeds, EDI/API for structured subset.</li>
+<li>Accuracy targets by field? Amounts, tax IDs, bank details critical; descriptions tolerant.</li>
+<li>Review capacity? Assume human reviewers available, cost per reviewed doc budgeted.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Pages: invoices/forms avg 2 pages, contracts 12 -&gt; 0.9M x 2 + 0.1M x 12 = 3.0M pages/day
+Vision processing: OCR+layout at 2 pages/s/GPU -&gt; 3.0M/86,400/2 = ~17 GPUs
+  avg, 50 peak with burst; VLM extraction for hard docs only (20%)
+Storage: page images 300 KB avg = 900 GB/day; retain originals per policy,
+  extracted JSON small
+Review queue: 15% of 1M docs x 3 min = 450k reviewer-min/day
+  = 7,500 hours/day -&gt; review UX and auto-accept thresholds are economics
+Accuracy maths: 99% field accuracy x 20 fields/doc = 82% docs fully correct;
+  straight-through needs per-field confidence routing, not doc-level hope</code></pre>
+<p>Field-level confidence routing is the core: a document with 19 certain fields and one uncertain amount goes to review for that field, pre-filled, not re-keyed whole.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/documents {source, file_ref, doc_type_hint, tenant} -&gt; {document_id, state}
+GET  /v1/documents/{id} -&gt; {fields:{name:{value, confidence, page, bbox, source_text}},
+                            line_items[], validation_errors[], state}
+POST /v1/documents/{id}/review {corrections:[{field, value}]} -&gt; final, reviewer
+POST /v1/schemas {doc_type, fields[], validations[]}  -- versioned extraction schemas</code></pre>
+<pre><code>documents(document_id, tenant, doc_type, state, page_count, source, received_at, hash)
+extractions(document_id, schema_version, model_versions JSONB, fields JSONB, created_at)
+field_reviews(document_id, field, extracted_value, corrected_value, reviewer, ts)
+validations(document_id, rule, result, detail)  -- totals, tax maths, duplicate check</code></pre>
+<p>Every extracted value carries page and bounding box; reviewers and auditors click from value to evidence.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Docs -&gt; normalise/dedupe/virus-scan -&gt; render pages -&gt; classify
+  -&gt; OCR+layout -&gt; extraction model vs versioned schema
+  -&gt; validators (sums, tax, IBAN, vendor/bank match = fraud hold)
+Per-field confidence: all critical OK -&gt; straight-through to ERP
+  uncertain fields -&gt; human review (page crop beside field)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Ingestion normalises files (PDF/image/email), deduplicates by hash and business keys (vendor + invoice number), virus-scans, renders pages, and classifies document type. Extraction is tiered: OCR plus layout analysis produces text blocks with coordinates; a document-understanding model (layout-aware transformer or VLM) extracts fields against the versioned schema; deterministic validators check arithmetic (line items sum to subtotal, tax rate maths, IBAN checksum, date sanity), cross-field consistency, and master-data matches (vendor exists, bank details match vendor record — mismatch is a fraud hold, not a correction).</p>
+<p>Confidence per field combines model score, OCR quality, and validator outcomes. Routing: all critical fields confident and validators pass -&gt; straight-through to downstream (ERP/payment queue with approval policy); uncertain fields -&gt; human review UI showing page crop beside field, keyboard-first, corrections captured as training/eval data; illegible or wrong-type -&gt; exception queue with reason. Contracts path adds clause segmentation, defined-term extraction, obligation dates, and signature detection, output as structured clause library entries with provenance.</p>
+<p>Learning loop: reviewer corrections feed fine-tuning/eval sets per document type and vendor layout; new vendor layout detected by clustering low-confidence docs, onboarding measured in days. Model/schema versions recorded per extraction; reprocessing is explicit, never silent overwrite of finalised documents.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Tiered OCR/layout + VLM for hard docs + validators (recommended)</td><td>Cost at 3.0M pages/day, provenance</td><td>Simpler docs only: VLM alone may suffice</td></tr>
+<tr><td>VLM end-to-end for everything</td><td>Fastest to build, layout-flexible</td><td>Cost, bbox provenance, arithmetic reliability</td></tr>
+<tr><td>Template/rules per vendor</td><td>Few stable layouts</td><td>Long tail of vendors/countries</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless page workers scale on queue depth; burst absorption with priority lanes (payment-due invoices first). OCR/model outage queues documents with SLA visibility, never drops. Duplicate submission returns existing document state. Review queue surge (new vendor layout) triggers layout onboarding and temporary threshold tightening, not silent auto-accept. Downstream ERP outage holds approved documents in outbox with retry.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ingestion/queue</td><td>S3 + SQS + ECS</td><td>GCS + Pub/Sub + GKE</td><td>Blob + Service Bus + AKS</td></tr>
+<tr><td>OCR/document AI</td><td>Textract + Bedrock VLM</td><td>Document AI + Gemini</td><td>Document Intelligence + Azure OpenAI</td></tr>
+<tr><td>GPU extraction</td><td>EKS GPU</td><td>GKE GPU</td><td>AKS GPU</td></tr>
+<tr><td>Review UI/store</td><td>ECS + RDS</td><td>Cloud Run + Cloud SQL</td><td>Container Apps + Azure Postgres</td></tr>
+</tbody></table></div>
+<p>Originals in WORM/retention storage where financial regulation requires; extraction data residency per tenant.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Doc-level confidence hiding one bad critical field.</li>
+<li>No arithmetic/master-data validation; model reads a fraudulent bank detail perfectly.</li>
+<li>Corrections discarded instead of becoming eval/training data.</li>
+<li>Review UI showing whole document hunt instead of field-plus-crop.</li>
+<li>Silent reprocessing overwriting finalised, paid documents.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Straight-through rate stuck at 60%.</strong> Analyse routing reasons by field/vendor: usually a few layouts or one validator too strict. Fix layout onboarding and thresholds with accuracy evidence, not blanket loosening.</p>
+<p><strong>Vendor changes invoice layout.</strong> Confidence drops cluster by vendor, docs route to review, layout cluster detected, extraction adapted and eval-verified before thresholds restore.</p>
+<p><strong>Bank detail mismatch on a real invoice.</strong> Fraud hold workflow: verify with vendor via known contact, never via details on the document; audit trail preserved.</p>
+<p><strong>Contract clause extraction disputed by legal.</strong> Provenance bbox and clause text shown; schema definitions versioned with legal sign-off; ambiguous clauses route to legal review queue.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Field-confidence routing and review economics 25; validation/fraud controls 20; tiered extraction architecture 20; provenance/audit 20; capacity maths 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0054-design-a-real-time-voice-agent-phone-support.html'>&larr; Design a Real-Time Voice Agent (Phone Support)</a><a class='next' href='0056-design-real-time-fraud-risk-ai-for-fintech-payments.html'>Design Real-Time Fraud &amp; Risk AI for Fintech Payments &rarr;</a></nav>
+<p>"Tiered extraction: OCR and layout for every page, document model against versioned schemas, VLM reserved for hard documents, deterministic validators for arithmetic and vendor bank-detail matching. Confidence is per field, so review shows the uncertain field beside its page crop and corrections become training data. At a hypothetical 1M documents a day, 85% straight-through is an economics target set by reviewer hours, and every value carries page-and-box provenance an auditor can click."</p></article><nav class='pager'><a href='0054-design-a-real-time-voice-agent-phone-support.html'>&larr; Design a Real-Time Voice Agent (Phone Support)</a><a class='next' href='0056-design-real-time-fraud-risk-ai-for-fintech-payments.html'>Design Real-Time Fraud &amp; Risk AI for Fintech Payments &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

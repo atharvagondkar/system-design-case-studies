@@ -116,74 +116,86 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-zero-downtime-monolith-to-cloud-migration">Design a Zero-Downtime Monolith-to-Cloud Migration</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Zero-Downtime Monolith-to-Cloud Migration</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 43; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Migrate a revenue-critical monolith (orders, billing, customer accounts) from on-prem VMs to cloud with zero planned downtime and a rollback at every step. Objective: cutover invisible to customers, data loss zero (RPO 0 for orders/payments), performance equal or better, cost per transaction known before committing. Constraints: monolith shares one database across modules; batch jobs and cron are undocumented; some integrations use fixed IPs and file drops; team has never run the target cloud in production.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale and data? Assume 3,000 req/s peak, database 4 TB growing 50 GB/month, 99.9% current availability.</li>
+<li>Downtime tolerance truly zero? Assume no maintenance window; brief read-only is also unacceptable for orders.</li>
+<li>What must move first? Assume stateless app tier first, database last and hardest.</li>
+<li>Compliance? PCI-adjacent billing data; cloud landing zone must pass audit before data moves.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>DB replication: write rate peak 8,000 rows/s, WAL/binlog ~60 MB/s peak,
+  15 MB/s avg -&gt; dedicated link 1 Gbps gives headroom; lag target &lt;2 s
+Initial copy: 4 TB over 1 Gbps effective 700 Mbps = ~13 hours;
+  snapshot + incremental catch-up, not a weekend freeze
+App tier: 3,000 req/s, p95 250 ms on-prem; cloud target p95 &lt;=250 ms
+  with cross-site DB latency during transition: +8 ms RTT if app moves first
+Dual-run cost: 3 months overlapping infra ~1.8x steady-state monthly bill;
+  budget it explicitly or finance kills the programme mid-flight
+Cutover rehearsal: 2 full rehearsals on restored copies before production</code></pre>
+<p>The replication lag number decides cutover safety: at 60 MB/s peak write rate, a 30-second lag is 1.8 GB of unapplied transactions; cutover only proceeds under a lag threshold with write fencing ready.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>Migration control:
+  GET  /migration/status -&gt; replication lag, row-count checksums, job inventory state
+  POST /migration/cutover {phase}   POST /migration/rollback {phase}
+Data verification:
+  per-table: count, checksum(sampled/full), max(updated_at) compared source vs target
+Compatibility:
+  API contracts frozen during migration; schema changes expand-only
+  (add columns/tables, no renames/drops until post-cutover)</code></pre>
+<pre><code>migration_ledger(phase, started_at, completed_at, operator, verification_result)
+table_checksums(table_name, row_count, checksum, checked_at, side)
+job_inventory(job_name, schedule, owner, target_state, last_run_source, last_run_target)</code></pre>
+<p>Expand-only schema discipline is what makes rollback possible: old code must run against new schema at every phase.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Phase 0 landing zone + inventory (crons, integrations, certs)
+On-prem DB --CDC/log shipping--&gt; cloud replica (checksum-verified)
+Phase 2: cloud app tier -&gt; synthetic/internal -&gt; % real traffic
+         (DB still on-prem primary; +8ms RTT budget checked)
+Phase 3: batch jobs dual-run, outputs compared, source disabled
+Phase 4: DB cutover (lag threshold + write fencing) -&gt; cloud primary</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Strangler approach in phases. Phase 0: landing zone — accounts, network, IAM, logging, backup, audit — plus inventory: every cron, file drop, fixed-IP integration, and certificate, found by traffic capture and log mining, not by asking around. Phase 1: replicate database continuously to cloud (CDC/log shipping) with verification checksums; run read-only reporting against the replica to prove data fidelity and performance. Phase 2: deploy stateless app tier in cloud behind the same load-balancer/DNS controls, initially serving internal and synthetic traffic, then a small percentage of real traffic with session affinity; database still primary on-prem, latency budget checked against the +8 ms RTT.</p>
+<p>Phase 3: extract or relocate batch jobs one by one with dual-run comparison (run both, compare outputs, then disable source). Phase 4: database cutover in a low-traffic window without downtime: fence writes briefly at the app layer by queueing (seconds, with client retry), confirm replication lag zero, promote cloud replica, flip app config, unfence. Reverse replication is established immediately so rollback to on-prem remains possible for a defined window (for example 2 weeks) — with the explicit rule that rollback after new writes requires replaying them back, which reverse replication provides.</p>
+<p>Throughout: feature freeze on schema-breaking changes, contract tests on integrations, load tests at 1.5x peak in cloud before traffic shifts, cost dashboard comparing per-transaction cost on-prem versus cloud from phase 2. Decommission on-prem only after rollback window expires and backups in cloud are restore-tested.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Strangler + CDC replication (recommended)</td><td>Zero downtime, rollback each phase</td><td>Long dual-run cost, transition latency</td></tr>
+<tr><td>Lift-and-shift VMs, then modernise</td><td>Fast exit from data centre deadline</td><td>Monolith problems move with you; cloud bill surprises</td></tr>
+<tr><td>Big-bang cutover weekend</td><td>Small system, downtime acceptable</td><td>Here: violates the core constraint, no rollback</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Replication breaks (schema drift, long transaction) alarm on lag with runbook; traffic shift percentages are feature-flagged with automatic revert on error-rate or latency regression. Cloud AZ failure during transition: app tier multi-AZ, database replica promotion rehearsed. The dangerous failure is silent data divergence, so checksum verification runs continuously, not once. Rollback decision points and owners are named per phase before starting.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>App tier</td><td>ECS/EKS, ALB</td><td>GKE, Cloud Load Balancing</td><td>AKS, App Gateway</td></tr>
+<tr><td>DB replication</td><td>DMS / native log shipping to RDS/Aurora</td><td>Database Migration Service to Cloud SQL</td><td>Azure DMS to Azure SQL/Postgres</td></tr>
+<tr><td>Network</td><td>Direct Connect</td><td>Cloud Interconnect</td><td>ExpressRoute</td></tr>
+<tr><td>Landing zone</td><td>Control Tower, SCPs</td><td>Org policies, VPC-SC</td><td>Landing Zone, Azure Policy</td></tr>
+</tbody></table></div>
+<p>Pick one cloud and go deep; multi-cloud during migration multiplies the unknowns.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Inventory by interview: the undocumented cron that settles billing surfaces at cutover.</li>
+<li>Schema renames/drops mid-migration, destroying rollback.</li>
+<li>Cutting over with replication lag "probably fine"; lag threshold is a hard gate.</li>
+<li>No reverse replication, so rollback after cutover means data loss.</li>
+<li>Dual-run cost unbudgeted; programme paused halfway with the worst of both worlds.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Replication lag spikes to 10 minutes before cutover.</strong> Abort cutover, find the long transaction or bulk job causing it, reschedule; the plan's credibility depends on aborting when gates fail.</p>
+<p><strong>Cloud p95 is 400 ms versus 250 ms on-prem.</strong> Profile: usually cross-site DB calls (N+1 queries now paying RTT) or undersized instances. Fix query patterns or co-locate before shifting more traffic; do not accept regression hoping it improves.</p>
+<p><strong>A fixed-IP partner integration cannot move.</strong> Keep a proxy/relay on-prem temporarily with its own decommission date, or negotiate DNS-based endpoint; log it in the inventory as accepted debt.</p>
+<p><strong>Finance asks when savings start.</strong> Honest answer: after dual-run ends and right-sizing; migration buys agility and exit from hardware refresh first, savings second, with per-transaction cost tracked from phase 2.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Phasing and rollback design 25; replication/cutover maths and gates 25; inventory and verification 20; performance/cost validation 15; failure handling 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>&larr; Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</a><a class='next' href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>Design Global Multi-Region Active-Active Deployment with Data Residency &rarr;</a></nav>
+<p>"Strangle, do not big-bang: landing zone and ruthless inventory first, continuous database replication with checksum verification, app tier shifted by percentage behind flags, batch jobs dual-run one by one, then a seconds-long write fence to promote the cloud database with reverse replication keeping rollback alive for two weeks. Expand-only schema changes throughout, hard lag gates at cutover, and two full rehearsals. At a hypothetical 4 TB database and 60 MB/s peak write rate, the link, lag budget, and dual-run cost are planned numbers, not surprises."</p></article><nav class='pager'><a href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>&larr; Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</a><a class='next' href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>Design Global Multi-Region Active-Active Deployment with Data Residency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

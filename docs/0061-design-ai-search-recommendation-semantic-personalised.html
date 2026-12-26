@@ -116,74 +116,99 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-ai-search-recommendation-semantic-personalised">Design AI Search &amp; Recommendation (Semantic + Personalised)</h1>
-<blockquote>Lens: AI PM, AI Engineer</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design AI Search &amp; Recommendation (Semantic + Personalised)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 61; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design search plus recommendations for a content/commerce catalogue where queries are natural language ("gift for a runner who hates gadgets under $50"), results are personalised, and an AI answer summarises top results with citations. Objective: search success (click/purchase or satisfied answer) up 15% over keyword baseline, p95 results under 400 ms, answer generation streaming after results. Constraints: catalogue 50M items with prices/availability changing hourly; personalisation must respect privacy/opt-out; sponsored results labelled and separated; hallucinated products/prices are unacceptable.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Catalogue/traffic? Assume 50M items, 20M searches/day, peak 1,500 queries/s, 100M DAU browsing.</li>
+<li>Personalisation signals? Purchase/view history, follows, location, price sensitivity; opt-out honoured.</li>
+<li>Answer scope? Summary over retrieved items only, with citations; no invented items.</li>
+<li>Freshness? Price/availability updates within 15 minutes; new items searchable in 1 hour.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Queries: 20M/day, peak 1,500/s; retrieval top-200 hybrid, rank to 50, show 20
+Index: 50M items, embedding 768 dims int8 = 38 GB; BM25 index ~200 GB
+  sharded/replicated; filters: category, price, availability, location
+Feature reads: 1,500 q/s x 200 candidates = 300k candidate feature reads/s
+  -&gt; candidate features in index/co-located, user features cached per session
+Answer generation: 30% queries get AI summary, 1,500 in / 250 out tokens
+  = 6M summaries/day, streamed, cached for identical query+context class
+Recommendations: home feed precomputed per user segment + real-time rerank
+  100M DAU x 50 items refreshed hourly for active users only
+Updates: 2M item updates/day (price/stock) -&gt; streaming index updates</code></pre>
+<p>Candidate-feature locality again: ranking 200 candidates per query at 1,500 q/s cannot fetch features remotely per candidate.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>GET  /v1/search?q=&amp;user_id=&amp;filters=&amp;cursor=
+  -&gt; {results:[{item_id, title, price, availability, sponsored, reason}],
+      answer_stream_url?, facets, latency_ms}
+GET  /v1/recommendations?user_id=&amp;surface=home -&gt; items with reason codes
+POST /v1/events {user_id, item_id, type: impression|click|purchase, position, query_id}
+POST /v1/catalogue/items {item_id, title, description, price, attrs, availability}</code></pre>
+<pre><code>items(item_id, seller_id, title, description, category, price_minor, availability, updated_at)
+item_embeddings(item_id, model_version, vector_ref)
+user_profiles(user_id, interest_vector, price_band, locale, personalisation_opt_out)
+search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)</code></pre>
+<p>Price/availability in results come from the item store at render time for top results, not from stale index copies alone.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Query understanding: language detection, intent classification (navigational, transactional, exploratory), entity/constraint extraction (budget, recipient, attributes), query rewriting/expansion with synonyms and embeddings. Retrieval hybrid: BM25 for exact terms/brands/SKUs, vector ANN for semantic match, personalised candidate source from user interest vector, trending/fresh source; fusion then filtering (availability, location, policy, sponsored separation). Ranking model predicts click/purchase/satisfaction with features: relevance, personalisation affinity, price fit, quality signals (ratings, returns), freshness, diversity; sponsored slots ranked separately with labelling and relevance floor.</p>
+<p>AI answer layer retrieves top items, generates summary constrained to those items with citations to item cards; numeric verifier checks prices against item store; if retrieval confidence low, show results without answer rather than summarising weak matches. Recommendations share retrieval/ranking stack with different candidate sources and slate rules (diversity, novelty, fatigue). Feedback loop: impressions/clicks/purchases logged with position and query context; training corrects position bias; offline relevance judgements plus online A/B with search-success metric.</p>
+<p>Privacy: personalisation opt-out switches to contextual ranking; user profile deletable; sensitive categories excluded from personalisation signals; reason codes ("because you bought running shoes") shown and controllable.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Query: 'gift for runner &lt;$50'] -&gt; [Query understanding: intent,
+                                     budget/entity constraints]
+                                            |
+              +-----------------+-----------+------------+
+              v                 v                        v
+        [BM25 exact/SKU]  [Vector ANN semantic]  [Personalised + trending]
+              +-----------------+-----------+------------+
+                                v
+                    [Fusion + filters: stock, price, policy]
+                                v
+                    [Ranker: relevance, affinity, price fit,
+                     quality, diversity; sponsored separate]
+                                |
+              +-----------------+------------------+
+              v                                    v
+     [Results render first]              [AI answer: cited items only,
+      price rechecked at render           price-verified, streamed]
+[Impressions/clicks/purchases + position] -&gt; [Training, bias-corrected]</code></pre>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Hybrid retrieval + ranker + grounded answer (recommended)</td><td>Natural-language queries, large catalogue</td><td>Small catalogue, exact-match dominance</td></tr>
+<tr><td>Keyword search + filters only</td><td>SKU/part-number search</td><td>Semantic intent, discovery</td></tr>
+<tr><td>LLM answer only, no result list</td><td>Pure Q&amp;A</td><td>Shopping comparison, trust, sponsored transparency</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Index sharded by item hash/category with replicas per region; query fan-out with deadlines, partial results over failure. Hot queries cached with personalisation class key; answer cache invalidated on price/availability change for cited items. Ranking model timeout falls back to fusion order; personalisation service outage falls back to contextual ranking. Catalogue update lag monitored; stale price display is a correctness bug with alert threshold.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Search index</td><td>OpenSearch</td><td>Vertex AI Search/custom</td><td>Azure AI Search</td></tr>
+<tr><td>Ranking</td><td>Amazon SageMaker AI/EKS</td><td>Vertex AI/GKE</td><td>Azure ML/AKS</td></tr>
+<tr><td>Answer LLM</td><td>Bedrock</td><td>Gemini/Vertex AI</td><td>Azure OpenAI</td></tr>
+<tr><td>Events/features</td><td>Kinesis + ElastiCache</td><td>Pub/Sub + Memorystore</td><td>Event Hubs + Azure Managed Redis</td></tr>
+</tbody></table></div>
+<p>Item/event schemas and ranking features stay portable; index engine is replaceable.</p>
+<p>Service check: the GCP column's Vertex AI Search is Google Cloud's managed semantic-search offering; its extension/API surface is documented at https://docs.cloud.google.com/vertex-ai/generative-ai/docs/extensions/vertex-ai-search — verify ranking controls there before assuming feature parity with a self-run OpenSearch index.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Answer summarising items not in results, or prices from model memory.</li>
+<li>Sponsored results blended invisibly into organic ranking.</li>
+<li>Personalisation without opt-out or reason codes; trust and regulation both fail.</li>
+<li>Training ranker on clicks without position-bias correction.</li>
+<li>Stale price/availability from index copies shown as fact.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Semantic search hurts exact SKU queries.</strong> Intent routing: navigational/exact queries weight BM25 and exact-match boost; measure success by intent slice, not blended.</p>
+<p><strong>Answer cites a sold-out item.</strong> Availability rechecked at render; answer regenerated or item removed with citation update; cache invalidation on stock change.</p>
+<p><strong>Personalisation creates filter bubble complaints.</strong> Diversity/novelty in slate, reason codes with controls, exploration slots; measure catalogue coverage and seller concentration.</p>
+<p><strong>Latency p95 900 ms.</strong> Stage profile: query understanding, retrieval fan-out, ranking features, answer start. Results must not wait for answer; stream answer after results render.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Hybrid retrieval/query understanding 25; ranking/personalisation design 20; grounded answer safety 20; capacity/feature locality maths 20; privacy/sponsored transparency 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0060-design-a-coding-agent-for-large-repositories.html'>&larr; Design a Coding Agent for Large Repositories</a><a class='next' href='0062-design-a-personalisation-engine-next-best-action.html'>Design a Personalisation Engine (Next-Best-Action) &rarr;</a></nav>
+<p>"Query understanding extracts constraints, hybrid BM25 plus vector retrieval finds candidates, a ranker blends relevance, personal affinity, price fit, and quality with sponsored slots separated and labelled, and the AI answer summarises only retrieved items with citations and price verification. At a hypothetical 1,500 queries a second, candidate features live with the index and results render before the answer streams. Personalisation carries reason codes and opt-out, and success is measured by intent slice so semantic gains do not hide exact-search regressions."</p></article><nav class='pager'><a href='0060-design-a-coding-agent-for-large-repositories.html'>&larr; Design a Coding Agent for Large Repositories</a><a class='next' href='0062-design-a-personalisation-engine-next-best-action.html'>Design a Personalisation Engine (Next-Best-Action) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

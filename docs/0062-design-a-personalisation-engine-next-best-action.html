@@ -116,74 +116,100 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-personalisation-engine-next-best-action">Design a Personalisation Engine (Next-Best-Action)</h1>
-<blockquote>Lens: AI PM, AI Engineer</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Personalisation Engine (Next-Best-Action)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 62; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a next-best-action engine deciding, per customer and moment, the single best action across channels: offer, message, content, service nudge, or deliberately nothing. Objective: incremental revenue/retention per customer measured by holdout, contact fatigue capped, decisions explainable to marketing, service, and regulators. Constraints: channels compete (email, push, in-app, agent desktop) and historically spam independently; some actions are regulated (credit offers, collections); customer consent and preferences are hard constraints; uplift, not propensity, is the goal.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 30M customers, 5M decisions/day across channels, 200 candidate actions.</li>
+<li>Actions? Offers, education content, service alerts, retention saves, collections reminders, do-nothing.</li>
+<li>Decision latency? In-app/push triggers under 200 ms; batch campaigns daily.</li>
+<li>Measurement? Permanent 5% holdout for incrementality; per-action experiments.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Decisions: 5M/day, peak 500/s real-time triggers; score 200 actions/customer
+  naive = 100k model scores/s -&gt; precompute eligibility + propensity nightly,
+  real-time layer applies context, caps, and ranking over ~20 eligible actions
+Features: customer profile 300 features, materialised vector per customer
+  30M x 3 KB = 90 GB online store
+Fatigue: cap 3 marketing contacts/week/customer across channels
+  -&gt; global contact ledger checked in real-time path (&lt;10 ms)
+Holdout: 5% of 30M = 1.5M customers; detects 0.2 pp retention delta
+  at 80% power roughly (baseline 80% retention, paired design helps)
+Value: if NBA lifts retention 0.3 pp on 30M = 90k customers retained;
+  at hypothetical $120 margin/customer-year = $10.8M/year</code></pre>
+<p>Eligibility precomputation plus a thin real-time decision layer is what makes 200 actions scoreable inside 200 ms.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/decide {customer_id, channel, context} 
+  -&gt; {action_id|null, reason_codes[], expires_at, holdout: bool}
+POST /v1/actions {name, channel, eligibility_rules, creative_ref, cost, priority_class}
+POST /v1/outcomes {customer_id, action_id, outcome, value, ts}
+GET  /v1/customers/{id}/contact-history
+PUT  /v1/customers/{id}/preferences {consent, channel_opt_outs, frequency_cap}</code></pre>
+<pre><code>customers(customer_id, segment, consent_state, preferences JSONB, value_tier)
+actions(action_id, name, channel, eligibility JSONB, cost_minor, regulated_class, state)
+decisions(decision_id, customer_id, channel, action_id, scores JSONB, reason_codes, ts, holdout)
+contact_ledger(customer_id, channel, action_id, sent_at, outcome)
+propensities(customer_id, action_id, uplift_score, model_version, computed_at)</code></pre>
+<p>Every decision logs candidate scores and reason codes, including do-nothing, so "why did she get this offer?" is answerable.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Three layers. Eligibility and consent layer: hard rules (consent, opt-outs, regulated-action criteria, frequency caps, suppression lists) evaluated nightly into eligible action sets and rechecked real-time for consent/caps. Scoring layer: uplift models per action family estimate incremental effect versus do-nothing (trained on randomised campaign/holdout data, not observational propensity), combined with action cost and customer value into expected incremental value; service/retention actions scored on save probability times margin. Arbitration layer: channel/context-aware ranking with priority classes (service alerts beat marketing), fatigue caps via global contact ledger, diversity/cooldown rules, and do-nothing when expected value below threshold.</p>
+<p>Real-time triggers (app open, transaction, support call) call decide API; batch channels consume ranked lists generated nightly with same arbitration logic. Creative/content personalisation fills templates with customer data under brand/compliance approval; LLM-generated variants only within approved claims library, human-approved for regulated actions. Feedback: outcomes joined to decisions, uplift models retrained on experiment data, permanent holdout measures total programme incrementality, per-action A/B for new actions before entering arbitration pool.</p>
+<p>Governance: action registry with owner, eligibility, cost, regulated class, expiry; fairness monitoring (offer distribution by protected-class proxies where legally required), explainability reason codes, customer preference centre honoured across channels within minutes.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Nightly: 30M profiles, 200 actions] -&gt; [Eligibility + consent rules]
+                                            |
+                                            v
+                                  [Uplift scores per action family]
+                                            |
+[Trigger: app open/txn/call] -&gt; [Decide API &lt;200 ms]
+                                            |
+                          recheck consent + global contact ledger
+                          (cap 3 marketing contacts/week)
+                                            |
+                          [Arbitration: expected incremental value,
+                           priority class, cooldowns, do-nothing]
+                                            |
+              +-----------------------------+----------------------+
+              v                             v                      v
+        [Email/push/in-app]         [Agent desktop]        [No contact]
+[5% permanent holdout] -&gt; [Incrementality]   [Outcomes -&gt; retrain uplift]</code></pre>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Central NBA arbitration + uplift (recommended)</td><td>Many channels/actions competing</td><td>One channel, few campaigns</td></tr>
+<tr><td>Per-channel campaign tools</td><td>Team autonomy, speed</td><td>Fatigue, cannibalisation, no incrementality</td></tr>
+<tr><td>Propensity targeting only</td><td>No experiment data yet</td><td>Targets people who would buy anyway; wasted spend</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Decide API stateless with cached profiles/eligibility; contact ledger strongly consistent per customer via partitioned store. Scoring pipeline failure: serve last night's propensities with freshness flag; consent service failure: fail closed for marketing, service alerts still allowed. Campaign surge: batch generation throttled, real-time protected. Bad action creative: kill switch per action across channels in minutes.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Decide API</td><td>ECS/EKS + ElastiCache</td><td>GKE/Cloud Run + Memorystore</td><td>AKS/Container Apps + Azure Managed Redis</td></tr>
+<tr><td>Scoring/batch</td><td>EMR/Amazon SageMaker AI</td><td>BigQuery/Vertex AI</td><td>Synapse/Azure ML</td></tr>
+<tr><td>Profile/ledger</td><td>DynamoDB/RDS</td><td>Bigtable/Cloud SQL</td><td>Cosmos DB/Azure Database for PostgreSQL</td></tr>
+<tr><td>Channels</td><td>SES, AWS End User Messaging, in-app API</td><td>SendGrid/partner, FCM, in-app API</td><td>Communication Services, Notification Hubs</td></tr>
+</tbody></table></div>
+<p>Consent and contact ledger are the system of record; channel vendors are interchangeable.</p>
+<p>Service check: Amazon Pinpoint support ended on 30 October 2026, with messaging APIs continuing under AWS End User Messaging (AWS docs, https://docs.aws.amazon.com/pinpoint/latest/userguide/migrate.html) — hence SES/AWS End User Messaging in the channels row.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Propensity instead of uplift: discounts to customers who would have paid full price.</li>
+<li>Per-channel frequency caps that sum to spam.</li>
+<li>No holdout: programme value asserted, never measured.</li>
+<li>Consent checked nightly only; opt-out ignored for a day across channels.</li>
+<li>Regulated actions arbitrated like marketing offers without eligibility/explainability.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Marketing wants to blast a campaign bypassing arbitration.</strong> Priority-class exception with expiry, still subject to consent/caps, measured against holdout; bypasses logged and reported.</p>
+<p><strong>Uplift model says best action is do-nothing for 60% of customers.</strong> That is the point: contact only where incremental value exceeds cost/fatigue; show saved spend and holdout retention to prove it.</p>
+<p><strong>Customer complains about too many messages.</strong> Contact ledger shows every channel touch; preference centre and caps enforced real-time; complaint triggers suppression review.</p>
+<p><strong>New action has no uplift data.</strong> Enters via randomised exploration allocation with capped volume, graduates to arbitration when uplift estimate is credible.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Uplift/incrementality design 25; arbitration/fatigue/consent 25; real-time decision architecture 20; capacity maths 15; governance/explainability 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0061-design-ai-search-recommendation-semantic-personalised.html'>&larr; Design AI Search &amp; Recommendation (Semantic + Personalised)</a><a class='next' href='0063-design-ai-content-moderation-at-platform-scale.html'>Design AI Content Moderation at Platform Scale &rarr;</a></nav>
+<p>"Eligibility and consent first, uplift scoring second, arbitration last: nightly precomputation narrows 200 actions to the eligible few, the real-time layer applies context, global frequency caps, and expected incremental value, and do-nothing wins whenever no action clears the threshold. A permanent 5% holdout proves incrementality — at a hypothetical 30M customers, 0.3 points of retention is 90k customers — and every decision logs scores and reason codes so any offer can be explained."</p></article><nav class='pager'><a href='0061-design-ai-search-recommendation-semantic-personalised.html'>&larr; Design AI Search &amp; Recommendation (Semantic + Personalised)</a><a class='next' href='0063-design-ai-content-moderation-at-platform-scale.html'>Design AI Content Moderation at Platform Scale &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-agent-harness-memory-context-and-tool-runtime">Design an Agent Harness: Memory, Context and Tool Runtime</h1>
-<blockquote>Lens: AI Engineer</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an Agent Harness: Memory, Context and Tool Runtime</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 50; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design the harness around an LLM that turns it into a reliable agent: context assembly, short/long-term memory, tool execution sandbox, planning loop, error recovery, evaluation hooks. Objective: tasks complete within token/time budgets, behaviour reproducible from traces, memory improves results without leaking across users. Constraints: context window finite and expensive; tools fail and return junk; long tasks run for hours; the same harness serves interactive chat and background jobs.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Workloads? Assume coding/research/ops agents, 200k tasks/day, median 15 steps, p95 80 steps.</li>
+<li>Memory scope? Per-user long-term memory, per-task working memory, shared team knowledge with ACLs.</li>
+<li>Tool risk? Read tools, write tools, code execution in sandbox.</li>
+<li>Models? Harness model-agnostic; flagship and fast tiers routed per step.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Steps: 200k tasks x 15 = 3M LLM calls/day; avg context 12k in / 800 out
+  tokens/day = 3M x 12.8k = 38B; input context is 94% of tokens
+Context growth: naive history append at 800 tok/step -&gt; step 80 context
+  ~64k+ tokens; cost per step grows linearly, task cost quadratically
+  -&gt; compaction/summarisation budget: keep working context &lt;=16k tokens
+Memory store: 1M users x 200 memories x 1 KB = 200 GB + embeddings
+Sandbox: 20% steps run code, 10 s avg -&gt; 3M x .2 x 10s / 86,400 = ~70
+  concurrent sandboxes avg, 500 peak
+Trace storage: 3M steps x 30 KB = 90 GB/day</code></pre>
+<p>Input-context discipline is the economics: retrieval and compaction quality decide cost per completed task more than model price.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/tasks {goal, user_id, tools[], budget_tokens, deadline, memory_scope}
+GET  /v1/tasks/{id} -&gt; status, plan, steps[], cost, artefacts
+POST /v1/tasks/{id}/steer {instruction}   -- human guidance mid-task
+GET  /v1/memory?user_id=&amp;query=  POST /v1/memory {user_id, fact, source, ttl}
+DELETE /v1/memory/{id}                     -- user-visible, deletable memory</code></pre>
+<pre><code>tasks(task_id, user_id, goal, status, budget_tokens, spent_tokens, deadline)
+steps(task_id, seq, type, model, context_hash, tool, input_ref, output_ref, tokens, latency_ms)
+memories(memory_id, user_id, scope, text, embedding_ref, source_task, created_at, ttl, confidence)
+checkpoints(task_id, seq, state_ref, created_at)</code></pre>
+<p>Context hash per step plus stored assembled context makes any step replayable against a different model for evals.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Harness loop: plan -&gt; act (model + tools) -&gt; observe -&gt; reflect
+  budgets enforced outside model (tokens, steps, clock, tool calls)
+Context assembly (budgeted): goal/plan + retrieved memories
+  + recent steps verbatim + compaction summary + relevant schemas
+Tools run sandboxed; results truncated with artefact references</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Loop: plan (decompose goal into steps, revisable), act (model call with assembled context, tool calls), observe (validate tool output, update state), reflect on failure (retry with changed approach, escalate, or ask human). Harness enforces budgets — tokens, steps, wall clock, tool calls — outside the model, so a confused agent cannot spend unboundedly. Structured tool calling with schema validation and repair; tool results truncated/summarised with references to full output in artefact store.</p>
+<p>Context assembly is a budgeted packing problem: system instructions, task goal and plan, relevant memories (retrieved by embedding plus recency/importance), recent steps verbatim, older steps as compaction summary, tool schemas for currently relevant tools only. Compaction triggers at token threshold and is itself evaluated: summaries must preserve decisions, identifiers, and open questions, tested by replay tasks. Memory write path is selective: extract candidate facts, deduplicate against existing memories, store with source and confidence; memory read path shows provenance in trace. Users can view/delete memories; team memory respects ACLs; no cross-user leakage by construction (memory queries always scoped).</p>
+<p>Tool runtime: registry with side-effect classes, sandbox for code (no network by default, CPU/memory/time caps, filesystem snapshot per task), idempotency keys for writes, approval gates for irreversible actions. Error taxonomy: transient (retry), tool misuse (feedback to model), permission (ask human), fatal (stop with report). Observability: full trace, cost per task, step-level eval hooks, replay with model swap for regression testing.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Explicit harness with budgets/memory/compaction (recommended)</td><td>Long tasks, cost control, audit</td><td>One-shot Q&amp;A: overhead</td></tr>
+<tr><td>Thin loop: model + tools, history append</td><td>Prototypes, short tasks</td><td>Quadratic cost, no recovery, no memory governance</td></tr>
+<tr><td>Workflow graph only, no free planning</td><td>Predictable processes</td><td>Open-ended tasks needing adaptation</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless step workers, task state checkpointed per step; worker loss retries step with idempotency. Model outage: route steps to alternate tier/provider per policy. Sandbox escape attempts contained by isolation and egress deny; resource abuse capped per task/user. Memory poisoning (false facts stored) mitigated by confidence, source tracking, and user deletion; retrieval down-weights low-confidence memories.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Workers</td><td>EKS/ECS</td><td>GKE/Cloud Run</td><td>AKS/Container Apps</td></tr>
+<tr><td>Sandbox</td><td>Firecracker on EC2</td><td>gVisor on GKE</td><td>Hyper-V containers on AKS</td></tr>
+<tr><td>Memory/vector</td><td>OpenSearch/pgvector on RDS</td><td>Agent Platform Vector Search/AlloyDB</td><td>Azure AI Search/Postgres</td></tr>
+<tr><td>Traces/artefacts</td><td>S3 + Athena</td><td>GCS + BigQuery</td><td>Blob + Fabric</td></tr>
+</tbody></table></div>
+<p>Harness code and trace format stay portable; sandbox technology is the cloud-specific layer.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Appending full history forever; quadratic token cost and eventual context overflow.</li>
+<li>Memory writes for everything, retrieval of noise, no provenance or deletion.</li>
+<li>Budgets enforced by prompting the model to be careful.</li>
+<li>Tool errors returned raw and huge, poisoning context.</li>
+<li>No replayability: cannot regression-test harness or model changes.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Task quality drops after compaction change.</strong> Replay golden tasks with old/new compaction, compare completion and cost; compaction is versioned config with eval gate like a model.</p>
+<p><strong>User says agent remembered something wrong.</strong> Show memory provenance, delete/correct it, check extraction confidence threshold; corrected memory supersedes with audit trail.</p>
+<p><strong>Agent loops calling same failing tool.</strong> Progress detector: repeated identical call or no state change triggers strategy change, then human escalation; step budget is the backstop.</p>
+<p><strong>Cost per task doubled after model upgrade.</strong> Trace diff: context size, steps, retries, routing. Usually context packing or extra steps, not token price; fix assembly before renegotiating model choice.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Context economics and compaction 25; memory design/governance 20; tool runtime safety 20; loop budgets/recovery 20; trace/replay eval 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>&larr; Design Agent-to-Agent (A2A) Interoperability Between Organisations</a><a class='next' href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>Design an LLM Evals Platform (Offline, Online, Release Gates) &rarr;</a></nav>
+<p>"The harness owns everything the model should not: budgeted context packing with compaction so task cost does not grow quadratically, selective memory with provenance and user deletion, sandboxed tools with side-effect classes and approvals, and hard token/step/time budgets enforced outside the model. Every step checkpoints state and stores its assembled context hash, so tasks resume after failures and replay against new models for regression evals. At a hypothetical 3M steps a day, input context is 94% of tokens — assembly quality is the cost and quality lever."</p></article><nav class='pager'><a href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>&larr; Design Agent-to-Agent (A2A) Interoperability Between Organisations</a><a class='next' href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>Design an LLM Evals Platform (Offline, Online, Release Gates) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

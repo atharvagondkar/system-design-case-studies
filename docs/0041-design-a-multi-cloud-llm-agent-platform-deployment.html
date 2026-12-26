@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-multi-cloud-llm-agent-platform-deployment">Design a Multi-Cloud LLM / Agent Platform Deployment</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Multi-Cloud LLM / Agent Platform Deployment</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 41; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design deployment of an LLM/agent platform across AWS, GCP, and Azure so enterprise customers can run it in their cloud of choice, with one control plane, consistent policy, and no lowest-common-denominator product. Objective: same agent definitions, evals, and observability everywhere; a cloud outage degrades one region, not the product; customer data stays in the customer's cloud/region. Constraints: GPU availability differs by cloud and region; managed LLM APIs differ in models and quotas; identity systems differ (IAM, Entra ID, Google IAM).</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Deployment model? Assume SaaS control plane plus data plane per cloud, with BYOC option for regulated customers.</li>
+<li>Scale? Assume 200 enterprise tenants, 5M agent runs/day, peak 300 runs/s.</li>
+<li>Models? Mix of managed APIs per cloud plus self-hosted open models for pinned workloads.</li>
+<li>Portability requirement? Agent definitions and data exportable; no tenant locked to one cloud's proprietary AI service.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Agent runs: 5M/day; avg run = 6 LLM calls, 4k in / 800 out tokens per call
+  tokens/day = 5M x 6 x 4,800 = 144B tokens/day across clouds
+Peak concurrency: 300 runs/s x 45 s avg run = 13,500 concurrent runs
+Tool calls: 5M x 4 = 20M/day, each sandboxed, 2 s avg -&gt; 460 concurrent sandboxes avg
+Trace storage: 5M runs x 60 KB trace = 300 GB/day; 90-day retention = 27 TB
+Control plane: config/policy reads cached at data plane; writes are rare
+  (deploys, policy changes) -&gt; control plane can be single-region with replicas</code></pre>
+<p>The split is the design: control plane is low-throughput and consistency-sensitive; data plane is high-throughput, latency-sensitive, and must keep running when the control plane is unreachable.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/agents {name, definition_ref, tools[], policy_ref}        (control plane)
+POST /v1/agents/{id}/deploy {cloud, region, model_routing, replicas}
+POST /v1/runs {agent_id, input, tenant_id, idempotency_key}         (data plane)
+GET  /v1/runs/{id} -&gt; status, steps[], cost, trace_ref
+PUT  /v1/policies/{id} {allowed_tools, data_residency, budget_caps, approval_rules}</code></pre>
+<pre><code>tenants(tenant_id, cloud, region, data_residency, identity_provider)
+agents(agent_id, tenant_id, definition_version, state)
+deployments(agent_id, cloud, region, model_map JSONB, version, health)
+runs(run_id, agent_id, tenant_id, status, tokens_in, tokens_out, cost, started_at)
+policies(policy_id, tenant_id, rules JSONB, version, signed_hash)</code></pre>
+<p>Policies are signed and versioned; data planes verify signature and cache last-known-good, so a control-plane outage cannot silently widen permissions.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>CONTROL PLANE (1 primary + replicas): registry, policy, releases,
+  evals, billing aggregation  --config/policy--&gt;  data planes
+DATA PLANE per cloud/region: agent runtime + sandboxed tools
+  -&gt; LLM gateway (managed APIs + self-hosted, per-cloud mapping)
+  -&gt; state (Postgres/object store), vector store, checkpoints
+Telemetry: aggregated metrics only -&gt; control plane (no raw content)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Control plane (one primary region, read replicas): tenant/agent registry, policy authoring, deployment orchestration, eval and release management, billing aggregation. Data plane per cloud/region: agent runtime (step loop, tool execution in sandboxes, memory/checkpoint store), LLM gateway abstracting managed APIs and self-hosted pools behind one internal interface with per-cloud model mapping, vector store, and telemetry pipeline that ships aggregated metrics (not raw customer content) to the control plane.</p>
+<p>Portability layer is deliberately thin: containers on Kubernetes everywhere, object storage and Postgres-compatible state, OpenTelemetry traces, OIDC federation into each cloud's identity. Cloud-native services are used at the edges where they do not leak into agent definitions: managed LLM endpoints, KMS, load balancers. Model routing table per deployment maps logical tiers (flagship/fast/embedding) to concrete models per cloud, with eval gates verifying each mapping meets quality bars before traffic shifts.</p>
+<p>Deployment flow: agent definition promoted through environments with eval suite; orchestrator rolls data planes cloud-by-cloud, canary tenant first, automatic rollback on error/latency/cost regression. BYOC variant ships the same data-plane bundle into the customer's account/VPC with outbound-only control channel; upgrades are customer-approved windows.</p>
+<p>Failure isolation: tenant pinned to cloud/region by residency; cross-cloud failover only for tenants whose policy allows it, with data-plane state (checkpoints) replicated only where permitted. Quota management per cloud LLM API is central: the gateway tracks provider quotas and sheds to self-hosted models before hitting hard limits.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Control/data plane split, K8s data planes (recommended)</td><td>Enterprise cloud choice, residency</td><td>Operational surface x3 clouds</td></tr>
+<tr><td>Single cloud, customers come to you</td><td>Speed, simplicity, GPU deals</td><td>Regulated/locked-in enterprise deals lost</td></tr>
+<tr><td>Fully cloud-native per cloud (3 products)</td><td>Deepest native integration</td><td>Feature drift, triple eval/policy burden</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Data planes scale independently; a GPU shortage in one cloud shifts new tenants to other clouds at provisioning time, not mid-flight. Control plane outage: running agents continue on cached policy/config; new deploys pause. Provider LLM outage: gateway fails over within cloud (alternate model) then across clouds if policy allows. Cost runaway: per-tenant budget caps enforced in data plane with hard stop, since control-plane billing lag cannot be the brake.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Runtime</td><td>EKS</td><td>GKE</td><td>AKS</td></tr>
+<tr><td>Managed LLMs</td><td>Bedrock</td><td>Agent Platform (formerly Vertex AI) / Gemini</td><td>Azure OpenAI / Foundry</td></tr>
+<tr><td>State</td><td>RDS Postgres, S3, ElastiCache</td><td>Cloud SQL, GCS, Memorystore</td><td>Azure Postgres, Blob, Redis</td></tr>
+<tr><td>Identity/KMS</td><td>IAM + KMS</td><td>IAM + Cloud KMS</td><td>Entra ID + Key Vault</td></tr>
+<tr><td>Telemetry</td><td>CloudWatch/OTel</td><td>Cloud Monitoring/OTel</td><td>Azure Monitor/OTel</td></tr>
+</tbody></table></div>
+<p>Terraform modules per cloud share variables and policy; drift detection runs daily against all three.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Abstracting so hard that no cloud's strengths are usable and every feature is built thrice anyway.</li>
+<li>Control plane in the request path; its outage becomes a global agent outage.</li>
+<li>Assuming model parity across clouds without per-mapping eval gates.</li>
+<li>Replicating customer content to the control plane for "observability"; residency breach by design.</li>
+<li>Ignoring per-provider LLM quotas until a tenant launch hits them.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>A cloud region fails with 40 tenants pinned there.</strong> Residency-pinned tenants get degraded status and data-plane restart in-region when it recovers; failover-allowed tenants shift with checkpoint state. The policy decided this before the incident.</p>
+<p><strong>Customer demands their cloud's newest model day one.</strong> Add to routing table behind eval gate and canary tenant; logical tier mapping means agent definitions do not change.</p>
+<p><strong>Costs differ 2x between clouds for same workload.</strong> Publish per-cloud unit costs, steer new tenants, negotiate committed capacity where volume concentrates; do not hide the difference in blended pricing until margins break.</p>
+<p><strong>BYOC customer refuses an upgrade.</strong> Version skew policy: support N-2, security patches backported, control plane negotiates capability flags per data-plane version.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Control/data plane split 25; portability versus native tradeoff 20; residency and identity 20; capacity/cost maths 20; failure isolation 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0040-design-multiplayer-game-state-matchmaking.html'>&larr; Design Multiplayer Game State &amp; Matchmaking</a><a class='next' href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress) &rarr;</a></nav>
+<p>"One control plane for agents, policy, evals, and billing; a Kubernetes data plane per cloud and region running the agent runtime, sandboxed tools, and an LLM gateway that maps logical model tiers to each cloud's concrete models behind eval gates. Data planes cache signed policy and keep running if the control plane dies; customer content never leaves its cloud, only aggregated metrics do. At a hypothetical 5M runs a day, budget caps and provider-quota management live in the data plane, because that is where the spend happens."</p></article><nav class='pager'><a href='0040-design-multiplayer-game-state-matchmaking.html'>&larr; Design Multiplayer Game State &amp; Matchmaking</a><a class='next' href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

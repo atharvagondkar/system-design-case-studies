@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-vendor-model-selection-bake-off-system">Design a Vendor / Model Selection Bake-Off System</h1>
-<blockquote>Lens: AI PM, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Vendor / Model Selection Bake-Off System</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>Procurement and product must choose among vendor AI models/platforms with a defensible bake-off: representative evals, blind scoring, total cost, latency, data terms, exit risk — producing a decision executives and engineers both trust.</p>
+<p><strong>Objective.</strong> North-star: selection decision in 6 weeks with measured quality/cost/latency per candidate on customer-representative tasks (hypothetical). Guardrails: eval set frozen before vendor access, blind scoring where human judgement is used, TCO includes integration and exit costs.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which tasks define quality?</strong> Top 5 production use cases weighted by volume and risk; generic benchmarks are context, not criteria.</li>
+<li><strong>Hard constraints first?</strong> Data residency, retention/training terms, security certifications, deployment model — failures eliminate before scoring.</li>
+<li><strong>Decision weights agreed upfront?</strong> Quality 40%, TCO 25%, latency/reliability 15%, terms/exit 20% (example) signed by stakeholders before results.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design a Vendor / Model Selection Bake-Off System” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Candidates</td><td>5 vendors/models after constraint screen (hypothetical)</td><td></td></tr>
+<tr><td>Eval set</td><td>3,200 tasks from production-like cases, frozen and hashed</td><td>Plus 400 adversarial/edge cases</td></tr>
+<tr><td>Human scoring</td><td>Blinded pairwise on 800 outputs, 3 raters each</td><td>Inter-rater agreement reported</td></tr>
+<tr><td>Load test</td><td>Each candidate at projected peak 900 req/s</td><td>Latency/error under sustained load, not single calls</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Constraint screen -&gt; 5 candidate vendors/models
+Eval harness: identical prompts via adapters -&gt; deterministic checks
+  + calibrated judges + blinded human raters (agreement reported)
+TCO model: usage at projected volume + integration + egress + exit
+Reliability probe (sustained load, error injection) + terms review
+Decision pack: weighted scorecard + sensitivity (when winner flips)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design a Vendor / Model Selection Bake-Off System” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Eval harness runs identical prompts/context through vendor adapters; outputs scored by deterministic checks, calibrated judge models and blinded human raters.</li>
+<li>TCO model: token/compute pricing at projected volumes with growth scenarios, integration engineering, support tiers, egress, and exit/migration cost amortised.</li>
+<li>Reliability probe: sustained load, error injection, rate-limit behaviour, status history review, and reference calls with two customers per finalist.</li>
+<li>Terms review: data retention, training use, sub-processors, IP/indemnity, price-change caps, termination and data-return clauses scored by legal/procurement.</li>
+<li>Decision pack: weighted scorecard with sensitivity analysis (which weight changes flip the winner), risks and mitigation, negotiation levers.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Eval tasks sampled from real workflows with PII removed and consent checked; near-duplicates of public benchmarks excluded to reduce contamination advantage. Judge models calibrated per task against human labels; vendor-identifying formatting stripped before human scoring. Pricing modelled at p50/p90 volume scenarios because per-token prices mislead when tokenisers and verbosity differ — cost per completed task is the unit.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Bake-off quality itself is evaluated: rater agreement kappa reported, eval-set coverage vs production mix checked, results replicated on a held-out 20% slice to detect overfitting to the visible set. Post-selection: 90-day production scorecard comparing promised vs actual quality/cost/latency, feeding renewal leverage.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Bake-off cost ~$85k (engineering, rater time, vendor usage) against a 3-year contract modelled at $4.8M TCO spread between best and worst finalist. Sensitivity: winner flips only if quality weight drops below 25% or volume grows 3x — decision robust to reasonable disagreement, stated explicitly in the pack.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Run the bake-off with frozen representative evals and pre-signed decision weights. Phase 1: constraint screen (residency, retention, certifications) eliminating non-compliant candidates before scoring. Phase 2: eval harness, blinded human scoring, sustained load tests and TCO modelling at volume scenarios. Phase 3: decision pack with sensitivity analysis, reference calls and negotiation using measured gaps. Contract must include model-change notification, price caps and exit/data-return terms; 90-day post-selection scorecard verifies promises.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Benchmark-leaderboard selection: wins on speed; loses representativeness, terms review and negotiating leverage.</li>
+<li>Single-vendor pilot without bake-off: wins where incumbent integration dominates; loses price discipline and exit options — acceptable only with contractual price caps and termination rights.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Harness parallelises across candidates; rate limits negotiated for eval windows. The framework scales to re-runs: quarterly challenger evals on refreshed production samples keep incumbent honest and catch model-version regressions. Contract includes model-change notification and re-eval rights.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>Evaluate in the target estate: AWS Bedrock models, GCP Agent Platform (formerly Vertex AI), Azure OpenAI, plus direct APIs where allowed — deployment topology affects latency, residency and egress cost. Keep adapters thin so re-running the bake-off is days, not a new project.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Vendors tuning to a leaked or shared eval set.</li>
+<li>Comparing per-token prices across different tokenisers and verbosity.</li>
+<li>Human scoring unblinded, importing brand bias.</li>
+<li>Ignoring exit cost until renewal leverage is gone.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0077-design-pilot-to-production-scaling-for-ai-features.html'>&larr; Design Pilot-to-Production Scaling for AI Features</a><a class='next' href='0079-design-an-ai-analytics-bi-copilot-text-to-sql-with-trust.html'>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Top two candidates within noise on quality — decide how?</strong> Weight TCO, terms and reliability; run held-out slice and reference calls; consider dual-vendor for critical path.</p>
+<p><strong>Vendor offers steep discount for 3-year lock-in?</strong> Price the option value of exit; require price caps, model-change rights and termination for convenience thresholds.</p>
+<p><strong>Eval winner fails security review late?</strong> Constraint screen runs first precisely to prevent this; finalist backup kept warm until contract signature.</p>
+<p><strong>How often re-run?</strong> Quarterly challenger checks on refreshed samples; full bake-off at renewal or after major model releases.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>A bake-off is an evidence machine: frozen representative evals, blind scoring, cost per completed task, terms and exit priced in. Sensitivity analysis shows whether the decision is robust or a coin flip — executives deserve to know which.</p></article><nav class='pager'><a href='0077-design-pilot-to-production-scaling-for-ai-features.html'>&larr; Design Pilot-to-Production Scaling for AI Features</a><a class='next' href='0079-design-an-ai-analytics-bi-copilot-text-to-sql-with-trust.html'>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

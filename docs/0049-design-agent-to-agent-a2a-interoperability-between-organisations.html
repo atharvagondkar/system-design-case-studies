@@ -116,74 +116,86 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-agent-to-agent-a2a-interoperability-between-organisations">Design Agent-to-Agent (A2A) Interoperability Between Organisations</h1>
-<blockquote>Lens: AI Engineer, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Agent-to-Agent (A2A) Interoperability Between Organisations</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 49; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design interoperability so one company's agent can delegate tasks to another company's agent (buyer agent to supplier agent, travel agent to airline agent) with identity, authorisation, payment/budget limits, and dispute evidence. Objective: tasks complete across organisational boundaries without sharing internal data or credentials; either side can audit what was agreed; abuse and runaway delegation are contained. Constraints: no shared identity provider; agents are non-deterministic, so contracts must be about outcomes and artefacts, not internal steps; liability for wrong actions must be assignable.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Use case scope? Assume procurement/travel-style delegation: quote, book, confirm, status, cancel.</li>
+<li>Scale? Assume 10k partner organisations, 1M cross-org tasks/day, avg task 5 messages.</li>
+<li>Trust model? Bilateral agreements plus a directory; no global anonymous agent access.</li>
+<li>Money movement? Assume existing payment rails; agents authorise within caps, settlement outside protocol.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Tasks: 1M/day, 5 msgs/task = 5M messages/day (~60/s avg, 600/s peak)
+  throughput trivial; latency and trust dominate
+Task duration: minutes to days (human approval on either side)
+  -&gt; asynchronous task state machine, webhooks/polling, no held connections
+Evidence: signed message log per task ~50 KB -&gt; 50 GB/day, retain per contract
+Discovery: 10k orgs x agent cards; directory queries cacheable, low volume
+Budget exposure: per-task cap e.g. $500; aggregate in-flight caps per partner
+  to bound loss if a partner agent misbehaves</code></pre>
+<p>Asynchrony and signed evidence are the core: cross-org tasks outlive connections and end in disputes often enough that the log is a product feature.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>GET  /.well-known/agent-card.json   -&gt; {org, agent_id, capabilities[], endpoints,
+                                        auth_methods, public_keys, terms_url}
+POST /a2a/tasks {capability, input, budget_cap, deadline, idempotency_key,
+                 delegation_chain[], callback_url} -&gt; {task_id, state}
+GET  /a2a/tasks/{id}                -&gt; state, artefacts[], cost, messages[]
+POST /a2a/tasks/{id}/messages {type: input|accept|reject|cancel, payload, signature}
+POST /a2a/tasks/{id}/approve        -- human approval on delegating side</code></pre>
+<pre><code>partners(org_id, agent_id, public_keys, agreement_ref, trust_tier, caps JSONB)
+tasks(task_id, delegator_org, executor_org, capability, state, budget_cap,
+      spent, deadline, idempotency_key, created_at)
+task_messages(task_id, seq, sender_org, type, payload_hash, signature, ts)
+artefacts(task_id, artefact_id, type, uri, content_hash, produced_by)</code></pre>
+<p>Every message is signed by the sending organisation's key; payload hashes chain to previous message so the transcript is tamper-evident.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Org A agent -&gt; directory (verified agent cards) -&gt; Org B agent
+Bilateral agreement first: capabilities, budget caps, keys, terms
+Task: submit (cap, deadline, idempotency) -&gt; quote -&gt; accept
+  -&gt; working / input-required -&gt; artefacts (signed, hash-chained log)
+mTLS + message signatures + scoped OAuth; internals never exposed</code></pre>
+<p>Spec check (2026-12-26): A2A v1.0.0 is the latest released specification, Agent Card at <code>/.well-known/agent-card.json</code>; verify current docs at https://a2a-protocol.org/v1.0.0/specification before pinning task states or bindings.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Discovery via agent cards published by each organisation and indexed in a directory with verification of domain ownership; cards declare capabilities with input/output schemas, pricing hints, and terms. Before first task, partners establish a bilateral agreement (legal plus technical): allowed capabilities, budget caps, data-handling terms, liability, key exchange. Technically this is mutual TLS plus message signatures and OAuth client credentials scoped per capability.</p>
+<p>Task protocol is a state machine: submitted, working, input-required, completed, failed, cancelled, with artefacts as outputs. Delegating agent sends task with budget cap and deadline; executor may ask clarifying input, propose a quote requiring acceptance before spending, then execute internally however it likes — internal tools, models, and data are never exposed. Streaming updates via webhook with signed payloads, polling as fallback. Delegation chains: if executor sub-delegates, chain is appended with attenuated budget/deadline (never increased), and depth capped (for example 3) to prevent loops and accountability dilution.</p>
+<p>Policy enforcement on both sides: delegator checks capability, budget, partner trust tier, and requires human approval above thresholds; executor checks caller authorisation, input validation, rate limits, and its own spend caps. Prompt-injection boundary: task input from another org is untrusted data; executor agents must not follow instructions in it beyond the declared capability schema. Reputation: completion rate, dispute rate, latency per partner feed trust tiers that raise or lower caps.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Bilateral agreements + signed async tasks (recommended)</td><td>Money/liability involved, known partners</td><td>Open consumer marketplace needing instant onboarding</td></tr>
+<tr><td>Central platform mediating all tasks</td><td>Discovery, payments, dispute handling in one place</td><td>Platform takes margin/control; data concentration</td></tr>
+<tr><td>Direct API integration per partner (no agents)</td><td>Stable, high-volume, deterministic flows</td><td>Long-tail partners, flexible natural-language tasks</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless gateways per org; task state in replicated store; webhook delivery with retries and dead-letter, polling reconciles. Partner outage: tasks time out at deadline, budget holds released, delegator may re-delegate to alternate partner with new idempotency key. Key compromise: revocation list in directory, short-lived credentials, caps bound exposure. Disputes resolved from signed transcript plus artefacts; protocol defines evidence format in advance.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Gateway</td><td>ALB + ECS/EKS, ACM certs</td><td>Cloud Load Balancing + GKE</td><td>Front Door + AKS</td></tr>
+<tr><td>Keys/signing</td><td>KMS + ACM Private CA</td><td>Cloud KMS + Certificate Authority Service</td><td>Key Vault Managed HSM</td></tr>
+<tr><td>Task store</td><td>RDS/DynamoDB + S3 artefacts</td><td>Cloud SQL/Firestore + GCS</td><td>Azure Postgres/Cosmos + Blob</td></tr>
+<tr><td>Directory</td><td>Route 53 + signed cards in S3/CloudFront</td><td>Cloud DNS + GCS</td><td>Azure DNS + Blob</td></tr>
+</tbody></table></div>
+<p>Each org runs its side in its own cloud; interoperability is protocol and signatures, not shared infrastructure.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Synchronous request/response for tasks that need human approval on the other side.</li>
+<li>Budget caps enforced only by the delegator's prompt, not by executor-side checks and holds.</li>
+<li>Treating partner task input as trusted instructions inside the executor agent.</li>
+<li>No idempotency: retried booking creates two bookings.</li>
+<li>Unsigned transcripts; first dispute becomes word against word.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Executor agent quotes $480, then final cost $900.</strong> Quote-accept step binds price or cap; overage requires new acceptance or executor absorbs per agreement; signed quote is evidence.</p>
+<p><strong>Delegation loop: A delegates to B who delegates back to A.</strong> Chain inspection rejects cycles and depth beyond cap; budget attenuation makes loops economically pointless.</p>
+<p><strong>Partner's agent is compromised and spams tasks.</strong> Per-partner rate limits and aggregate caps contain it; trust tier drops, keys revoked via directory, in-flight tasks frozen for review.</p>
+<p><strong>Regulator asks who authorised a purchase.</strong> Transcript shows delegating org, human approval record above threshold, budget cap, and signed acceptance; accountability is assignable.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Trust/identity/bilateral model 25; async task protocol and state machine 25; budget/liability controls 20; injection boundary 15; evidence/disputes 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>&larr; Design an MCP Tool Platform for Enterprise Agents</a><a class='next' href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>Design an Agent Harness: Memory, Context and Tool Runtime &rarr;</a></nav>
+<p>"Agent cards for discovery, bilateral agreements for trust, and an asynchronous signed task protocol: submit with budget cap and deadline, quote and accept before spending, artefacts as outputs, every message signed and hash-chained for disputes. Delegation chains attenuate budget and cap depth, partner input is treated as untrusted data, and human approval gates spend above thresholds. At a hypothetical 1M tasks a day throughput is trivial; identity, caps, and evidence are the design."</p></article><nav class='pager'><a href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>&larr; Design an MCP Tool Platform for Enterprise Agents</a><a class='next' href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>Design an Agent Harness: Memory, Context and Tool Runtime &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

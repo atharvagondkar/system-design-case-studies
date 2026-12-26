@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-multi-agent-workflow-orchestration-platform">Design a Multi-Agent Workflow Orchestration Platform</h1>
-<blockquote>Lens: AI Engineer, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Multi-Agent Workflow Orchestration Platform</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 47; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a platform where teams define multi-agent workflows (researcher, analyst, writer, reviewer agents with tools) that run reliably for minutes to hours, with human approval steps, budgets, and full traceability. Objective: workflow completion rate above 95% excluding user cancellations, cost per run predictable within 20% of estimate, any run resumable after infrastructure failure. Constraints: agents loop and burn tokens; tools have side effects (send email, update CRM) that must not duplicate; humans approve asynchronously; debugging a failed run must not require reading raw prompts for an hour.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 500k runs/day, avg 12 agent steps, avg run 3 minutes, peak 400 concurrent steps/s.</li>
+<li>Definition style? Assume declarative graph (nodes, edges, conditions) plus code-defined agents registered as node types.</li>
+<li>Side effects? Assume tool calls classified read/write; writes need idempotency keys and optional approval.</li>
+<li>Tenancy? Internal teams first, per-team budgets and tool allowlists.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Steps: 500k runs x 12 = 6M steps/day (~70/s avg, 400/s peak)
+Tokens: per step 6k in / 1k out -&gt; 42B tokens/day; cost dominated by input
+  context re-sent each step -&gt; context management is a cost feature
+State: checkpoint per step ~50 KB -&gt; 300 GB/day writes; retain 30 days hot
+  summaries, full traces to object storage
+Human approvals: 5% of runs x 1 approval, median wait 2 h -&gt; runs must
+  park durably, holding no compute while waiting
+Retry budget: step failure 2%, retries x2 -&gt; +4% step volume, plan capacity</code></pre>
+<p>Parking runs durably during human approval and checkpointing every step are what separate an orchestration platform from a script with a for-loop.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/workflows {name, graph_definition, version}      -- validated, versioned
+POST /v1/runs {workflow_id, input, budget_tokens, idempotency_key}
+GET  /v1/runs/{id} -&gt; status, current_node, cost_so_far, pending_approvals
+POST /v1/runs/{id}/approve {node_id, decision, edited_payload?}
+POST /v1/runs/{id}/cancel</code></pre>
+<pre><code>workflows(workflow_id, version, graph JSONB, owner, state)
+runs(run_id, workflow_id, version, status, input_ref, budget, cost, started_at)
+steps(run_id, node_id, attempt, state, input_ref, output_ref, tokens, started_at, ended_at)
+tool_calls(step_id, tool, idempotency_key, request_hash, result_ref, side_effect_class)
+approvals(run_id, node_id, assignee, state, decided_by, decided_at, payload_diff)</code></pre>
+<p>Graph definition is immutable per version; in-flight runs finish on the version they started.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Run = persisted state machine (durable execution engine)
+Workers lease ready nodes -&gt; agent step (LLM + tools) -&gt; checkpoint
+  -&gt; advance graph; crash retries step with same idempotency keys
+Timers/approvals park in store (no compute held while waiting)
+Guards: max steps/tokens/wall-clock, loop detection -&gt; pause/fail</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Durable execution engine (Temporal-class or built on a workflow log): each run is a state machine persisted step by step; workers lease ready nodes, execute agent step (LLM call plus tool calls), checkpoint output, and advance the graph. Worker crash loses at most the in-flight step, which retries with the same idempotency keys so write tools deduplicate. Timers, approval waits, and scheduled nodes park in the store, not in memory.</p>
+<p>Agent node runtime: context assembly per node (only the state slices the node declares it needs, not the whole run history), model routing by node criticality, tool allowlist per node, structured output schema validation with repair retry. Loop guards: max steps per node, max tokens per run, wall-clock deadline, and progress detection (same tool call repeated) — hitting a guard pauses for human or fails with a clear reason, never silently burns budget.</p>
+<p>Human-in-the-loop nodes create approval tasks with rendered payload, diff view for edits, SLA timers, and escalation; approval can edit the payload, and the edit is recorded as the step output with provenance. Observability: trace per run (graph view with per-node latency, tokens, cost, tool calls), searchable by team/workflow/status; eval hooks run workflow versions against golden inputs before promotion. Budget enforcement in the engine: estimated cost before run, hard stop at budget, alerts at 80%.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Durable graph engine (recommended)</td><td>Long runs, approvals, side effects, audit</td><td>Simple linear chains: overhead</td></tr>
+<tr><td>Agent framework in app code (LangGraph-class)</td><td>Single team, fast iteration</td><td>Durability/tenancy rebuilt per team</td></tr>
+<tr><td>Event-driven choreography, no central graph</td><td>Loosely coupled microservices</td><td>End-to-end visibility and budget control</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Workers scale horizontally by queue; per-team concurrency quotas prevent one workflow starving others. LLM provider outage: steps retry with backoff and model failover per node policy; runs park rather than fail. Poison workflow (infinite loop) contained by guards and per-workflow circuit breaker. State store is the critical dependency: replicated, backed up, with run-state reconstruction from step log tested.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Engine/workers</td><td>EKS + Temporal on RDS</td><td>GKE + Temporal on Cloud SQL</td><td>AKS + Temporal/Durable Functions</td></tr>
+<tr><td>Queues/timers</td><td>SQS + EventBridge</td><td>Pub/Sub + Cloud Scheduler</td><td>Service Bus</td></tr>
+<tr><td>State/traces</td><td>RDS Postgres + S3</td><td>Cloud SQL + GCS</td><td>Azure Postgres + Blob</td></tr>
+<tr><td>LLM/tools</td><td>Bedrock + Lambda tools</td><td>Agent Platform (formerly Vertex AI) + Cloud Run tools</td><td>Azure OpenAI + Functions</td></tr>
+</tbody></table></div>
+<p>Keep graph definitions and traces exportable; engine choice is replaceable, workflow history is not.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>In-memory run state: first deploy or crash kills every long run.</li>
+<li>Write tools without idempotency keys; retries send the email twice.</li>
+<li>Whole-history context per step; token cost grows quadratically with steps.</li>
+<li>No loop/budget guards; one bad workflow spends a team's monthly budget overnight.</li>
+<li>Approval step holding a worker thread for hours.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>A run is stuck looping between two agents.</strong> Progress detector and step cap pause it; trace shows the cycle; fix is graph condition or node prompt, promoted as new version, stuck run cancelled or resumed with edited state.</p>
+<p><strong>Finance asks why run costs vary 5x.</strong> Per-node token accounting shows context size and retry counts; add pre-run estimate, per-node context budgets, and model routing for cheap nodes.</p>
+<p><strong>Tool vendor API is down for an hour.</strong> Steps park with backoff, runs show waiting-on-tool status, SLA timers exclude vendor wait; no duplicate writes on recovery due to idempotency keys.</p>
+<p><strong>Team wants free-form agent swarm, no graph.</strong> Allow dynamic sub-agent spawning inside a node with its own budget and trace, but keep outer graph for approvals, budgets, and audit.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Durable execution and checkpointing 25; idempotent side effects 20; budget/loop guards 20; human approval design 15; observability and eval 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0046-design-enterprise-rag-at-scale-permission-aware.html'>&larr; Design Enterprise RAG at Scale (Permission-Aware)</a><a class='next' href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>Design an MCP Tool Platform for Enterprise Agents &rarr;</a></nav>
+<p>"A durable graph engine: runs checkpoint every step, workers lease nodes, write tools carry idempotency keys, and approval waits park in the store holding no compute. Each agent node gets only the context it declares, a model tier, a tool allowlist, and loop plus budget guards enforced by the engine. At a hypothetical 500k runs a day, input-context discipline is the cost lever, and per-node traces with token accounting are how teams debug and finance trusts the bill."</p></article><nav class='pager'><a href='0046-design-enterprise-rag-at-scale-permission-aware.html'>&larr; Design Enterprise RAG at Scale (Permission-Aware)</a><a class='next' href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>Design an MCP Tool Platform for Enterprise Agents &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

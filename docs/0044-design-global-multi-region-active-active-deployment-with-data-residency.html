@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-global-multi-region-active-active-deployment-with-data-residency">Design Global Multi-Region Active-Active Deployment with Data Residency</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Global Multi-Region Active-Active Deployment with Data Residency</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 44; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design active-active deployment across EU, US, and APAC for a SaaS product where EU customer data must stay in the EU, US data in the US, and users travel. Objective: p95 API latency under 150 ms in-region, region failure loses no committed data for in-region tenants and degrades gracefully for others, residency provable to auditors. Constraints: cross-region RTT 70-180 ms makes synchronous global consensus expensive; some data is global (product catalogue, feature flags), most is tenant-scoped; deletes and exports must honour residency too.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Tenancy model? Assume tenant pinned to home region at signup; users of a tenant may travel, data does not.</li>
+<li>Scale? Assume 5,000 req/s global peak, 60% US, 30% EU, 10% APAC; 2 TB tenant data per region.</li>
+<li>Consistency needs? Strong within tenant/region; eventual for global catalogue and analytics.</li>
+<li>Failover expectation? Region loss: in-region tenants read-only or restored in second in-jurisdiction region; no silent cross-border failover for EU.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Latency budget: in-region p95 150 ms; cross-region DB write +70-180 ms RTT
+  -&gt; synchronous cross-region writes break budget and availability (CAP)
+Replication bandwidth: write rate 800 rows/s/region avg, 2 KB/row
+  = 1.6 MB/s per stream; trivial bandwidth, latency is the constraint
+Failover capacity: EU region loss shifts 30% traffic; second EU region must
+  hold 100% EU load -&gt; provisioned headroom cost ~+35% EU infra
+Global data: catalogue 50k items, flags/config small -&gt; replicate everywhere,
+  versioned, eventual consistency fine
+Backup: cross-region backups only within jurisdiction for pinned tenants</code></pre>
+<p>Residency converts failover from a technical choice into a legal one: EU tenants fail over inside the EU or not at all, and that headroom cost is quoted to the business explicitly.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>All APIs region-routed: api.eu.example.com / api.us... / api.apac...
+  global router (DNS/anycast) sends tenant traffic to home region;
+  travelling user token carries home_region claim, requests proxied or redirected
+POST /v1/tenants {name, home_region}   -- immutable without migration workflow
+GET  /v1/admin/residency-report?tenant= -&gt; data locations, backups, subprocessors</code></pre>
+<pre><code>tenants(tenant_id, home_region, residency_class, created_at)
+-- every tenant table carries tenant_id; row-level security by tenant
+global_catalogue(item_id, version, payload, updated_at)  -- replicated, LWW by version
+outbox(region, event_id, tenant_id, type, payload, ts)   -- async integration events
+audit_log(tenant_id, actor, action, region, ts)</code></pre>
+<p>Tenant home region is in the auth token and checked at the data layer, so a routing bug cannot silently write EU data to a US database.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Tenant -&gt; identity directory (tenant-&gt;home region, read-only)
+  -&gt; home-region cell: app + tenant DB + storage + queues + search
+     (no cross-region sync calls in request path)
+Within jurisdiction: 2nd region (async replication, failover)
+Global: catalogue/config replicated; analytics residency-safe only
+EU tenants fail over inside EU or not at all (legal, not technical)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Cell-based design: each region is a full cell (app tier, tenant database, object storage, queues, search) serving its pinned tenants. No cross-region synchronous calls in the request path. Global services are limited to identity directory (tenant-to-region mapping, replicated read-only), catalogue/config replication, and aggregated analytics with residency-safe anonymisation. Travelling users are routed to their tenant's home region; latency from another continent is accepted and explained, or read replicas of non-personal data are served locally.</p>
+<p>Within a jurisdiction, two regions run active-passive or active-active per tenant shard for EU/US; APAC single region with backups in-jurisdiction where required. Replication within jurisdiction is asynchronous with RPO seconds, or synchronous across AZs within a region for RPO zero on commits. Conflict handling is mostly avoided by single-writer-per-tenant: a tenant writes only in its home cell; failover promotes the replica and fences the old primary to prevent split-brain writes when it returns.</p>
+<p>Deployments roll region by region with canary tenants; schema migrations expand-only and backward compatible across versions because regions run different versions during rollout. Data residency evidence: infrastructure-as-code shows resource locations, backup policies are jurisdiction-scoped, support access is region-gated and audit-logged, and the residency report API answers auditor queries from the same metadata.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Cell per region, tenant pinned (recommended)</td><td>Residency hard requirement, latency local</td><td>Travelling-user latency, duplicated infra</td></tr>
+<tr><td>Global active-active, one logical DB (Spanner/Cosmos class)</td><td>Data can live anywhere, strong consistency global</td><td>Residency pinning fights the abstraction; cost</td></tr>
+<tr><td>Single region + CDN</td><td>Early product, no residency demand</td><td>Latency and region-loss risk at global scale</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Region failure runbook: declare, fence primaries, promote in-jurisdiction replicas, shift DNS, verify tenant writes resume, reconcile outbox events. Partial failure (one AZ) is absorbed in-region. Replication lag alarms per tenant shard; lag beyond RPO target pages before it becomes data loss. Global router failure falls back to regional endpoints published to clients. Game days per jurisdiction twice a year, including the residency check that no EU data landed outside during failover.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Cells</td><td>EKS per region, Route 53 routing</td><td>GKE per region, Cloud DNS</td><td>AKS per region, Front Door</td></tr>
+<tr><td>Tenant DB</td><td>Aurora/RDS per region</td><td>Cloud SQL/Spanner regional</td><td>Azure SQL/Postgres per region</td></tr>
+<tr><td>Object storage</td><td>S3 regional, replication in-jurisdiction</td><td>GCS regional buckets</td><td>Blob with in-geo replication</td></tr>
+<tr><td>Policy evidence</td><td>SCPs, Config rules</td><td>Org policy, VPC-SC</td><td>Azure Policy, data residency controls</td></tr>
+</tbody></table></div>
+<p>Cloud choice matters less than cell discipline; prevent cross-region resources by policy, not by convention.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>"Active-active" with synchronous cross-region writes: latency and availability both fail at 180 ms RTT.</li>
+<li>Backups, logs, or analytics quietly replicating EU personal data to a US bucket.</li>
+<li>Support/engineer access from another jurisdiction without gating and audit.</li>
+<li>Tenant region mutable by a settings toggle; migration is a workflow with data movement proof.</li>
+<li>Split-brain after failover because the old primary was never fenced.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>EU region down, business asks to fail EU tenants to US "temporarily".</strong> Refuse by design: policy blocks it, second EU region takes load; the residency promise is the product for those customers. Offer read-only degraded mode if second region is impaired.</p>
+<p><strong>A global enterprise wants one tenant across regions.</strong> Offer tenant per region with federated identity and aggregated reporting, or a residency-waiver contract with data classes split; do not quietly make one tenant multi-home.</p>
+<p><strong>Latency complaints from travelling executives.</strong> Serve non-personal reads locally, keep writes home-region, show region indicator; measure how many users actually travel before re-architecting.</p>
+<p><strong>Auditor asks where deleted data went.</strong> Deletion propagates to replicas and backups on documented timelines per jurisdiction, with tombstone audit records; restore procedures re-apply deletions.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Cell/residency architecture 30; consistency and latency maths 20; failover within jurisdiction 20; deployment/schema discipline 15; audit evidence 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>&larr; Design a Zero-Downtime Monolith-to-Cloud Migration</a><a class='next' href='0045-design-gpu-inference-fleet-deployment-capacity-cost-across-clouds.html'>Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds &rarr;</a></nav>
+<p>"Cells, not one global system: each region serves its pinned tenants end to end, no synchronous cross-region calls in the request path, global data limited to catalogue and config replicated eventually. EU tenants fail over to a second EU region or degrade — never silently to the US — and that headroom cost is stated up front. Home region travels in the auth token and is enforced at the data layer, backups and logs obey the same residency as primary data, and the residency report is generated from infrastructure metadata an auditor can check."</p></article><nav class='pager'><a href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>&larr; Design a Zero-Downtime Monolith-to-Cloud Migration</a><a class='next' href='0045-design-gpu-inference-fleet-deployment-capacity-cost-across-clouds.html'>Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-meeting-organisational-knowledge-agent">Design a Meeting &amp; Organisational Knowledge Agent</h1>
-<blockquote>Lens: AI PM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Meeting &amp; Organisational Knowledge Agent</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A meeting and organisational-knowledge agent records/transcribes meetings, extracts decisions and action items, and answers questions across docs, chats and meetings — respecting permissions, retention and employee trust.</p>
+<p><strong>Objective.</strong> North-star: action-item capture recall 90% and knowledge questions answered with citations at 85% acceptance (hypothetical). Guardrails: permission-trimmed retrieval (users see only what they could open), recording consent visible, retention/deletion honoured across indexes.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which sources and identity model?</strong> Calendar/meetings, docs, chat, tickets; ACLs mirrored from source systems per user/group.</li>
+<li><strong>Recording consent and regions?</strong> Opt-in per meeting with visible indicator; works-council/regional rules configured per country.</li>
+<li><strong>What is out of scope?</strong> Performance evaluation of individuals — stated, enforced in product and policy.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Start from demand, not from a diagram for “Design a Meeting &amp; Organisational Knowledge Agent”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Meetings</td><td>38k/day recorded, avg 42 min (hypothetical)</td><td>26.6k audio-hours/day</td></tr>
+<tr><td>Knowledge corpus</td><td>9.5M documents/messages indexed</td><td>ACL metadata per chunk</td></tr>
+<tr><td>Questions</td><td>210k/day, p95 answer under 6 s</td><td>Retrieval + generation with citations</td></tr>
+<tr><td>Retention</td><td>Transcripts 180 days default, configurable</td><td>Legal hold overrides deletion</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Calendar -&gt; capture joins meeting (consent recorded) -&gt; diarise
+  -&gt; transcribe -&gt; extract decisions/actions/risks (timestamp-linked)
+Docs/chats/transcripts -&gt; chunk + ACL tags -&gt; knowledge index
+Question -&gt; permission trimming BEFORE ranking -&gt; cited answer
+  (conflicts surfaced; weak retrieval -&gt; 'no source found')
+Admin: retention, legal hold, access audit</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Components for “Design a Meeting &amp; Organisational Knowledge Agent” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Capture joins meetings via calendar integration, diarises speakers, transcribes with domain vocabulary; consent state recorded per participant.</li>
+<li>Extraction pipeline identifies decisions, action items (owner, due date), risks and open questions, each linked to transcript timestamps; owners confirm/edit in one click.</li>
+<li>Knowledge index chunks docs/chats/transcripts with ACL tags; query-time permission trimming filters by requester's groups before ranking — never post-filter only.</li>
+<li>Answer service cites sources with freshness dates, surfaces conflicting sources instead of picking silently, and says 'no source found' when retrieval is weak.</li>
+<li>Admin console: retention policies, e-discovery/legal hold, audit of who accessed which transcript/answer sources.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>ACL synchronisation lag is the critical risk: group changes propagate within 15 min, and sensitive collections use query-time ACL checks against source. Speaker attribution errors corrupt action-item ownership, so low-confidence assignments ask for confirmation. Deduplication across doc versions prevents citing superseded policy; version and effective-date metadata ride with chunks. Employee data minimisation: private chats excluded by default, channels opt-in by owners.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: transcription WER by accent/language slice; action-item precision/recall on 600 annotated meetings; QA citation accuracy and permission tests (adversarial queries for restricted docs must return nothing). Online: answer acceptance, action-item completion rate, access-audit anomalies. Quarterly permission-penetration test with canary documents in restricted groups.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Transcription+extraction ~$0.55/meeting x 38k = $20.9k/day; indexing/QA inference $6.8k/day. Value: 38k meetings x 6 attendees x 8 min saved on notes/follow-up = 30k hours/day theoretical — claim only measured adoption cohort savings in the business case, typically a fraction.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Ship meeting capture plus permission-trimmed knowledge QA as one trust system. Phase 1: consent flows, transcription/diarisation, action-item extraction with owner confirmation in two departments. Phase 2: knowledge index with ACL bitmaps and canary permission tests; cited answers with conflict surfacing. Phase 3: org-wide rollout gated on citation accuracy, ACL test pass and retention/legal-hold drills. Individual performance scoring is excluded in product and policy, stated to employees plainly. Adoption is sequenced by department champions who validate action-item quality on their own meetings before wider invitations, because one visibly wrong assignment shared company-wide costs more trust than a month of quiet accuracy earns.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Meeting notes only, no org-wide QA: wins on privacy simplicity; loses cross-meeting knowledge retrieval value.</li>
+<li>Enterprise search without meeting capture: wins where recording is culturally/legal blocked; loses decisions/action items that live only in conversation.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Meeting peaks at hour boundaries: transcription fleet autoscales with queue smoothing, summaries within 10 min SLA. Index updates streaming for chats, batch for docs. Regional deployments for data residency; cross-region QA only where policy allows. Degradation: transcript first, extraction/QA catch up.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: Transcribe, Bedrock, OpenSearch with document-level security, managed-knowledge-base-style connectors. GCP: Speech-to-Text, Agent Search (formerly Vertex AI Search) with ACLs, Workspace integration. Azure: Teams/Graph integration, Azure OpenAI, AI Search security trimming — often natural in M365 estates. Identity provider is the real platform decision.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Post-filtering search results after ranking, leaking titles/snippets of restricted docs.</li>
+<li>Using meeting analytics for individual performance scoring after promising not to.</li>
+<li>Citing superseded document versions as current policy.</li>
+<li>Recording without clear consent state per participant and region.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0081-design-agentic-commerce-ai-shopping-agent-with-checkout.html'>&larr; Design Agentic Commerce (AI Shopping Agent with Checkout)</a><a class='next' href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Employee asks about a restricted project they cannot access?</strong> Retrieval returns nothing from it and answer does not confirm existence; canary tests verify.</p>
+<p><strong>Action item assigned to wrong person?</strong> Confidence-gated confirmation, easy reassignment, error feeds extraction eval set.</p>
+<p><strong>Legal hold vs deletion request conflict?</strong> Hold wins for scoped data, deletion proceeds elsewhere, both audited.</p>
+<p><strong>How do you prove time saved?</strong> Cohort comparison of meeting follow-up time and action-item completion, not vendor calculators.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
+<tr><td>Sizing</td><td>Exhibit arithmetic survives peak-factor and headroom checks</td></tr>
+<tr><td>Design</td><td>Data flow, stores and decision rights unambiguous</td></tr>
+<tr><td>Quality</td><td>Eval gates, drift/audit loops and rollback defined</td></tr>
+<tr><td>Cost</td><td>Unit economics tied to outcome, not raw usage</td></tr>
+<tr><td>Judgement</td><td>Alternates and failure handling argued with conditions</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Permission-trimmed retrieval and consent are the architecture; transcription and QA are features on top. Citation accuracy, action-item recall and zero ACL leakage decide whether employees trust it with real work.</p></article><nav class='pager'><a href='0081-design-agentic-commerce-ai-shopping-agent-with-checkout.html'>&larr; Design Agentic Commerce (AI Shopping Agent with Checkout)</a><a class='next' href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

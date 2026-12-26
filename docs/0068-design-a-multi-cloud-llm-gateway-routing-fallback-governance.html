@@ -116,74 +116,81 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-multi-cloud-llm-gateway-routing-fallback-governance">Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)</h1>
-<blockquote>Lens: AI Engineer, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A company uses models from several providers and clouds and wants one LLM gateway: unified API, routing by cost/latency/quality, fallback on provider failure, rate limits, caching and governance (budgets, audit, data policies) for dozens of internal teams.</p>
+<p><strong>Objective.</strong> North-star: 99.95% gateway availability and cost per successful task down 25% via routing/caching (hypothetical). Guardrails: added p95 latency under 25 ms, zero requests routed to providers violating a team's data policy, budget overruns blocked before month-end surprise.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which providers and data classes?</strong> Two frontier APIs, one cloud-hosted open model, one in-VPC model for restricted data; policy tags travel with each request.</li>
+<li><strong>Routing objective order?</strong> Hard constraints first (data, region), then quality floor per use case, then cost/latency optimisation.</li>
+<li><strong>Who owns budgets?</strong> Teams get monthly token budgets with alerts at 50/80/100% and hard caps for non-prod.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Capacity first for “Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Traffic</td><td>38M requests/day across 60 teams (hypothetical)</td><td>Peak 1,900 req/s</td></tr>
+<tr><td>Tokens</td><td>Avg 1.8k in / 450 out = 85B tokens/day</td><td>Blended $4.10/M tokens before optimisation</td></tr>
+<tr><td>Cache potential</td><td>18% near-duplicate prompts in support/search</td><td>Semantic cache target hit rate 12%</td></tr>
+<tr><td>Fallback need</td><td>Provider 5xx/throttling ~0.4% of requests</td><td>Retry budget capped to avoid storms</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Team app -&gt; gateway (auth, rate limits, policy tags: data class,
+  region, retention) -&gt; semantic/exact cache check
+  -&gt; router: constraints filter, then score (quality/latency/price)
+  -&gt; provider adapters (normalised APIs, circuit breakers, fallback)
+Metering per request (tokens/cost/cache/fallback) -&gt; billing/alerts</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Read the “Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Edge gateway authenticates team keys, enforces rate limits (token bucket per team/model) and stamps policy tags (data class, region, retention).</li>
+<li>Router scores candidate deployments on predicted quality for the task type, current latency, price and health; constraints filter before scoring.</li>
+<li>Provider adapters normalise APIs (streaming, tool calls, embeddings) and translate error codes into a common retry/fallback policy with circuit breakers.</li>
+<li>Semantic cache checks embedding similarity plus policy scope; exact cache for deterministic temperature-0 calls. Cache keys include model/policy version.</li>
+<li>Metering pipeline emits per-request usage (tokens, cost, latency, cache hit, fallback) to billing and observability within 60 s.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Routing quality priors come from offline evals per task family (summarisation, code, extraction) refreshed monthly and from online signals (user thumbs, task success, edit rate). Prompt/response logging is opt-in per data class with redaction; restricted class logs metadata only. Provider data terms (retention, training use, region) encoded as machine-checked policy, reviewed when contracts change.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Gateway evals: routing regret measured by sampling 0.5% of traffic to shadow-score alternative models; quality floor breaches alert per use case. Reliability: chaos drills kill a provider weekly in staging, monthly game-day in prod with fallback success &gt;=99% of affected requests. Cost eval: weekly report of cost per successful task by team, not cost per token alone.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Baseline spend 85B tokens/day at blended $4.10/M = $348k/day. Routing 35% of simple tasks to a model at 1/6 price saves ~$88k/day; 12% cache hit saves ~$34k/day after cache infra; total ~$226k/day, a 35% cut, before quality guardrails trim it to the 25% target. Gateway infra itself ~$9k/day at peak provisioning.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Build the gateway with policy-tagged routing, fallback and metering before optimising price. Phase 1: onboard top 10 teams by spend, enforce data-policy constraints and budgets in observe mode. Phase 2: enable cost routing and semantic cache for eligible use cases with quality floors from eval suites; shadow-score alternatives on 0.5% of traffic. Phase 3: all teams, hard budget caps for non-prod, weekly cost-per-successful-task reporting. Gate routing expansion on quality-floor adherence per use case; savings that breach floors are reversed automatically.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Single-provider direct integration per team: wins for a two-team company; loses governance, fallback and negotiating leverage at 60 teams.</li>
+<li>Open-source gateway (LiteLLM-style) self-hosted: wins on control and licence cost; loses managed policy, billing and support — budget 1-2 engineers to run it well.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Stateless gateway scales horizontally; the hot spots are rate-limit counters and cache, both sharded by team/key. Provider throttling handled by queueing low-priority batch traffic and shedding with clear 429 semantics. Multi-region active-active with policy config replicated; metering tolerates minutes of lag, enforcement does not.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: ALB + ECS/EKS gateway, Bedrock as one provider, ElastiCache for limits/cache. GCP: GKE + Apigee front door, Agent Platform (formerly Vertex AI) models. Azure: APIM + AKS, Azure OpenAI deployments. Keep gateway cloud-neutral so provider mix, not gateway hosting, drives cloud choice; egress costs modelled per route.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Routing purely on price and silently degrading quality floors.</li>
+<li>Semantic cache serving answers across data-policy boundaries.</li>
+<li>Retry storms multiplying provider outages into self-inflicted DDoS.</li>
+<li>Logging full prompts by default and creating a new sensitive-data store.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>&larr; Design Customer-VPC / Private AI Deployment (Restricted Egress)</a><a class='next' href='0069-design-ai-data-pipelines-feature-store-for-ml-llm-products.html'>Design AI Data Pipelines &amp; Feature Store for ML/LLM Products &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>A provider deprecates a model with 30 days' notice — response?</strong> Model registry with deprecation dates, automated eval of successor on golden sets, staged traffic shift with quality gates.</p>
+<p><strong>How do teams debug a bad answer?</strong> Request ID traces route decision, model version, cache status and policy tags; prompt visible only to owning team.</p>
+<p><strong>Streaming and tool calls across providers?</strong> Adapter conformance test suite per provider; features not uniformly supported are capability-flagged, not faked.</p>
+<p><strong>How is budget enforcement fair during incidents?</strong> Incident mode raises caps for on-call use cases with post-hoc review; non-prod sheds first.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
+<tr><td>Numbers</td><td>Volumes, latency budgets and staffing computed step by step</td></tr>
+<tr><td>System</td><td>Components separated by trust and latency; audit everywhere</td></tr>
+<tr><td>Assurance</td><td>Offline/online evals with thresholds and slice checks</td></tr>
+<tr><td>Value</td><td>Dominant cost named; savings measured, not claimed</td></tr>
+<tr><td>Defence</td><td>Follow-ups answered with mechanisms, not slogans</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>The gateway earns its keep three ways: constraint-safe routing, fallback that turns provider outages into latency blips, and metering that makes cost per successful task visible per team. Quality floors and policy tags are what separate it from a dumb proxy.</p></article><nav class='pager'><a href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>&larr; Design Customer-VPC / Private AI Deployment (Restricted Egress)</a><a class='next' href='0069-design-ai-data-pipelines-feature-store-for-ml-llm-products.html'>Design AI Data Pipelines &amp; Feature Store for ML/LLM Products &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

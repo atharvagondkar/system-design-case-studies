@@ -116,74 +116,81 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-regulated-healthcare-ai-clinical-documentation-triage-support">Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</h1>
-<blockquote>Lens: FDPM, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A hospital group wants ambient clinical documentation (visit audio to structured note) plus triage support that flags red-flag symptoms for nurses. Clinicians keep final authority; the system must fit EHR workflow, PHI rules and medico-legal audit.</p>
+<p><strong>Objective.</strong> North-star: clinician documentation time per visit down 40% (hypothetical baseline 11 min to 6.5 min). Guardrails: note factual-error rate under 1% of statements on audit, red-flag recall &gt;=0.98, zero PHI leaving the approved boundary.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which specialties and visit types first?</strong> Primary care and urgent care, where notes are templated; exclude psychiatry initially due to sensitivity and note style.</li>
+<li><strong>Who signs the note?</strong> The treating clinician, always; the AI drafts, highlights uncertain spans, never auto-files.</li>
+<li><strong>What latency matters?</strong> Draft ready within 60 s of visit end; triage flags within 5 s during intake.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Start from demand, not from a diagram for “Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Visits</td><td>22,000/day across 140 clinics (hypothetical)</td><td>Peak 3,400 visits/hour mid-morning</td></tr>
+<tr><td>Audio volume</td><td>22k x 14 min x 0.5 MB/min compressed = 154 GB/day</td><td>Retained 30 days hot, then per medical-record policy</td></tr>
+<tr><td>Transcription load</td><td>5,133 audio-hours/day</td><td>At 20x realtime per GPU stream, ~64 GPUs at peak with headroom</td></tr>
+<tr><td>Triage messages</td><td>9,000/day, 6% red-flag rate</td><td>540 urgent flags/day to nurse queue</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Clinic capture -&gt; encrypted audio -&gt; diarisation + medical ASR
+  -&gt; note generator (SOAP templates, grounded to transcript spans)
+  -&gt; clinician review (low-confidence highlighted) -&gt; sign -&gt; EHR
+Triage: red-flag rules || ML risk score -&gt; nurse queue (escalate-only)
+Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Components for “Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Clinic-room capture app streams encrypted audio; diarisation separates clinician/patient, and a medical ASR model with drug-name vocabulary produces a transcript with per-word confidence.</li>
+<li>Note generator (LLM with specialty templates) drafts SOAP sections, grounding every statement to transcript spans; low-confidence spans render highlighted for the clinician.</li>
+<li>Triage service runs a rules layer for hard red flags (chest pain + diaphoresis etc.) in parallel with an ML risk score; either can escalate, neither can downgrade a nurse's judgement.</li>
+<li>Integration via HL7 FHIR R4: Patient, Encounter, DocumentReference; draft lands in the EHR inbox, signed note writes back with provenance metadata.</li>
+<li>PHI vault: tokenised identifiers, region-pinned storage, break-glass access logging, BAA-covered subprocessors only.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Training/fine-tuning uses de-identified, consented transcripts with expert-annotated notes; evaluation sets are stratified by accent, age, specialty and background noise because ASR word-error rate varies 4-14% across those slices. Retrieval pulls the patient's problem list and meds from FHIR so the note reconciles against known history instead of hallucinating a clean slate. Every generated statement stores its source span offsets for audit.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline gates: ASR WER &lt;6% overall and &lt;9% worst slice; note quality scored by clinicians on 500-note samples (completeness, correctness, hallucination count) with hallucinated-medication rate required at zero in sample. Triage: sensitivity &gt;=0.98 at specificity &gt;=0.80 on retrospective labelled intakes. Online: edit-distance between draft and signed note as a quality proxy, plus monthly blinded chart audit; any serious safety event triggers model freeze and review.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>ASR+LLM inference ~$0.42/visit x 22k = $9.2k/day; platform, storage and integration amortised $3.1k/day; clinician review time is the real cost but it replaces typing: net saving at 4.5 min/visit x $1.90/min loaded clinician cost = $188k/day gross. Even at half the time saving, payback is under one quarter; the binding constraint is trust, not unit cost.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Launch ambient documentation plus one-way triage escalation in primary/urgent care first. Phase 1: two pilot clinics, shadow notes compared against clinician-written notes, WER and hallucination audits by accent/age slice. Phase 2: 30 clinics with draft-in-EHR workflow; gate on documentation minutes saved in EHR audit logs and zero ungrounded-medication incidents. Phase 3: remaining clinics and Spanish-language visits once slice thresholds pass. Triage rules layer goes live before the ML score, and the score only ever adds escalations. Expansion to new specialties requires its own note-quality audit, not extrapolation from primary care results.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Human scribes (in-person or virtual): win for complex multi-party visits and low-volume specialties; lose on cost ($25-40/visit) and scheduling at 22k visits/day.</li>
+<li>Template-and-dictation only (no LLM): wins where regulators or clinicians reject generative drafts; loses most of the time saving because structure assembly stays manual.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Peak is clinic-hours shaped, so GPU fleet scales 6x between 02:00 and 10:00; batch non-urgent note polish overnight. Failure mode is EHR downtime: drafts queue locally encrypted and sync later, triage falls back to rules-only mode with a visible banner. Multi-region active-passive with PHI residency pinned per state/country.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: HealthLake FHIR APIs, Transcribe Medical, Bedrock in a HIPAA-eligible VPC. GCP: Healthcare API (FHIR), Speech-to-Text medical models, Agent Platform (formerly Vertex AI) with VPC-SC. Azure: Health Data Services, Azure OpenAI in-region, Confidential Computing for transcript processing. Choose by existing EHR hosting; data residency beats model leaderboard gaps here.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Auto-filing notes without clinician sign-off to hit adoption metrics.</li>
+<li>Reporting average WER while elderly or accented speech slices fail.</li>
+<li>Letting the triage score downgrade nurse judgement — asymmetry must be one-way.</li>
+<li>Training on notes that contain copy-forward errors, teaching the model yesterday's mistakes.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0063-design-ai-content-moderation-at-platform-scale.html'>&larr; Design AI Content Moderation at Platform Scale</a><a class='next' href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>Design Legal Contract AI (Review, Redlines, Clause Library) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>A note invents a medication — what happens?</strong> Grounding check compares extracted meds against transcript spans and the FHIR med list; ungrounded meds block signing until resolved, and the incident enters the safety log.</p>
+<p><strong>How do you handle patient consent and recording refusal?</strong> Consent captured at check-in, visible recording indicator, one-tap pause; refusal falls back to dictation with no care penalty.</p>
+<p><strong>What about languages beyond English/Spanish?</strong> Gate launch per language on WER and note-audit thresholds; interpreter-mediated visits get a distinct workflow, not a silent degradation.</p>
+<p><strong>How do you prove time saved?</strong> EHR audit logs measure note-open to sign time, compared in a stepped-wedge rollout across clinics, not self-reported surveys.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
+<tr><td>Sizing</td><td>Exhibit arithmetic survives peak-factor and headroom checks</td></tr>
+<tr><td>Design</td><td>Data flow, stores and decision rights unambiguous</td></tr>
+<tr><td>Quality</td><td>Eval gates, drift/audit loops and rollback defined</td></tr>
+<tr><td>Cost</td><td>Unit economics tied to outcome, not raw usage</td></tr>
+<tr><td>Judgement</td><td>Alternates and failure handling argued with conditions</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>This is a drafting and flagging system with clinicians as the accountable layer. Grounding, slice-level evals and one-way triage escalation buy safety; the economics are overwhelmingly favourable once documentation minutes actually fall, which the stepped-wedge rollout must prove.</p></article><nav class='pager'><a href='0063-design-ai-content-moderation-at-platform-scale.html'>&larr; Design AI Content Moderation at Platform Scale</a><a class='next' href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>Design Legal Contract AI (Review, Redlines, Clause Library) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

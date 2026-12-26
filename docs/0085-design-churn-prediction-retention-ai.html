@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-churn-prediction-retention-ai">Design Churn Prediction &amp; Retention AI</h1>
-<blockquote>Lens: AI PM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Churn Prediction &amp; Retention AI</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A subscription business wants churn prediction and retention AI: identify at-risk customers early, choose interventions by uplift (who can be saved), allocate a limited retention budget, and prove incremental saves with experiments.</p>
+<p><strong>Objective.</strong> North-star: incremental retained revenue from interventions measured by holdout, ROI above 3x offer cost (hypothetical). Guardrails: no dark-pattern retention flows, fairness review of targeting, contact-frequency caps respected across channels.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Churn definition and horizon?</strong> Voluntary cancellation within 60 days; involuntary (payment failure) modelled separately with dunning fixes.</li>
+<li><strong>Intervention menu and costs?</strong> Discount, plan change, onboarding help, content recommendation — each with margin cost and eligibility.</li>
+<li><strong>Budget and capacity?</strong> Retention budget $1.2M/month; care team capacity for 25k proactive contacts/month.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Start from demand, not from a diagram for “Design Churn Prediction &amp; Retention AI”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Base</td><td>4.8M subscribers, monthly churn 2.1% (hypothetical)</td><td>~101k churners/month</td></tr>
+<tr><td>Scoring</td><td>Daily batch + real-time triggers (cancel-page visit, usage drop)</td><td></td></tr>
+<tr><td>Offer economics</td><td>Avg save value $310 LTV margin; discount cost $48</td><td>Break-even uplift ~15% on treated</td></tr>
+<tr><td>Experiment</td><td>10% holdout of eligible at-risk cohort</td><td>Powered to detect 1.5-point save-rate lift</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Features (usage, support, billing; leakage-audited, point-in-time)
+  -&gt; churn propensity model (triage) + uplift model (incremental save)
+  -&gt; decision engine: allocate by uplift x LTV - offer cost
+     (contact caps, eligibility, channel capacity respected)
+  -&gt; interventions (email/push/in-app/care, one offer state)
+Randomised holdouts per intervention -&gt; uplift retraining</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Components for “Design Churn Prediction &amp; Retention AI” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Feature platform: usage recency/frequency, support interactions, billing events, tenure, plan, acquisition channel — point-in-time correct, leakage-audited.</li>
+<li>Two models: churn propensity for triage, uplift model (T-learner/causal forest) estimating incremental save probability per intervention.</li>
+<li>Decision engine allocates budget by expected incremental margin (uplift x LTV - offer cost), respecting contact caps, eligibility and channel capacity.</li>
+<li>Intervention delivery across email/push/in-app/care with consistent offer state; cancel-flow save offers integrated, not a separate silo.</li>
+<li>Experimentation layer: randomised holdouts per intervention, sequential monitoring, results feed uplift retraining.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Leakage traps: cancel-page visits and save-offer redemptions must be timestamped correctly or offline AUC inflates. Uplift labels require randomised treatment data — historical targeted campaigns confound who got offers with who was saveable. Fairness: protected attributes excluded, proxy review on geography/device; offers must not systematically disadvantage groups. Payment-failure churn separated because the fix is dunning/retry optimisation, not discounts.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: propensity AUC/PR by cohort, uplift Qini curves on randomised data. Online: holdout-measured incremental saves, ROI per intervention, contact fatigue (unsubscribe/complaint rates), fairness slices. Model refresh monthly with drift checks on usage-feature distributions after product changes.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Platform/model run ~$31k/month; offer budget $1.2M/month is the real spend. At 3x ROI target, interventions must return $3.6M incremental margin — requiring ~11,600 incremental saves at $310. Targeting by propensity alone typically wastes 40-60% of offers on would-stay-anyway or unsaveable customers; uplift allocation is where the money is.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Fund interventions by uplift, proven by holdout. Phase 1: leakage-audited features, propensity model, randomised treatment data collection for the intervention menu. Phase 2: uplift models and budget allocation by expected incremental margin with contact caps. Phase 3: scale winning interventions, retire losers, quarterly fairness review. Report incremental saves and ROI per intervention from holdouts; propensity AUC is a diagnostic, not the result. Exploration allocation of roughly 5% of budget keeps testing new interventions and segments so the uplift model does not freeze around last quarter's winners while customer behaviour shifts underneath it. Finance reviews holdout-measured ROI monthly with the same rigour as marketing spend.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Propensity-only targeting with blanket discounts: wins on simplicity; loses budget efficiency and trains customers to threaten cancellation.</li>
+<li>Rules-based save offers in cancel flow only: wins for late-stage saves; loses early intervention window where usage decline is reversible.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Daily scoring trivially scales; real-time triggers on cancel intent need streaming features with minute freshness. Care capacity is the bottleneck — decision engine ranks by expected margin so human contacts go to highest-value saveable customers. Multi-brand/region rollout reuses features with local calibration.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: SageMaker, AWS End User Messaging/SES engagement, Redshift features. GCP: Agent Platform (formerly Vertex AI), BigQuery, Firebase messaging. Azure: Azure ML, Dynamics/engagement tools. CRM and billing integration quality matters more than model platform; offer state must be consistent everywhere.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Targeting highest churn probability instead of highest uplift.</li>
+<li>Training uplift on historically targeted campaign data.</li>
+<li>Counting all retained treated customers as saves without holdout.</li>
+<li>Discounting customers who would have stayed, training deal-seeking behaviour.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0084-design-ai-supply-chain-forecasting-planning-copilot.html'>&larr; Design AI Supply-Chain Forecasting &amp; Planning Copilot</a><a class='next' href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>Design Permission-Aware Enterprise Search (Beyond RAG) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Uplift model says discount works but care calls don't — trust it?</strong> Check randomised evidence per intervention and segment; reallocate budget, keep small exploration allocation to detect change.</p>
+<p><strong>Churn spikes after price rise?</strong> Cohort analysis by tenure/plan, intervention menu shifts to plan-change/value messaging; models recalibrated on new regime.</p>
+<p><strong>Fairness concern in targeting?</strong> Slice save rates and offer values by available demographic proxies; adjust constraints and document review.</p>
+<p><strong>How do you stop save-offer gaming?</strong> Eligibility cooldowns, offer value tied to tenure/value, monitor repeat-threat patterns.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
+<tr><td>Sizing</td><td>Exhibit arithmetic survives peak-factor and headroom checks</td></tr>
+<tr><td>Design</td><td>Data flow, stores and decision rights unambiguous</td></tr>
+<tr><td>Quality</td><td>Eval gates, drift/audit loops and rollback defined</td></tr>
+<tr><td>Cost</td><td>Unit economics tied to outcome, not raw usage</td></tr>
+<tr><td>Judgement</td><td>Alternates and failure handling argued with conditions</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Retention AI is a causal allocation problem: propensity finds risk, uplift finds saveability, holdouts prove incrementality. ROI per intervention, measured against randomised controls, decides budget — not model AUC.</p></article><nav class='pager'><a href='0084-design-ai-supply-chain-forecasting-planning-copilot.html'>&larr; Design AI Supply-Chain Forecasting &amp; Planning Copilot</a><a class='next' href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>Design Permission-Aware Enterprise Search (Beyond RAG) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

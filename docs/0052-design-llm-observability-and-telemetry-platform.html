@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-llm-observability-and-telemetry-platform">Design LLM Observability and Telemetry Platform</h1>
-<blockquote>Lens: AI Engineer, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design LLM Observability and Telemetry Platform</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 52; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design observability for LLM applications: traces of prompts, tool calls, retrieval, generations; quality, latency, cost dashboards; alerting on drift and failures; debugging a bad answer in minutes. Objective: every production answer traceable to model, prompt version, retrieved chunks, and tools; cost per feature/user known daily; quality regressions alerted within an hour. Constraints: prompts contain personal/sensitive data; trace volume is large; sampling must not hide rare safety failures; teams use different frameworks and providers.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 100M LLM calls/day across 40 features, avg trace 15 KB with payloads.</li>
+<li>Retention? Assume hot searchable 14 days, aggregated metrics 13 months, sampled traces 90 days.</li>
+<li>Privacy? Assume PII redaction at ingestion, per-feature data classes, access-controlled trace viewing.</li>
+<li>Signals? Latency, tokens, cost, errors, feedback, judge scores on samples, drift metrics.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Traces: 100M/day x 15 KB = 1.5 TB/day raw; too much to keep fully indexed
+  tiered: metrics for 100% (aggregated), full traces sampled 5% + all errors/
+  safety flags/feedback-negative = ~8M traces/day = 120 GB/day indexed
+Ingestion: 100M spans/day ~1,200/s avg, 10k/s peak with retries
+Judge sampling: 0.5% of calls scored by judge model = 500k/day
+  at 1.5k tokens = 750M tokens/day; sample by feature risk, not uniformly
+Cost attribution: tokens x price table by model/version; daily rollup by
+  feature, team, user tier; price changes versioned
+Alert latency: streaming aggregates 1-min windows; quality judge lag &lt;1 h</code></pre>
+<p>Sampling policy is the design: 100% metrics, sampled traces, 100% capture of errors and safety events, so rare failures are never sampled away.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>SDK/OTel ingestion: spans with attributes
+  llm.model, llm.prompt_version, llm.tokens_in/out, llm.cost, feature, tenant
+  retrieval.chunk_ids, tool.name, tool.latency, safety.flags, feedback
+GET /v1/traces/{trace_id} -&gt; span tree, payloads (access-checked, redacted view)
+GET /v1/metrics?feature=&amp;window= -&gt; latency p50/p95, cost, error, quality
+POST /v1/alerts {feature, metric, threshold, window, owner}
+GET /v1/cost?team=&amp;day= -&gt; tokens, cost by model/feature</code></pre>
+<pre><code>trace_index(trace_id, feature, ts, model, prompt_version, status, cost, user_tier, sampled_reason)
+spans(trace_id, span_id, parent_id, type, name, started_at, duration_ms, attributes JSONB)
+metrics_1m(feature, minute, calls, errors, tokens_in, tokens_out, cost, latency_hist)
+quality_samples(trace_id, judge_version, scores JSONB, sampled_at)</code></pre>
+<p>Payloads (prompt/response text) stored separately from index metadata, encrypted, with stricter access and shorter retention.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Apps/gateway --OpenTelemetry--&gt; ingestion (validate, PII redact,
+  cost enrich from versioned price table) -&gt; streaming aggregates
+Sampling: 100% metrics; traces = errors/safety/negative/high-cost
+  + random sample per feature -&gt; hot index + payload object store
+Dashboards/alerts: latency, cost, refusal, judge-score, drift</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Instrumentation via OpenTelemetry with LLM semantic conventions; SDKs for major frameworks plus gateway-level capture for teams that cannot instrument (provider proxy logs calls). Ingestion pipeline validates, redacts PII (pattern plus classifier), enriches with cost from versioned price table, computes streaming aggregates, and routes traces by sampling policy: keep all errors, safety flags, negative feedback, high-cost outliers, plus random sample per feature. Storage tiers: hot columnar/search for trace index, object storage for payloads, warehouse for long-term aggregates.</p>
+<p>Product layer: feature dashboards (latency, cost, quality, drift), trace viewer showing prompt, retrieved chunks with scores, tool calls, generation, judge scores; diff view between prompt/model versions; alerting on error rate, TTFT, cost anomaly, refusal rate, judge-score drop, input distribution drift (embedding centroid shift, language mix). Feedback joins traces by id; failure mining exports candidate eval cases to the evals platform. Access control: trace payload viewing requires feature-team membership and is audit-logged; redacted view default.</p>
+<p>Quality monitoring without ground truth: judge sampling with calibrated rubric, heuristic checks (format validity, citation presence, refusal patterns), user feedback rates, task completion where defined. Drift alerts compare current window to baseline with statistical thresholds, not fixed percentages that fire on volume changes.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>OTel-based platform, tiered sampling (recommended)</td><td>Many features/providers, privacy control</td><td>Single app: vendor SDK faster</td></tr>
+<tr><td>Buy LLM observability vendor</td><td>Fast start, polished UI</td><td>Payload data leaves boundary, cost at 100M calls/day</td></tr>
+<tr><td>Logs + dashboards only (generic APM)</td><td>Already paid for</td><td>No prompt/retrieval/judge semantics; debugging blind</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Ingestion is append-only and backpressured: SDK buffers and drops payload sampling first, never blocks the application. Pipeline lag alarms; dashboards show data freshness. Regional ingestion with residency routing for payloads. Cost-table errors corrected by reprocessing aggregates from token counts, since tokens are stored raw. Sampling rates adjustable per feature during incidents (capture 100% for one feature temporarily).</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Ingestion</td><td>Kinesis/MSK + ECS</td><td>Pub/Sub + Dataflow/GKE</td><td>Event Hubs + AKS</td></tr>
+<tr><td>Trace index</td><td>OpenSearch</td><td>BigQuery + custom search</td><td>Azure Data Explorer/AI Search</td></tr>
+<tr><td>Payload store</td><td>S3 encrypted</td><td>GCS encrypted</td><td>Blob encrypted</td></tr>
+<tr><td>Dashboards/alerts</td><td>Grafana/CloudWatch</td><td>Grafana/Cloud Monitoring</td><td>Grafana/Azure Monitor</td></tr>
+</tbody></table></div>
+<p>OpenTelemetry format is the portability guarantee; storage backends can change.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Storing all payloads forever, unredacted, broadly accessible; privacy incident waiting.</li>
+<li>Uniform random sampling that discards the rare safety failures you most need.</li>
+<li>Cost computed with today's prices for last quarter; price table must be versioned.</li>
+<li>Alerts on raw volume instead of rates/drift; every launch pages someone.</li>
+<li>Trace viewer without retrieval/tool spans; bad answer cannot be diagnosed.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Support escalates one bad answer.</strong> Trace id from feedback/support tool opens full span tree: prompt version, chunks retrieved, tool outputs, model, judge score. Fix is targeted (retrieval, prompt, tool) with eval case added.</p>
+<p><strong>Cost doubled overnight for a feature.</strong> Cost anomaly alert with breakdown by model, prompt version, user tier, tokens/call; usual causes: prompt change inflating context, retry loop, traffic mix shift.</p>
+<p><strong>Judge scores drop but feedback stable.</strong> Check judge version/drift and sample mix before declaring product regression; compare heuristic and feedback signals.</p>
+<p><strong>Privacy team asks who viewed traces.</strong> Payload access audit log by user/feature/trace; redacted default means most debugging never touches raw text.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Sampling/tiering maths 25; trace model completeness 20; privacy/redaction/access 20; quality/drift alerting 20; cost attribution 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>&larr; Design an LLM Evals Platform (Offline, Online, Release Gates)</a><a class='next' href='0053-design-llm-inference-serving-on-a-gpu-fleet-vllm.html'>Design LLM Inference Serving on a GPU Fleet (vLLM) &rarr;</a></nav>
+<p>"OpenTelemetry traces for every call, metrics aggregated for 100% of traffic, full payloads kept for errors, safety flags, negative feedback, and a per-feature random sample — roughly 8M of a hypothetical 100M daily calls — with PII redaction and access-controlled viewing. Dashboards join latency, versioned-price cost, judge-sampled quality, and drift so a regression alerts within the hour and a single bad answer opens as a complete span tree. Failure mining feeds the evals platform, closing the loop."</p></article><nav class='pager'><a href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>&larr; Design an LLM Evals Platform (Offline, Online, Release Gates)</a><a class='next' href='0053-design-llm-inference-serving-on-a-gpu-fleet-vllm.html'>Design LLM Inference Serving on a GPU Fleet (vLLM) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

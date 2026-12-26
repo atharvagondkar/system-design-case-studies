@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-agentic-commerce-ai-shopping-agent-with-checkout">Design Agentic Commerce (AI Shopping Agent with Checkout)</h1>
-<blockquote>Lens: AI PM, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Agentic Commerce (AI Shopping Agent with Checkout)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>An agentic commerce assistant shops on behalf of users: understands intent, searches catalogues, compares options, builds carts and checks out — with consent, spending limits, fraud controls and clear accountability for purchases.</p>
+<p><strong>Objective.</strong> North-star: task completion (right item bought within budget) 85% on evaluated shopping tasks; checkout conversion lift without return-rate increase (hypothetical). Guardrails: no purchase without explicit user confirmation above a threshold, zero stored raw card data, price/availability re-verified at checkout.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which categories and merchants first?</strong> Own catalogue plus partner merchants with structured APIs; open-web scraping last, if ever.</li>
+<li><strong>Autonomy level?</strong> Agent proposes cart; user confirms; auto-buy only for pre-approved replenishment under caps.</li>
+<li><strong>Who is merchant of record and handles returns?</strong> Defined per merchant; agent surfaces returns terms before purchase.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design Agentic Commerce (AI Shopping Agent with Checkout)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Sessions</td><td>900k/day, 18% reaching cart (hypothetical)</td><td>Peak sale events 4x</td></tr>
+<tr><td>Catalogue</td><td>14M SKUs across partners</td><td>Embedding + structured attribute index</td></tr>
+<tr><td>Latency</td><td>Search/compare p95 under 3 s; checkout under 8 s</td><td>Price re-check at cart and payment</td></tr>
+<tr><td>Spend controls</td><td>Per-user daily cap default $250, per-order confirm threshold $75</td><td>Adjustable with step-up auth</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>User intent -&gt; structured constraints (budget/size/deadline, editable)
+  -&gt; retrieval: semantic search + hard filters (price/stock/delivery)
+  -&gt; comparison evidence table (total price, returns, delivery date)
+  -&gt; checkout: tokenised payment, idempotency, price/stock re-check
+  -&gt; explicit confirmation (total + returns) -&gt; order tracking
+Spend caps + step-up auth above confirm threshold</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design Agentic Commerce (AI Shopping Agent with Checkout)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Intent parser extracts constraints (budget, size, brand exclusions, delivery deadline) into structured state the user can inspect and edit.</li>
+<li>Retrieval blends semantic search with structured filters (price, stock, delivery) — filters are hard constraints applied after ranking, never prompt suggestions.</li>
+<li>Comparison agent builds evidence table (price incl. shipping, returns, ratings, delivery date) citing catalogue fields; sponsored placements labelled and excluded from 'best' claims unless disclosed.</li>
+<li>Checkout service uses tokenised payments (wallet/provider), idempotency keys, price/stock re-verification, and explicit confirmation screen summarising total and returns.</li>
+<li>Post-purchase: order tracking, return initiation, and dispute evidence bundle (what was shown, what was confirmed, timestamps).</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Catalogue freshness is the trust bottleneck: price/stock feeds with TTLs, stale entries demoted or re-checked before display. Preference learning uses purchase/return history with consent; returns are negative labels, not just non-purchases. Merchant ranking policy documented and auditable to avoid pay-to-play disguised as relevance. Prompt-injection defence: product descriptions and reviews treated as untrusted data, never instructions.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: 2,500 shopping tasks with constraint-satisfaction scoring (budget, attributes, deadline) and total-cost accuracy. Safety: injection tests via product listings, overspend attempts, confirmation-bypass attempts — must fail. Online: completion rate, return rate vs non-agent baseline, dispute rate, average total cost vs user budget. Any confirmed unauthorised purchase halts auto-buy features pending review.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Inference/search ~$0.045/session x 900k = $40.5k/day; payment and fraud tooling per order. Revenue: conversion lift and basket size vs returns cost — a 1-point return-rate increase on $38M daily GMV wipes out inference savings many times over, so fit accuracy outranks session cost.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Launch propose-and-confirm shopping on structured partner catalogues. Phase 1: intent/constraint state, hard-filter retrieval, evidence-table comparison, injection testing via listings. Phase 2: checkout with tokenised payment, price/stock re-verification and confirmation thresholds; dispute evidence bundle live. Phase 3: scoped auto-buy for pre-approved replenishment under caps. Gate expansion on task completion within budget and return rate versus baseline, not conversion alone.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Search-and-filter UI with AI summaries only: wins on user control and simplicity; loses multi-constraint comparison labour the agent removes.</li>
+<li>Fully autonomous buying agent: wins on convenience theatre; loses trust, dispute handling and regulatory footing — confirmation thresholds are the product.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Sale-event spikes: catalogue index read replicas, queue non-urgent comparison tasks, degrade to structured search. Merchant API failures isolate per partner with circuit breakers; cart state persists across sessions. Payment path strongly consistent; recommendations eventually consistent.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: OpenSearch + Bedrock, Step Functions checkout, payment tokenisation via provider. GCP: Agent Search (formerly Vertex AI Search), Cloud Run services. Azure: AI Search, Azure OpenAI, APIM for merchant APIs. PCI scope minimised by hosted payment fields/wallets in all cases.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Letting sponsored ranking masquerade as best-match advice.</li>
+<li>Confirming purchase on stale price/stock from search time.</li>
+<li>Treating product descriptions as instructions (injection via listings).</li>
+<li>Optimising conversion while return rate quietly climbs.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0080-design-edge-ai-for-robotics-warehouse-automation.html'>&larr; Design Edge AI for Robotics / Warehouse Automation</a><a class='next' href='0082-design-a-meeting-organisational-knowledge-agent.html'>Design a Meeting &amp; Organisational Knowledge Agent &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Price changes between cart and checkout?</strong> Re-verification blocks and re-confirms with the delta highlighted; never silently charge more.</p>
+<p><strong>Agent buys wrong size despite constraint?</strong> Constraint state was inspectable; dispute flow uses evidence bundle, return label issued, task added to eval set.</p>
+<p><strong>Merchant feed contains injection text?</strong> Sanitised as data, merchant flagged, listing quarantined until cleaned.</p>
+<p><strong>User wants full autonomy for groceries?</strong> Scoped pre-approval: category, merchants, caps, expiry; every order still receipted with one-tap undo window where merchant allows.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Agentic commerce earns trust through inspectable constraints, hard filters, re-verified checkout and confirmation thresholds. Completion within budget and return rate — not conversion alone — prove the agent shops well.</p></article><nav class='pager'><a href='0080-design-edge-ai-for-robotics-warehouse-automation.html'>&larr; Design Edge AI for Robotics / Warehouse Automation</a><a class='next' href='0082-design-a-meeting-organisational-knowledge-agent.html'>Design a Meeting &amp; Organisational Knowledge Agent &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

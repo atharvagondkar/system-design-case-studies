@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-sre-incident-response-ai-copilot">Design an SRE / Incident-Response AI Copilot</h1>
-<blockquote>Lens: AI Engineer, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an SRE / Incident-Response AI Copilot</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>An SRE incident-response copilot correlates alerts, retrieves runbooks and past incidents, proposes diagnostic steps and draft communications, and executes only approved low-risk actions — during real outages, under time pressure.</p>
+<p><strong>Objective.</strong> North-star: MTTR down 25% and time-to-first-diagnosis under 5 min for common incident classes (hypothetical). Guardrails: no unapproved production mutations, every suggestion cited to runbook/telemetry, copilot itself meets 99.9% availability during incidents.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which services and incident classes first?</strong> Top 10 services by incident volume; known classes (deploy regression, saturation, dependency failure) before novel ones.</li>
+<li><strong>Action autonomy?</strong> Read-only diagnostics auto-run; mutations require named human approval; a small allowlist of reversible actions pre-approved per service.</li>
+<li><strong>Data sources?</strong> Metrics, logs, traces, deploys, feature flags, past postmortems, runbooks with owners and freshness dates.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Start from demand, not from a diagram for “Design an SRE / Incident-Response AI Copilot”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Incidents</td><td>1,450/month, 6% Sev1/2 (hypothetical)</td><td>Alert volume 92k/month before correlation</td></tr>
+<tr><td>Telemetry</td><td>38 TB logs/day, metrics 2.1M series</td><td>Copilot queries summarised views, not raw firehose</td></tr>
+<tr><td>Diagnosis target</td><td>First useful hypothesis under 5 min</td><td>Vs 18 min baseline median</td></tr>
+<tr><td>Action allowlist</td><td>14 reversible actions (rollback, scale, flag off)</td><td>Each with blast-radius limits</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Alerts -&gt; correlation (topology + deploy timeline) -&gt; one incident
+Context builder: deploys, flags, saturation, similar past incidents
+  -&gt; diagnostic planner: read-only checks executed, hypotheses scored
+Runbook retrieval (freshness/owner; stale flagged unverified)
+Actions: allowlisted + reversible only, blast-radius limits, approval
+Comms drafter -&gt; status updates (human-approved); postmortem draft</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Components for “Design an SRE / Incident-Response AI Copilot” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Alert correlation groups symptoms by service topology and deploy timeline, suppressing duplicate pages into one incident context.</li>
+<li>Context builder assembles recent deploys, flag changes, saturation signals, dependency health and similar past incidents into an evidence pack.</li>
+<li>Diagnostic planner proposes read-only checks (queries, dashboards) and executes them, updating hypotheses with results and confidence.</li>
+<li>Runbook retrieval with freshness/owner metadata; stale runbooks flagged, steps adapted to current architecture or marked unverified.</li>
+<li>Comms drafter produces status updates from incident timeline for human approval; postmortem draft auto-assembled from actions and telemetry.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Past postmortems are training/eval gold: replay historical incidents to test whether copilot would surface the true cause early. Runbook quality varies wildly — ownership and last-verified dates are ranking signals, and incident usage feeds runbook improvement queue. Telemetry access is read-only scoped per service; secrets in logs redacted before LLM context. Hypothesis ranking calibrated: show evidence for and against, not single confident answer.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: incident replay suite (300 historical incidents) measuring time-to-correct-hypothesis and false-lead rate. Game days monthly with copilot in loop. Online: MTTR by class, suggestion acceptance, action approval/rejection, comms edit distance. Any unapproved mutation or misleading status draft triggers safety review and autonomy reduction.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Inference/telemetry queries ~$19k/month; integration and runbook curation staffing dominates year one. Value: Sev1/2 incidents 87/month x 25% MTTR cut on 74 min median = ~27 incident-hours/month avoided, plus reduced escalation load. Price against downtime cost per service tier, not generic averages.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Deploy the copilot read-only first, autonomy earned per action. Phase 1: alert correlation, evidence packs, runbook retrieval with freshness flags for top 10 services; replay suite on 300 historical incidents. Phase 2: diagnostic planner executing read-only checks, comms drafting, game days. Phase 3: allowlisted reversible actions with approval and blast-radius limits. Gate on time-to-correct-hypothesis, MTTR by class and suggestion acceptance. On-call trust is built by publishing copilot performance after every major incident — hypotheses offered, which proved correct, actions approved — so responders calibrate reliance on evidence rather than anecdote.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>AIOps alert-correlation vendor only: wins on noise reduction; loses runbook reasoning, diagnostics and comms drafting.</li>
+<li>Chatbot over runbooks: wins demo speed; loses live telemetry context, hypothesis testing and action governance — dangerous confidence during outages.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Incident storms correlate across services; copilot scales read paths and caches topology/runbooks. If LLM provider fails, fall back to correlation + runbook links (still useful). Multi-region: copilot deployed per region so a regional outage does not kill the helper for that region.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: CloudWatch/AMP, EKS, Bedrock, Systems Manager runbooks. GCP: Cloud Monitoring/Logging, GKE, Agent Platform (formerly Vertex AI). Azure: Azure Monitor, AKS, Azure OpenAI, Automation runbooks. Observability stack integration (Datadog/Grafana/PagerDuty) matters more than cloud brand.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Autonomous mutations during novel incidents without approval.</li>
+<li>Confident single-cause answers hiding competing hypotheses.</li>
+<li>Stale runbooks presented as verified procedure.</li>
+<li>Copilot hosted in the same failure domain it must help debug.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>&larr; Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</a><a class='next' href='0089-design-a-retail-store-associate-copilot-edge-cloud.html'>Design a Retail Store Associate Copilot (Edge + Cloud) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Copilot hypothesis is wrong and team follows it — mitigation?</strong> Evidence-for/against display, competing hypotheses, cheap falsification checks first; postmortem reviews copilot influence.</p>
+<p><strong>Runbook step is outdated mid-incident?</strong> Freshness flags, owner paging option, deviation logged to runbook queue with incident link.</p>
+<p><strong>Approval fatigue for low-risk actions?</strong> Expand allowlist only with incident evidence and service-owner sign-off; audit every execution.</p>
+<p><strong>How do you prove MTTR impact?</strong> Matched incident-class comparison and replay suite, not raw MTTR trend confounded by incident mix.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
+<tr><td>Sizing</td><td>Exhibit arithmetic survives peak-factor and headroom checks</td></tr>
+<tr><td>Design</td><td>Data flow, stores and decision rights unambiguous</td></tr>
+<tr><td>Quality</td><td>Eval gates, drift/audit loops and rollback defined</td></tr>
+<tr><td>Cost</td><td>Unit economics tied to outcome, not raw usage</td></tr>
+<tr><td>Judgement</td><td>Alternates and failure handling argued with conditions</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>The copilot compresses diagnosis: correlated alerts, evidence packs, tested hypotheses, cited runbooks, human-approved actions. MTTR by incident class and suggestion quality — with autonomy earned per action — define success.</p></article><nav class='pager'><a href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>&larr; Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</a><a class='next' href='0089-design-a-retail-store-associate-copilot-edge-cloud.html'>Design a Retail Store Associate Copilot (Edge + Cloud) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -116,74 +116,95 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-sales-crm-copilot">Design a Sales / CRM Copilot</h1>
-<blockquote>Lens: AI PM, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Sales / CRM Copilot</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 59; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a copilot for sales reps inside the CRM: account research, call preparation and summaries, follow-up drafts, pipeline risk signals, forecast assistance. Objective: rep time on admin/research down 40%, CRM data completeness up, forecast accuracy improved without reps gaming the system. Constraints: CRM data is incomplete and stale; emails/calls contain sensitive customer information; reps will not use tools that feel like surveillance; generated outreach must not spam or misrepresent.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 2,000 reps, 200k accounts, 20k calls/day recorded with consent, 100k emails/day.</li>
+<li>CRM? Assume Salesforce-class CRM as system of record; copilot reads/writes via APIs with rep permissions.</li>
+<li>Data sources? CRM, email/calendar (opt-in), call recordings, product usage, public web/company data.</li>
+<li>Success metric? Admin time saved, meeting-to-opportunity conversion, forecast error, CRM field completeness.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Calls: 20k/day x 30 min = 10k hours audio/day; transcription at 20x realtime
+  = 500 GPU/CPU-hours/day batch, streaming summaries for live assist subset
+Summaries/drafts: 20k call summaries + 50k email drafts/day = 70k LLM calls
+  context per call summary: transcript 6k tokens -&gt; 120M in tokens/day
+Account research: 10k briefs/day x retrieval over CRM+web (8k context)
+Pipeline signals: nightly scoring of 50k open opportunities, trivial compute,
+  hard part is label quality (won/lost reasons)
+Storage: transcripts 20k x 40 KB = 800 MB/day; recordings retained per consent
+Time saving: 2,000 reps x 1.5 hr admin/day x 40% = 1,200 hrs/day
+  (hypothetical value at $60/hr loaded = $72k/day)</code></pre>
+<p>Transcription and summarisation are batch economics; trust and CRM write-back quality decide adoption.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/copilot/account-brief {account_id, rep_id} -&gt; brief with citations
+POST /v1/copilot/call-summary {call_id} -&gt; summary, action_items[], crm_updates_proposed[]
+POST /v1/copilot/draft-email {opportunity_id, purpose, tone} -&gt; draft (rep sends)
+GET  /v1/copilot/pipeline-risks?rep_id= -&gt; at-risk opps with reasons
+POST /v1/copilot/crm-updates/{id}/apply {accepted_fields[]}  -- rep-approved writes</code></pre>
+<pre><code>accounts(account_id, name, owner_rep, segment, last_activity_at, health_score)
+opportunities(opp_id, account_id, stage, amount, close_date, risk_score, risk_reasons JSONB)
+call_summaries(call_id, opp_id, summary_ref, action_items JSONB, consent_state)
+proposed_updates(update_id, rep_id, entity, field, old_value, new_value, source_ref, state)
+copilot_usage(rep_id, feature, accepted, edited, ts)</code></pre>
+<p>CRM writes are proposed, never silent: rep approves field changes extracted from calls/emails, with source quote attached.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Data layer syncs CRM objects, email/calendar metadata and content (rep opt-in, customer consent rules), call recordings/transcripts, product-usage signals, and licensed company data into a permission-scoped index: a rep's copilot sees only accounts they can access in CRM, enforced at retrieval. Entity resolution links emails/calls to accounts/opportunities with confidence; uncertain links ask the rep.</p>
+<p>Features: pre-call brief (account history, open opps, recent emails/calls, usage signals, news) with citations to sources; live/post-call summary with action items and proposed CRM updates; follow-up email drafts grounded in call content, rep edits and sends from own mailbox; pipeline risk model combining stage age, activity recency, stakeholder engagement, usage trend, and call sentiment, with reason codes reps can dispute; forecast roll-up showing rep commit versus model estimate with variance explanation for managers.</p>
+<p>Adoption design: copilot embedded where reps work (CRM sidebar, email client, calendar), one-click accept/edit, visible time saved, no manager surveillance views of individual prompt activity; aggregate adoption/quality metrics only. Outreach guardrails: no auto-send, suppression lists honoured, claims about product capabilities grounded in approved content library, personalisation from real account data not fabricated familiarity.</p>
+<p>Quality: summary accuracy sampled by reps/managers, CRM completeness before/after, forecast error by segment, draft acceptance/edit rate; model/prompt canary by rep cohort.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[CRM: system of record] --sync, rep permissions--&gt; [Permission-scoped index]
+[Email/calendar opt-in] --------------------------&gt;        ^
+[Calls + consent] -&gt; [Transcription] -&gt; [Summaries]        |
+[Product usage + company data] ----------------------------+
+                                                           |
+[Rep in CRM/email/calendar] -&gt; [Copilot: briefs with citations,
+                                follow-up drafts (rep sends),
+                                pipeline risk + reason codes]
+                                                           |
+                          [Proposed CRM updates + source quote]
+                                                           |
+                                          rep approves --&gt; [CRM write]
+[Managers] &lt;- aggregate adoption/forecast variance only (no prompt view)</code></pre>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Embedded copilot, proposed CRM writes (recommended)</td><td>Adoption, data quality, trust</td><td>CRM too customised to integrate</td></tr>
+<tr><td>Standalone AI sales tool</td><td>Fast pilot</td><td>Another tab, data silo, permissions drift</td></tr>
+<tr><td>Fully autonomous SDR agent</td><td>High-volume outbound, low ACV</td><td>Enterprise trust, spam/misrepresentation risk</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Batch transcription/summarisation queues with priority for same-day calls; brief generation cached per account with invalidation on new activity. CRM API rate limits respected via sync layer and bulk APIs; copilot degrades to read-only briefs if write APIs fail. Recording consent by region enforced before transcription; deletion propagates to transcripts/index.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Services</td><td>ECS/EKS</td><td>GKE/Cloud Run</td><td>AKS/Container Apps</td></tr>
+<tr><td>Transcription</td><td>Transcribe/self-hosted Whisper GPU</td><td>Speech-to-Text/self-hosted</td><td>Azure Speech/self-hosted</td></tr>
+<tr><td>LLM/retrieval</td><td>Bedrock + OpenSearch</td><td>Vertex AI + Vector Search</td><td>Azure OpenAI + AI Search</td></tr>
+<tr><td>CRM integration</td><td>Salesforce APIs via AppFlow/custom</td><td>Salesforce APIs custom</td><td>Salesforce/Dynamics APIs custom</td></tr>
+</tbody></table></div>
+<p>CRM remains system of record; copilot index is a derived, rebuildable view.</p>
+<p>API check: CRM reads/writes go through Salesforce's versioned REST API resources, so pin an API version and track its release cycle rather than coding to an unversioned endpoint (Salesforce Developers, https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html).</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Silent CRM writes from call extraction; wrong close dates poison forecast and trust.</li>
+<li>Surveillance framing: managers reading rep prompts kills adoption instantly.</li>
+<li>Briefs citing web data without source/date; rep quotes stale funding news to customer.</li>
+<li>Auto-sent outreach with fabricated personalisation.</li>
+<li>Permissions by index copy drifting from CRM sharing rules.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Reps ignore pipeline risk flags.</strong> Reason codes must be specific and disputable; measure flag precision against outcomes, tune thresholds per segment, show reps cases where flag helped.</p>
+<p><strong>Call summary invents a commitment.</strong> Grounded extraction with source quotes for action items; low-confidence items marked; QA sampling and eval set from corrected summaries.</p>
+<p><strong>Forecast model and reps disagree.</strong> Present both with variance drivers; manager review focuses on evidence (activity, stakeholders, usage), not forcing model number.</p>
+<p><strong>Customer asks for call data deletion.</strong> Consent/deletion workflow removes recording, transcript, index entries, and derived summaries, with audit confirmation.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Adoption/trust design 25; permission-scoped data layer 20; proposed-write CRM quality 20; capacity/time-saving maths 15; forecast/risk explainability 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0058-design-a-customer-support-copilot-agent-assist-auto-resolve.html'>&larr; Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</a><a class='next' href='0060-design-a-coding-agent-for-large-repositories.html'>Design a Coding Agent for Large Repositories &rarr;</a></nav>
+<p>"Embedded where reps work, permission-scoped to their CRM access, proposing rather than silently writing CRM updates with source quotes attached. Briefs cite sources, summaries extract action items with evidence, drafts are rep-sent, and pipeline risk flags carry disputable reason codes. At a hypothetical 2,000 reps, saving 40% of 1.5 admin hours a day is the headline, but adoption depends on the anti-surveillance stance: aggregate metrics for managers, individual control for reps."</p></article><nav class='pager'><a href='0058-design-a-customer-support-copilot-agent-assist-auto-resolve.html'>&larr; Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</a><a class='next' href='0060-design-a-coding-agent-for-large-repositories.html'>Design a Coding Agent for Large Repositories &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

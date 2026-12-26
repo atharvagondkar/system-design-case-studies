@@ -116,74 +116,83 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-sovereign-regulated-ai-deployment-government-defence-adjacent">Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</h1>
-<blockquote>Lens: FDE, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A government/defence-adjacent organisation needs sovereign AI deployment: classified-adjacent data, accredited enclave, air-gapped or restricted networks, supply-chain assurance and personnel controls — capability without compromising sovereignty.</p>
+<p><strong>Objective.</strong> North-star: approved AI use cases live inside accredited enclave within programme timeline; zero data flows outside boundary verified by audit (hypothetical). Guardrails: accreditation evidence complete, model provenance documented, incident response exercised with security authority.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Classification and accreditation regime?</strong> Data classification levels, enclave accreditation path, and authorising official identified before architecture.</li>
+<li><strong>Connectivity model?</strong> Fully air-gapped, one-way data diode, or restricted egress — drives update and support design.</li>
+<li><strong>Model sourcing rules?</strong> Open weights with provenance review vs vendor models in enclave; country-of-origin constraints explicit.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Enclave</td><td>2 data centres, 96 GPUs, 8k cleared users (hypothetical)</td><td></td></tr>
+<tr><td>Use cases</td><td>Document analysis, translation, logistics planning support</td><td>No autonomous weapons-adjacent functions in scope</td></tr>
+<tr><td>Update cadence</td><td>Quarterly model/software bundles via accredited transfer</td><td>Emergency patch path pre-approved</td></tr>
+<tr><td>Audit</td><td>100% admin and model-access logging to sovereign SIEM</td><td>Retention per records schedule</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Accredited enclave (sovereign cloud/on-prem, separated network)
+Model supply chain: provenance, scanning, reproducible builds, SBOM
+Cleared users (hardware tokens, least privilege, two-person rule)
+  -&gt; AI workloads (doc analysis, translation, logistics support)
+Classification tags + cross-domain guard + DLP (default-deny egress)
+Sovereign SOC, in-enclave vuln management, exercised incident plan
+Updates: quarterly accredited bundles + pre-approved emergency path</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Accredited enclave: physically/logically separated network, sovereign cloud or on-prem, hardware root of trust, FIPS-validated crypto modules as required.</li>
+<li>Model supply chain: weights provenance, training-data disclosure where available, malware/backdoor scanning, reproducible builds, SBOM for every artefact.</li>
+<li>Identity: cleared personnel only, hardware tokens, least-privilege roles, two-person rule for sensitive operations, session recording.</li>
+<li>Data controls: classification tagging at ingestion, cross-domain guard for any data movement, DLP and egress monitoring with default-deny.</li>
+<li>Operations: sovereign SOC integration, vulnerability management within enclave, exercised incident and rollback procedures.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Evaluation data created inside enclave from representative classified-adjacent material; vendor benchmarks irrelevant to acceptance. Model behaviour tested for memorisation/leakage of enclave data across classification boundaries. Prompt/response logs retained per classification with access strictly role-based. Translation and document models validated per language/domain by cleared linguists/analysts, not vendor scores.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Accreditation gates: security control evidence, penetration testing by cleared team, red-team for data exfiltration and model manipulation, supply-chain audit. Capability gates: task accuracy on enclave eval sets vs incumbent process. Continuous: audit log review, anomaly detection on access patterns, quarterly access recertification.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Enclave GPU estate and facilities dominate: ~$410k/month fully loaded at stated scale (hypothetical), plus cleared staffing premium 30-50%. Programme risk cost of failed accreditation dwarfs infra — early authorising-official engagement is the cheapest line item. Commercial cloud comparison is invalid where sovereignty forbids it; compare against incumbent manual process cost.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Stand up the accredited enclave with authorising-official engagement from day one. Phase 1: classification/data-flow design, model provenance review, supply-chain controls and accreditation evidence plan. Phase 2: enclave build, cleared operations, enclave-internal eval sets and red-team for exfiltration/manipulation. Phase 3: use-case onboarding per classification level with audit and access recertification. Capability expansion follows accreditation gates; schedule pressure never bypasses boundary verification. Personnel planning assumes cleared-staff scarcity from the start: automation of routine operations, train-the-trainer programmes and documented procedures so capability does not depend on a handful of individuals. Succession and cross-training are tracked as programme risks with owners and dates.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Commercial cloud government region: wins on speed/cost where accreditation permits; loses where sovereignty/classification forbids vendor operation.</li>
+<li>No AI, process improvement only: wins on risk avoidance; loses analyst capacity and translation throughput competitors/allies gain.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scale by adding enclave capacity in planned tranches; GPU procurement lead times drive schedule. Federation across enclaves only via accredited cross-domain solutions. Degraded operations: enclave runs autonomously during external network loss by design.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>Sovereign options: AWS GovCloud / dedicated regions, Azure Government / sovereign cloud, GCP sovereign controls — or on-prem OpenStack/Kubernetes where vendor operation is prohibited. Architecture keeps workloads portable across these; accreditation evidence is the deliverable, not cloud branding.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Designing first, engaging authorising official later.</li>
+<li>Model weights of unknown provenance in a classified enclave.</li>
+<li>Support model assuming vendor remote access that clearance forbids.</li>
+<li>Logging prompts at lower classification than the data they contain.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>&larr; Design Permission-Aware Enterprise Search (Beyond RAG)</a><a class='next' href='0088-design-an-sre-incident-response-ai-copilot.html'>Design an SRE / Incident-Response AI Copilot &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Critical CVE in serving stack, air-gapped — patch path?</strong> Pre-accredited emergency bundle process with scanning, two-person approval, staged deployment and rollback.</p>
+<p><strong>Model memorises enclave document — detection?</strong> Canary strings, extraction red-teaming, output filtering by classification tag; retraining data governance review.</p>
+<p><strong>Cleared staff shortage?</strong> Train-the-trainer, automation of routine ops, vendor staff only where clearance and contract allow — plan assumes scarcity.</p>
+<p><strong>Allied interoperability request?</strong> Cross-domain guard review per data type; share models/evals only under formal agreement.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Sovereign AI is an accreditation and supply-chain programme with models inside it. Provenance, boundary verification and cleared operations decide success; capability claims wait for enclave evals.</p></article><nav class='pager'><a href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>&larr; Design Permission-Aware Enterprise Search (Beyond RAG)</a><a class='next' href='0088-design-an-sre-incident-response-ai-copilot.html'>Design an SRE / Incident-Response AI Copilot &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

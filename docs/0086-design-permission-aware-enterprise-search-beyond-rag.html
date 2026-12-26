@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-permission-aware-enterprise-search-beyond-rag">Design Permission-Aware Enterprise Search (Beyond RAG)</h1>
-<blockquote>Lens: AI Engineer, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Permission-Aware Enterprise Search (Beyond RAG)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>Enterprise search beyond basic RAG: permission-aware retrieval across docs, tickets, code and chat, with freshness, ranking quality, citations and audit — answering 'what do we know and who can see it' for 30k employees.</p>
+<p><strong>Objective.</strong> North-star: search success (click/answer acceptance) up 25 points vs keyword baseline; zero permission leakage incidents (hypothetical). Guardrails: p95 latency under 2.5 s, citations on generated answers, stale-content rate measured and bounded.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which sources and ACL models?</strong> Docs, wiki, tickets, code, chat — each with group ACLs; identity from corporate IdP.</li>
+<li><strong>Search vs answer?</strong> Ranked results always; generated answer on top with citations when confidence sufficient.</li>
+<li><strong>Freshness needs?</strong> Tickets/chat minutes, docs hours; deletion propagation under 1 h for restricted content.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Capacity first for “Design Permission-Aware Enterprise Search (Beyond RAG)”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Corpus</td><td>42M documents/messages, 180k updates/day (hypothetical)</td><td></td></tr>
+<tr><td>Queries</td><td>1.1M/day, peak 240 qps</td><td>Long-tail technical queries dominate</td></tr>
+<tr><td>Index</td><td>Hybrid lexical + vector, ACL bitmaps per chunk</td><td>~3.8 TB index footprint</td></tr>
+<tr><td>Relevance eval</td><td>4,500 judged queries, refreshed quarterly</td><td>Click data with position-bias correction</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Connectors (incremental sync, deletions, ACL capture) -&gt; index
+Query -&gt; hybrid retrieval: BM25 (exact IDs) + vector (semantic)
+  -&gt; reciprocal-rank fusion -&gt; cross-encoder rerank top 50
+Permission trimming: ACL bitmaps DURING retrieval (+ re-verify
+  restricted collections) -&gt; cited synthesis from permitted chunks
+Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Read the “Design Permission-Aware Enterprise Search (Beyond RAG)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Connectors per source with incremental sync, deletion handling and ACL capture; content normalised with title/owner/updated-at/version metadata.</li>
+<li>Hybrid retrieval: BM25 for exact terms (error codes, IDs), vector for semantic, reciprocal-rank fusion, then cross-encoder reranking of top 50.</li>
+<li>Permission trimming via ACL bitmaps checked during retrieval, plus query-time verification for highly restricted collections.</li>
+<li>Answer layer generates cited synthesis only from retrieved, permitted chunks; insufficient evidence returns results without fabricated answer.</li>
+<li>Feedback: clicks, dwell, reformulations and explicit ratings feed ranking models with bias correction; zero-result queries triaged weekly.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Chunking respects document structure (headings, code functions, ticket threads) because fixed windows destroy technical meaning. Duplicate/version detection demotes superseded docs; owner and freshness signals rank maintained content above abandoned wikis. Query understanding expands acronyms from internal glossary and detects entity/ID lookups routed to exact match. Personalisation limited to role/team context — not individual surveillance profiles.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: nDCG@10 and recall on judged set by query class; permission tests with canary restricted docs and adversarial phrasing must return zero leakage. Online: search success rate, zero-result rate, answer citation accuracy sampled weekly, freshness lag percentiles. Ranking changes ship via A/B with guardrail metrics, not offline scores alone.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Indexing/embedding ~$58k/month, query serving $44k/month at 1.1M queries/day (hypothetical). Value: 30k employees x 3 searches/day x 4 min saved at 40% success improvement — claim a measured fraction via cohort survey and task-time studies. Connector maintenance (source API changes) is a permanent staffing line, budget 2 engineers.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Build hybrid permission-aware search with judged relevance sets. Phase 1: connectors for docs/wiki/tickets with ACL capture, deletion propagation and canary permission tests. Phase 2: hybrid retrieval, reranking, cited answer layer with insufficient-evidence honesty. Phase 3: chat/code sources, per-segment ranking A/B tests, zero-result triage loop. Gate launches on nDCG, search success and zero leakage in adversarial permission tests. Connector health is monitored like production infrastructure, with sync-lag and ACL-propagation alerts per source, since silent connector failure presents to employees as the search product simply not knowing things.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Vendor enterprise search suite: wins on connectors and support; loses ranking customisation and data control, pricing per seat at 30k users is steep.</li>
+<li>Vector-only RAG chatbot: wins demo appeal; loses exact-term queries, permission rigour and result-list usability employees expect from search.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Index shards by source/tenant with ACL bitmaps; query fan-out with timeouts per shard and partial-result honesty. Update pipeline prioritises deletions/restrictions over new content. Regional indexes for residency; global queries federate where policy allows.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: OpenSearch/Bedrock Managed Knowledge Base, Bedrock answers, IAM Identity Center groups. GCP: Agent Search (formerly Vertex AI Search) with ACLs, Workspace connectors. Azure: AI Search with security trimming, Microsoft 365 connectors, Azure OpenAI. IdP group quality is the hidden dependency in every cloud.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Vector-only retrieval failing on error codes and exact IDs.</li>
+<li>ACL filtering after ranking, leaking restricted titles.</li>
+<li>Indexing everything including abandoned duplicates, burying maintained docs.</li>
+<li>Generated answers without citations or with citations that do not entail claims.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0085-design-churn-prediction-retention-ai.html'>&larr; Design Churn Prediction &amp; Retention AI</a><a class='next' href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Restricted doc appears in results — immediate actions?</strong> Purge, audit access logs, root-cause ACL sync vs trimming bug, canary test added; incident communicated to security and doc owners.</p>
+<p><strong>Zero-result queries cluster in one domain?</strong> Connector/coverage gap or vocabulary mismatch; add source or glossary synonyms, measure fix on judged set.</p>
+<p><strong>Ranking change improves clicks but hurts expert users?</strong> Slice by query class/role; ship per-segment or revert — aggregate wins can hide expert harm.</p>
+<p><strong>How fresh is fresh enough?</strong> Per-source SLA with lag dashboards; answers display source dates so users judge currency.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
+<tr><td>Numbers</td><td>Volumes, latency budgets and staffing computed step by step</td></tr>
+<tr><td>System</td><td>Components separated by trust and latency; audit everywhere</td></tr>
+<tr><td>Assurance</td><td>Offline/online evals with thresholds and slice checks</td></tr>
+<tr><td>Value</td><td>Dominant cost named; savings measured, not claimed</td></tr>
+<tr><td>Defence</td><td>Follow-ups answered with mechanisms, not slogans</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Enterprise search is permissions, freshness and ranking quality with an answer layer on top. Hybrid retrieval, ACL-trimmed indexing and judged relevance sets separate it from a chatbot over documents.</p></article><nav class='pager'><a href='0085-design-churn-prediction-retention-ai.html'>&larr; Design Churn Prediction &amp; Retention AI</a><a class='next' href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -116,74 +116,81 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-legal-contract-ai-review-redlines-clause-library">Design Legal Contract AI (Review, Redlines, Clause Library)</h1>
-<blockquote>Lens: FDPM, AI PM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Legal Contract AI (Review, Redlines, Clause Library)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A law firm and in-house teams want AI review of commercial contracts: extract clauses, compare against a negotiation playbook, propose redlines, and answer questions with citations to exact clause text. Privilege, confidentiality walls and lawyer accountability dominate.</p>
+<p><strong>Objective.</strong> North-star: first-pass review time for a standard NDA/MSA down from 3.5 h to 45 min (hypothetical). Guardrails: clause-extraction F1 &gt;=0.95 on playbook clauses, zero cross-client data leakage, every assertion cited to a page/paragraph anchor.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which contract types and whose playbook?</strong> NDAs, MSAs, DPAs first; each client matter has its own playbook positions (preferred/fallback/walk-away).</li>
+<li><strong>Can the AI send redlines externally?</strong> No — drafts for lawyer approval inside Word; nothing leaves without a named approver.</li>
+<li><strong>What formats arrive?</strong> DOCX with tracked changes, scanned PDFs, and counterparty paper with broken numbering.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Capacity first for “Design Legal Contract AI (Review, Redlines, Clause Library)”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Volume</td><td>1,800 contracts/month, median 24 pages (hypothetical)</td><td>Peak 160/day at quarter-end</td></tr>
+<tr><td>Tokens per contract</td><td>~38k tokens after OCR/structure</td><td>Chunked by clause, not fixed windows</td></tr>
+<tr><td>Review queue</td><td>Lawyer check 45 min vs 3.5 h manual</td><td>Saves ~4,950 lawyer-hours/month at full adoption</td></tr>
+<tr><td>Matter isolation</td><td>~600 active matters</td><td>Per-matter encryption keys and ACLs</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Contract -&gt; parse to clause tree (anchors, definitions, x-refs)
+  -&gt; clause classifier + key-value extraction (caps, notice, carve-outs)
+  -&gt; playbook engine (preferred/fallback/walk-away) -&gt; deviations
+  -&gt; redline generator (tracked changes + rationale) -&gt; lawyer check
+Matter vault: per-matter index, keys, ethical walls; audit everything</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Read the “Design Legal Contract AI (Review, Redlines, Clause Library)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Ingestion parses DOCX/PDF into a clause tree (headings, numbering, definitions, cross-references) preserving anchors; OCR only where text layer is absent, with confidence flags.</li>
+<li>Clause classifier tags 60+ clause types (liability cap, indemnity, termination, governing law...) and extracts key values: cap multiples, notice periods, carve-outs.</li>
+<li>Playbook engine compares extracted positions to preferred/fallback/walk-away rules deterministically where numeric, LLM-judged where qualitative, emitting deviation severity.</li>
+<li>Redline generator proposes tracked-change edits with rationale citing playbook section; defined-term consistency checker runs across the whole document.</li>
+<li>Matter vault: per-matter vector index and keys, ethical-wall ACLs enforced in retrieval, full audit of who viewed which clause.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Retrieval is clause-level with defined-term expansion: a query about 'Services' pulls the definition plus every operative clause using it. Fine-tuning data comes from the firm's own negotiated outcomes (accepted fallbacks), never pooled across clients. Citation verification re-reads the anchor text and checks the claim is entailed; uncited or mis-cited assertions are suppressed, not shown with a warning.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Gold set: 400 lawyer-annotated contracts; gates are extraction F1 &gt;=0.95, deviation-detection recall &gt;=0.97 for walk-away items, citation accuracy &gt;=0.99 on sampled assertions. Adversarial set includes scanned, reordered and defined-term-trap contracts. Online: lawyer accept/edit/reject rates per clause type; a clause type with &gt;30% redline rejection gets playbook or prompt review before more rollout.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Inference ~$1.85/contract (extraction + comparison + redlines) x 1,800 = $3.3k/month; platform and security review amortised far exceed inference. Value: 4,950 h x $180 blended rate = $891k/month capacity released. The honest ROI question is utilisation of freed hours, so report realised matters completed, not theoretical savings.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Start with NDAs and MSAs for two practice groups, clause-graph extraction plus playbook comparison, redlines as drafts only. Phase 1: gold-set validation on 400 annotated contracts; gate extraction F1 and walk-away recall before any lawyer sees output. Phase 2: supervised use on live matters with accept/edit/reject telemetry per clause type. Phase 3: DPAs and additional clients, each with its own playbook intake and shadow run. Matter isolation and citation verification are launch blockers, not fast-follows. Expand contract types only where deviation-detection recall holds; a type that fails stays extraction-only.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Clause-library search only (no generative redlines): wins for highly regulated matters or partner preference; loses the drafting time saving.</li>
+<li>General LLM chat over uploaded PDFs: wins for one-off questions; loses on audit, matter isolation, defined-term reasoning and repeatable playbook checks at volume.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Quarter-end spike is 2.7x mean; ingestion and extraction are embarrassingly parallel per contract, lawyer attention is the bottleneck, so triage by deviation severity and deadline. Long contracts (300+ pages) chunk hierarchically with a document map so cross-references resolve. Model outages degrade to extraction-only mode with clear labelling.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: Bedrock in VPC, Textract for OCR, KMS per-matter keys. GCP: Document AI, Agent Platform (formerly Vertex AI), VPC-SC perimeters per client. Azure: Document Intelligence, Azure OpenAI, Purview for ethical walls — often the pick where firms already run M365/Word. Deployment inside firm tenant; no training on client data contractually and technically.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Chunking by fixed tokens, severing a liability cap from its carve-outs.</li>
+<li>Letting the model paraphrase a clause instead of quoting the anchor.</li>
+<li>Pooling matter data into shared indexes and leaking across ethical walls.</li>
+<li>Treating playbook fallback as approval — severity and approver still apply.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>&larr; Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</a><a class='next' href='0066-design-insurance-claims-ai-fnol-to-settlement-support.html'>Design Insurance Claims AI (FNOL to Settlement Support) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Counterparty paper uses undefined terms — what then?</strong> Defined-term graph flags undefined and unused terms as deviations with anchors; the redline proposes definitions from the playbook.</p>
+<p><strong>How do you handle privilege?</strong> Matter-level ACLs, no cross-matter retrieval, retention and legal-hold controls, and privilege legends preserved in exports.</p>
+<p><strong>A redline changes legal meaning subtly — controls?</strong> Diff-level review UI, numeric-value checker (caps, periods, percentages) that blocks silent changes, and second-lawyer approval for walk-away deviations.</p>
+<p><strong>How do you onboard a new client's playbook?</strong> Structured intake workshop converts positions to rules plus 30 example contracts; shadow-run against historical reviews before go-live.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
+<tr><td>Numbers</td><td>Volumes, latency budgets and staffing computed step by step</td></tr>
+<tr><td>System</td><td>Components separated by trust and latency; audit everywhere</td></tr>
+<tr><td>Assurance</td><td>Offline/online evals with thresholds and slice checks</td></tr>
+<tr><td>Value</td><td>Dominant cost named; savings measured, not claimed</td></tr>
+<tr><td>Defence</td><td>Follow-ups answered with mechanisms, not slogans</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>The system is a clause-graph plus playbook engine with an LLM at the edges, not a chatbot over PDFs. Citations, matter isolation and deterministic numeric checks make it defensible; time saved per contract, measured in the document system, is the metric that decides expansion.</p></article><nav class='pager'><a href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>&larr; Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</a><a class='next' href='0066-design-insurance-claims-ai-fnol-to-settlement-support.html'>Design Insurance Claims AI (FNOL to Settlement Support) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

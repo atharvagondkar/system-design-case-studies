@@ -116,74 +116,84 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-ai-content-moderation-at-platform-scale">Design AI Content Moderation at Platform Scale</h1>
-<blockquote>Lens: AI PM, AI Engineer</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design AI Content Moderation at Platform Scale</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A consumer platform ingests text posts, images and short video across 40 languages and must stop policy-violating content before it spreads, while keeping false removals low enough that creators do not churn. Enforcement ranges from silent downranking to removal and account strikes, with an appeals path.</p>
+<p><strong>Objective.</strong> North-star: violating impressions per 1,000 views below 0.5. Guardrails: false-removal rate under 0.3% of actions, p95 decision latency 800 ms for text at upload, appeal overturn rate tracked weekly by policy area.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Pre-publication or post-publication?</strong> Text and known-hash media pre-publication; novel video post-publication with distribution held until scored.</li>
+<li><strong>Which policies are zero-tolerance vs judgement calls?</strong> CSAM/terror hashes zero-tolerance and auto-remove; harassment, misinformation and borderline nudity are scored with human review bands.</li>
+<li><strong>What does a wrong decision cost each way?</strong> A missed viral violation costs trust and advertiser risk; a wrong removal costs creator revenue, so thresholds differ by reach tier.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design AI Content Moderation at Platform Scale” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Uploads</td><td>48M items/day (hypothetical)</td><td>35M text, 9M images, 4M videos; peak factor 2.8x over daily mean</td></tr>
+<tr><td>Peak ingest</td><td>~1,560 items/s</td><td>48M/86,400 x 2.8</td></tr>
+<tr><td>Human review queue</td><td>1.9% of items = 912k/day</td><td>Score band 0.35-0.85 routed to reviewers; above 0.85 auto-action</td></tr>
+<tr><td>Reviewer capacity</td><td>~1,754 reviewers/shift-equivalent</td><td>912k x 45 s = 11,400 hrs / 6.5 productive hrs, before tiering cuts it (below)</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Upload -&gt; ingest gateway (normalise, EXIF strip, hash checks &lt;20ms)
+  -&gt; tier-1 classifiers score everything
+  -&gt; policy engine (score + reach/account context, versioned config)
+     |- clear -&gt; allow        |- zero-tolerance/high -&gt; auto-action
+     |- uncertain band -&gt; large multimodal model / human review
+Video: frame+transcript sampling; viral velocity triggers re-score
+Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design AI Content Moderation at Platform Scale” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Ingest gateway normalises media, strips EXIF, computes perceptual hashes (PhotoDNA-style) and exact hashes checked against known-bad lists in under 20 ms.</li>
+<li>Tier-1 cheap classifiers (distilled transformer for text, small CNN for image frames) score everything; only the uncertain band escalates to a large multimodal model, cutting GPU spend roughly 12x.</li>
+<li>Policy engine maps scores plus context (account history, reach velocity, reports) to actions: allow, downrank, age-gate, remove, strike — thresholds are versioned config, not code.</li>
+<li>Video path samples 1 frame/2 s plus audio transcript; a viral-velocity trigger re-scores content whose views/hour crosses 50k.</li>
+<li>Appeals service re-queues with full evidence bundle; overturns feed a labelled dataset within 24 h.</li>
+<li>Every decision writes an immutable audit record: model version, scores, policy version, reviewer ID if any.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Feature store holds account age, prior strikes, follower count and report rate with point-in-time correctness for training. Training data mixes human labels, appeal outcomes and synthetic edge cases per language; low-resource languages get multilingual embeddings plus native-speaker review rather than machine-translated labels, which silently import English policy nuances. Labels carry policy-version tags so a policy change does not poison older training rows.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: per-policy precision/recall on a frozen 200k-item gold set, sliced by language and media type; launch gate is recall &gt;=0.92 on zero-tolerance classes at precision &gt;=0.98. Online: sampled human audit of 5,000 decisions/day estimates prevalence and false-removal rate; shadow mode for two weeks before any threshold change. Drift alarms fire when score distribution PSI exceeds 0.2 or a language slice's overturn rate doubles.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Tier-1 inference at $0.0004/item x 48M = $19.2k/day; escalated 6% to large model at $0.006 = $17.3k/day. Human review dominates: after auto-action bands and duplicate-hash suppression, 380k reviews/day x $0.55 loaded = $209k/day. Total ~$246k/day, i.e. $5.10 per 1,000 items moderated; reviewer tooling that cuts handling time 45 s to 35 s saves ~$46k/day, more than any model optimisation.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Ship the tiered design with auto-action above 0.85, human band 0.35-0.85, and distribution hold for novel video. Phase 1 (weeks 1-6): hash matching plus tier-1 classifiers in shadow mode, measuring prevalence and false-removal on the daily audit sample. Phase 2: enable auto-action for zero-tolerance and spam classes only; harassment/misinformation stay human-banded until per-language overturn rates are stable for four weeks. Phase 3: expand auto-action by policy area where precision exceeds 98% in audit, and reinvest reviewer savings into low-resource language coverage. Gate each phase on violating-impressions rate and false-removal rate jointly; a phase that improves one by worsening the other beyond guardrail does not advance.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>All-human review for everything above a low threshold: wins only for small platforms under ~1M items/day where reviewer cost beats ML platform fixed cost.</li>
+<li>Fully automated with no human band: wins for hash-matched and spam classes where precision exceeds 99.5%; loses on harassment/misinformation where context flips labels and appeal overturns spike.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Bottleneck is reviewer throughput during viral events, not inference: a 10x spike in one policy area saturates queues, so priority = expected harm (reach velocity x severity) and low-severity queues degrade to downrank-only. Kafka partitions by content ID; classifier fleet autoscales on queue lag, with spot capacity for video frame extraction.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: S3 + Rekognition-style custom models on SageMaker endpoints, MSK for ingest, DynamoDB for decision audit. GCP: Pub/Sub + Agent Platform (formerly Vertex AI), BigQuery for prevalence analytics. Azure: Event Hubs + Azure AI Content Safety as tier-1 with custom models behind AKS. In all three, keep hash-list matching in-region for legal reporting duties.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Optimising aggregate accuracy while a low-resource language slice fails silently.</li>
+<li>Training on reviewer labels without appeal outcomes, baking in reviewer bias.</li>
+<li>Auto-removing at one global threshold regardless of creator reach or policy severity.</li>
+<li>Letting report brigading trigger removal — reports are a signal, never a verdict.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0062-design-a-personalisation-engine-next-best-action.html'>&larr; Design a Personalisation Engine (Next-Best-Action)</a><a class='next' href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>How do you handle a new viral harmful format?</strong> Hash and cluster near-duplicates from confirmed cases within hours, ship a temporary rule plus targeted classifier, then fold into training data with a dated policy version.</p>
+<p><strong>How do you prove fairness across languages?</strong> Publish per-language false-removal and overturn rates from the daily audit sample; block launches where any slice regresses &gt;20% relative.</p>
+<p><strong>What if reviewers disagree with each other?</strong> Measure inter-rater agreement per policy; below kappa 0.6 the policy guidance, not the reviewers, gets rewritten and gold examples added.</p>
+<p><strong>How do you stop adversaries probing thresholds?</strong> Return coarse reason codes, jitter borderline actions with downranking, and monitor accounts whose content clusters just below thresholds.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>The design spends compute where uncertainty lives: cheap models clear the obvious 94%, humans judge the contested band, and audit sampling keeps both honest. Cost per 1,000 items and violating-impressions rate move together on one dashboard, so threshold changes are economic decisions, not vibes.</p></article><nav class='pager'><a href='0062-design-a-personalisation-engine-next-best-action.html'>&larr; Design a Personalisation Engine (Next-Best-Action)</a><a class='next' href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

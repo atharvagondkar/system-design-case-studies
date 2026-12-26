@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-insurance-claims-ai-fnol-to-settlement-support">Design Insurance Claims AI (FNOL to Settlement Support)</h1>
-<blockquote>Lens: FDPM, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Insurance Claims AI (FNOL to Settlement Support)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>An insurer wants AI support from first notice of loss (FNOL) to settlement: intake across app/phone/email, coverage verification, damage assessment from photos, fraud scoring, reserving support and adjuster copiloting. Regulated decisions and claimant trust set the limits.</p>
+<p><strong>Objective.</strong> North-star: cycle time FNOL-to-first-payment for simple claims from 9 days to 2 days (hypothetical). Guardrails: leakage (overpayment) not above baseline, fraud referral precision &gt;=0.60, no fully automated denial — denials always human-decided with reasons.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which lines first?</strong> Motor and home contents — high volume, photo-rich; exclude bodily injury initially.</li>
+<li><strong>What can auto-approve?</strong> Low-value, low-fraud-score, coverage-clear claims under a threshold (e.g. $1,500) with post-payment audit.</li>
+<li><strong>What data exists?</strong> Policy admin, prior claims, repairer network rates, weather/event feeds.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design Insurance Claims AI (FNOL to Settlement Support)” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Claims</td><td>14,000/day, 62% motor (hypothetical)</td><td>Storm days spike 5x in affected regions</td></tr>
+<tr><td>Photos</td><td>6.2 per claim avg = 87k images/day</td><td>Damage model inference batched, 4 s/image budget</td></tr>
+<tr><td>Auto-approve share</td><td>38% of claims under threshold and clean</td><td>5,320/day straight-through with audit sampling</td></tr>
+<tr><td>Adjuster queue</td><td>Remaining 8,680/day</td><td>Copilot summary cuts handling 38 min to 24 min</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>FNOL (app/call/email) -&gt; structured intake + missing-info prompts
+  -&gt; coverage engine (deterministic rules decide; LLM explains)
+  -&gt; damage vision (confidence per panel) + fraud score (rules+GBM)
+     |- clean + under threshold -&gt; auto-approve (audit-sampled)
+     |- else -&gt; adjuster copilot queue (never auto-deny on fraud)
+Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design Insurance Claims AI (FNOL to Settlement Support)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Intake normalises app forms, call transcripts and emails into a structured FNOL with entity extraction (policy, vehicle, incident time/place) and missing-info prompts.</li>
+<li>Coverage engine checks policy status, endorsements, excess and exclusions deterministically against policy admin — the LLM explains, rules decide.</li>
+<li>Damage vision model estimates repair scope from photos with confidence per panel/part; low confidence routes to human estimator or repairer inspection.</li>
+<li>Fraud score blends rules (velocity, prior claims, network links) with gradient-boosted model; score bands route to SIU, never auto-deny.</li>
+<li>Reserve recommender proposes case reserve from similar closed claims; adjuster confirms. Payment rail releases approved amounts with duplicate-payment checks.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Point-in-time feature store prevents leakage (e.g. repairer invoice must not inform FNOL fraud features). Photo labels come from final repair invoices, not initial estimates, so the vision model learns true cost. Claimant communications are generated from approved templates with claim-specific facts inserted and checked; tone and vulnerability flags (bereavement, financial distress) change handling path.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Offline: damage estimate MAPE &lt;18% on held-out settled claims; fraud model AUC and precision@referral-capacity; coverage-rule test suite of 2,000 scenarios must pass 100%. Online: leakage audits on 3% of auto-approved claims, cycle time, complaint rate, overturned decisions. Fairness slices by region, age band and channel; pricing-adjacent features reviewed for proxy discrimination.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Inference and vision ~$0.95/claim x 14k = $13.3k/day. Adjuster time saved 14 min x 8,680 x $0.85/min = $103k/day. Leakage control is the swing factor: 1% leakage on $18M daily claim payments = $180k/day, dwarfing AI cost — hence audit sampling and threshold discipline before expanding auto-approval.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Begin with motor claims: structured FNOL, deterministic coverage, photo damage estimation, auto-approve under $1,500 with 3% leakage audit. Phase 1: shadow scoring on closed claims to validate damage MAPE and fraud precision at referral capacity. Phase 2: live auto-approval for the clean segment; gate on leakage audit and complaint rate, not cycle time alone. Phase 3: home contents and higher thresholds only if leakage stays at or below baseline for a full quarter including a storm event. Denials remain human-decided throughout, with rule-trace explanations.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Rules-only straight-through processing: wins where claim mix is simple and photo assessment adds little; loses on unstructured intake and damage estimation.</li>
+<li>Outsource to a claims TPA with AI tooling: wins for surge capacity; loses data control, leakage visibility and claimant experience ownership.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Storm surge: intake scales horizontally, vision fleet autoscales, but repairer capacity and adjusters do not — triage by vulnerability and habitability, proactive status messages cut inbound calls ~30%. Regional data residency for claim records; payment controls remain synchronous and strongly consistent while analytics lag.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: Connect for calls, Rekognition/custom vision on SageMaker, Step Functions for claim workflow. GCP: Customer Engagement Suite / CCaaS, Agent Platform (formerly Vertex AI) vision, BigQuery leakage analytics. Azure: Communication Services, Document Intelligence for invoices, Azure OpenAI for summaries. Core policy/claims systems stay system-of-record; AI writes through APIs with idempotency keys.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Auto-denying on a fraud score — legally and reputationally toxic.</li>
+<li>Training damage models on estimates instead of settled invoices.</li>
+<li>Leakage features that peek at post-FNOL data, inflating offline fraud AUC.</li>
+<li>Optimising cycle time by under-reserving, then suffering reserve strengthening later.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>&larr; Design Legal Contract AI (Review, Redlines, Clause Library)</a><a class='next' href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>Design Customer-VPC / Private AI Deployment (Restricted Egress) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Photos are staged or recycled — detection?</strong> Perceptual hash against prior claims, EXIF/time consistency, and damage-geometry plausibility; suspicion routes to SIU with evidence, claimant sees a neutral request for more info.</p>
+<p><strong>How do you explain a coverage decision?</strong> Rule trace rendered in plain language with policy clause references; adjuster approves wording for adverse outcomes.</p>
+<p><strong>What if the fraud model drifts after a storm?</strong> Segment metrics by event vs attritional claims; thresholds frozen during declared events, reviewed after.</p>
+<p><strong>How are vulnerable claimants handled?</strong> Vulnerability signals switch to human-led path, longer deadlines, no automated chasing messages.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Rules decide coverage, models estimate and prioritise, humans own denials and complex settlements. The economics hinge on leakage and cycle time, not inference cost, so audit sampling and threshold governance are first-class parts of the architecture.</p></article><nav class='pager'><a href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>&larr; Design Legal Contract AI (Review, Redlines, Clause Library)</a><a class='next' href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>Design Customer-VPC / Private AI Deployment (Restricted Egress) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

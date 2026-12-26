@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment">Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</h1>
-<blockquote>Lens: FDPM, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A forward-deployed team must take an enterprise AI deployment from discovery to rollout: stakeholder mapping, use-case selection, data access, pilot design, integration, change management and scale-up across business units.</p>
+<p><strong>Objective.</strong> North-star: pilot proves agreed outcome metric in 10 weeks; rollout to 3 business units in 6 months with adoption above 70% of target users (hypothetical). Guardrails: security review passed before production data access; success criteria signed before pilot starts.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Who owns the outcome and budget?</strong> Named business sponsor with P&amp;L metric; IT/security as partners, not gatekeepers discovered late.</li>
+<li><strong>What data and systems are in scope?</strong> Inventory sources, owners, access path and classification in week 1-2; data access is the usual critical path.</li>
+<li><strong>What does the pilot have to prove, to whom?</strong> Metric, threshold, sample size and decision date agreed in writing before building.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Start from demand, not from a diagram for “Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment”. These hypothetical volumes drive every later choice about queues, fleets and review staffing.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Discovery</td><td>Weeks 1-3: 25 stakeholder interviews, process mining on 6 candidate workflows (hypothetical)</td><td></td></tr>
+<tr><td>Pilot</td><td>120 users, 1 business unit, 6 weeks live</td><td>Baseline metric measured 4 weeks prior</td></tr>
+<tr><td>Integration</td><td>4 systems: IdP, CRM, document store, data warehouse</td><td>SSO + ACL mirroring mandatory</td></tr>
+<tr><td>Rollout</td><td>3 BUs, 2,400 users by month 6</td><td>Support model: champions per BU + vendor office hours</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Discovery (wks 1-3): observe workflows, baseline volume/error/cost
+  -&gt; score use cases (value x feasibility x data readiness) -&gt; pick 1
+Blueprint: customer-cloud architecture, data flows, eval + rollback
+  -&gt; security review in week 3
+Pilot: thin slice, 120 users, real data, outcome+adoption metrics
+Scale factory: onboarding pack per BU (data, security, training)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Components for “Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Discovery kit: workflow observation, volume/error/cost baseline per candidate use case, scored by value x feasibility x data readiness; pick one pilot, park the rest visibly.</li>
+<li>Solution blueprint: architecture within customer cloud/VPC, data flows with classification, integration points, eval plan, and rollback — reviewed with security in week 3, not week 9.</li>
+<li>Pilot build: thin vertical slice on real data for the 120-user cohort, instrumentation for outcome metric and adoption from day one.</li>
+<li>Enablement: role-based training, champion network, in-workflow help, feedback channel with 48 h response SLA during pilot.</li>
+<li>Scale factory: repeatable onboarding pack (data checklist, security pack, training, comms) so BU 2 and 3 take weeks, not quarters.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Eval set built from customer examples during discovery — the pilot is judged on their cases, not vendor demos. Baseline measurement uses existing system data where possible to avoid survey bias. Data access requests filed in week 1 with classification and retention terms; synthetic/masked data unblocks build while approvals run. Adoption telemetry (active users, task completion, override rate) treated as product data with customer ownership.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Pilot gates: outcome metric vs baseline with pre-agreed threshold, user adoption and satisfaction, eval quality on customer golden set, security/ops readiness. Go/no-go meeting with sponsor on the decision date; a failed gate triggers fix-or-stop, not silent extension. Rollout waves gated on support ticket rates and champion readiness per BU.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>FDE team: 2 engineers + 1 PM/DS for pilot quarter ~$210k loaded; customer internal time budgeted explicitly (sponsor 2 h/week, SMEs 4 h/week, security review). Pilot value case: workflow saves 11 min x 9,000 tasks/month x $0.95/min = $94k/month at full BU scale; payback inside rollout quarter if adoption holds.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Run discovery-to-rollout as an outcome programme with signed success criteria. Phase 1 (weeks 1-3): stakeholder map, workflow baselines, use-case scoring, security engagement and data-access requests filed. Phase 2: 120-user pilot on real data with adoption and outcome instrumentation; go/no-go on the agreed date. Phase 3: scale factory onboarding for further business units with champions and support model. A pilot that misses its gate is fixed or stopped explicitly — silent extension destroys credibility for rollout.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Big-bang enterprise rollout: wins on licence economics; loses on adoption, security surprises and unproven value at scale.</li>
+<li>Customer self-serve deployment with docs only: wins on vendor cost; loses where integration, data access and change management are the real work — which is most enterprise AI.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scaling constraint is organisational: data access per BU, local process variants, training capacity. Technical scale pre-provisioned; rollout waves sized by support capacity (1 champion per 150 users). Localisation and works-council/union consultation scheduled per region where employee monitoring concerns apply.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>Deploy in customer cloud: AWS (Bedrock/SageMaker in their VPC), GCP (Agent Platform (formerly Vertex AI), VPC-SC), or Azure (Azure OpenAI, Private Endpoints) following customer estate. Artefacts, evals and runbooks handed over in customer repos; no vendor-side data retention by default.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Pilot on cherry-picked easy cases that cannot scale to real mix.</li>
+<li>Success criteria negotiated after results arrive.</li>
+<li>Security engaged at week 9, discovering a data-classification blocker.</li>
+<li>Training treated as a launch email instead of workflow change.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>&larr; Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</a><a class='next' href='0077-design-pilot-to-production-scaling-for-ai-features.html'>Design Pilot-to-Production Scaling for AI Features &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Sponsor leaves mid-pilot?</strong> Steering group with deputy sponsor and written success criteria survives personnel change; re-confirm metric with successor in week one.</p>
+<p><strong>Data access delayed 6 weeks?</strong> Masked/synthetic data keeps build moving; pilot clock and gates renegotiated transparently, not compressed silently.</p>
+<p><strong>Users route around the tool?</strong> Adoption telemetry plus champion interviews; usually workflow fit or trust — fix the step that adds work, publish override-rate improvements.</p>
+<p><strong>Pilot succeeds but BU2 process differs?</strong> Variant analysis in scale factory; configure, don't fork — forks kill upgrade path.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
+<tr><td>Sizing</td><td>Exhibit arithmetic survives peak-factor and headroom checks</td></tr>
+<tr><td>Design</td><td>Data flow, stores and decision rights unambiguous</td></tr>
+<tr><td>Quality</td><td>Eval gates, drift/audit loops and rollback defined</td></tr>
+<tr><td>Cost</td><td>Unit economics tied to outcome, not raw usage</td></tr>
+<tr><td>Judgement</td><td>Alternates and failure handling argued with conditions</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Forward deployment is outcome engineering: baseline first, signed success criteria, security early, thin pilot on real data, then a repeatable scale pack. Adoption and outcome metric, not licences deployed, define rollout progress.</p></article><nav class='pager'><a href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>&larr; Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</a><a class='next' href='0077-design-pilot-to-production-scaling-for-ai-features.html'>Design Pilot-to-Production Scaling for AI Features &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

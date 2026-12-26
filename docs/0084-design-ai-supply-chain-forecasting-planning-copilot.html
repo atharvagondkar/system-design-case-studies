@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-ai-supply-chain-forecasting-planning-copilot">Design AI Supply-Chain Forecasting &amp; Planning Copilot</h1>
-<blockquote>Lens: AI PM, FDE</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design AI Supply-Chain Forecasting &amp; Planning Copilot</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>A supply-chain forecasting and planning copilot predicts demand by SKU/location, recommends inventory and replenishment, and explains drivers to planners who can override with reasons that feed back into models.</p>
+<p><strong>Objective.</strong> North-star: forecast accuracy (WMAPE) improved 15% relative and stockouts down 20% without inventory value rising (hypothetical). Guardrails: planner override always possible with reason codes; service-level targets per category respected; no silent auto-orders beyond agreed thresholds.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which horizon and granularity?</strong> SKU x location, daily for 12 weeks, weekly to 52 weeks for capacity.</li>
+<li><strong>What drives demand here?</strong> Promotions, price, seasonality, weather, local events, competitor actions — data availability per driver checked.</li>
+<li><strong>Decision rights?</strong> Copilot recommends; planners approve orders above value threshold; auto-replenish only for stable C-class items.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Size the system for “Design AI Supply-Chain Forecasting &amp; Planning Copilot” before choosing components. The exhibit below uses labelled hypothetical volumes; replace them with measured traffic in a real interview and recompute the same way.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Assortment</td><td>85k SKUs x 420 locations (hypothetical)</td><td>Sparse long tail: 61% SKU-locations sell &lt;1/week</td></tr>
+<tr><td>Forecast volume</td><td>35.7M SKU-location series</td><td>Hierarchical reconciliation required</td></tr>
+<tr><td>Planning cycle</td><td>Weekly S&amp;OP, daily exception alerts</td><td>Exception queue target &lt;800/day</td></tr>
+<tr><td>Inventory at stake</td><td>$640M working capital</td><td>1% reduction = $6.4M cash released</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Sales/inventory/promo/price/weather -&gt; point-in-time data platform
+  -&gt; forecast ensemble (GBM dense series, Croston sparse series)
+  -&gt; hierarchical reconciliation (SKU sums = category/region)
+  -&gt; probabilistic quantiles -&gt; safety-stock optimisation
+Planner copilot: driver explanations, scenarios, override capture
+Exception engine: stockout/overstock ranked by margin impact</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>The “Design AI Supply-Chain Forecasting &amp; Planning Copilot” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Data platform unifies sales, inventory, promotions, price, weather/events with point-in-time correctness (promo known-at-planning-time, not final).</li>
+<li>Forecasting ensemble: gradient boosting for dense series, intermittent-demand methods (Croston-style) for sparse, hierarchical reconciliation so SKU sums match category/region totals.</li>
+<li>Probabilistic outputs (quantiles) feed inventory optimisation: safety stock from demand variability, lead time and service-level target per category.</li>
+<li>Planner copilot explains drivers (promo uplift, trend, weather), shows scenarios, captures overrides with reason codes that become training signals.</li>
+<li>Exception engine surfaces stockout/overstock risks ranked by margin impact, not raw variance.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Promotional uplift estimation needs causal care: promo weeks confounded with display/price; use matched baselines and uplift models, not naive comparisons. New products forecast from analogues with wide intervals. Overrides analysed for bias (planners systematically over-forecast their categories) and fed back as features or coaching. External signals (weather, events) joined at location-day grain with forecast-vintage timestamps to avoid leakage.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Backtesting with rolling-origin evaluation across 12 months including promo and holiday periods; WMAPE and bias by category/location tier. Inventory simulation replays policies to estimate stockout/inventory trade-off before live rollout. Online: forecast accuracy, override rate and override value-add (did human beat model?), stockouts, waste for perishables, inventory turns.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Compute/platform ~$74k/month; planner time saved on exception-based workflow ~30%. Value: stockout reduction on $2.9B annual sales (hypothetical) at 1% recovered = $29M revenue; inventory release $6.4M per point. Business case tracked via finance-verified working capital and availability, not forecast accuracy alone.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Deploy probabilistic forecasting with inventory optimisation and override learning, category by category. Phase 1: data platform with point-in-time promo/price history, rolling-origin backtests across promo/holiday periods. Phase 2: planner copilot with driver explanations and exception queue for pilot categories; inventory simulation before live orders. Phase 3: auto-replenish for stable C-class items, S&amp;OP integration. Gate on WMAPE, bias, stockouts and inventory value jointly, verified with finance.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Statistical forecasting suite (ERP add-on): wins on integration and audit familiarity; loses driver explanation, probabilistic inventory optimisation and override learning.</li>
+<li>Planner spreadsheets with better data: wins for small assortments; loses at 35.7M series — exception management becomes impossible.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Forecast batch parallelises by category; daily exceptions stream from inventory/sales feeds. Sparse-series methods keep compute tractable — deep models only where density justifies. Regional data residency for sales data; planning UI responsive via pre-aggregated hierarchies.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: S3 lakehouse, SageMaker forecasting, QuickSight planner views. GCP: BigQuery, Agent Platform (formerly Vertex AI), Looker. Azure: Fabric, Azure ML, Power BI. ERP integration (SAP/Oracle) and master-data quality decide timeline more than cloud choice.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>Reporting accuracy on dense head SKUs while long tail drives stockouts.</li>
+<li>Training with final promo data that planners could not have known.</li>
+<li>Overrides accepted without reason codes — no learning loop.</li>
+<li>Point forecasts feeding safety stock without variability.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>&larr; Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</a><a class='next' href='0085-design-churn-prediction-retention-ai.html'>Design Churn Prediction &amp; Retention AI &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Planner overrides beat the model in one category — response?</strong> Measure override value-add by category; harvest planner knowledge as features/rules and retrain; celebrate, don't fight.</p>
+<p><strong>Promotion effect misestimated causing overstock?</strong> Post-event review with causal baseline; uplift model recalibrated, promo-flag data quality fixed at source.</p>
+<p><strong>Supplier lead times suddenly double?</strong> Scenario mode re-optimises safety stock and order timing; exception queue reprioritises by margin at risk.</p>
+<p><strong>New product launch with no history?</strong> Analogue-based forecast with wide quantiles, rapid weekly reforecast as sales land, launch inventory staged.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
+<tr><td>Capacity maths</td><td>Peak load, storage and human capacity derived, not asserted</td></tr>
+<tr><td>Architecture</td><td>Trust/latency boundaries clear; failure modes per component named</td></tr>
+<tr><td>Evals and safety</td><td>Offline gates, online audits and slice metrics defined</td></tr>
+<tr><td>Economics</td><td>Cost per successful outcome with the dominant cost identified</td></tr>
+<tr><td>Trade-offs</td><td>Alternates with explicit win conditions; traps avoided</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Probabilistic forecasts plus inventory optimisation plus planner override learning is the system; accuracy alone is a vanity metric. Stockouts, inventory value and override value-add, verified with finance, prove the copilot earns its place in S&amp;OP.</p></article><nav class='pager'><a href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>&larr; Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</a><a class='next' href='0085-design-churn-prediction-retention-ai.html'>Design Churn Prediction &amp; Retention AI &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

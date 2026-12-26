@@ -116,74 +116,86 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-an-mcp-tool-platform-for-enterprise-agents">Design an MCP Tool Platform for Enterprise Agents</h1>
-<blockquote>Lens: AI Engineer, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design an MCP Tool Platform for Enterprise Agents</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 48; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design an internal platform exposing enterprise systems (CRM, ticketing, data warehouse, code, HR) as MCP tools agents can discover and call safely. Objective: a new tool onboarded in days with auth, rate limits, audit, and evals included; no agent can call a tool its user could not call directly; tool descriptions good enough that models pick correctly. Constraints: underlying systems have heterogeneous auth (OAuth, API keys, Kerberos-era services); some tools write; tool count grows to hundreds, so context budget for tool schemas matters.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Scale? Assume 300 tools across 40 systems, 2M tool calls/day, peak 200/s.</li>
+<li>Consumers? Internal agents plus approved third-party agent clients via gateway.</li>
+<li>Identity model? User-delegated OAuth where possible; service accounts with scoped permissions otherwise.</li>
+<li>Write policy? Writes classified by reversibility; irreversible writes need human approval.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Calls: 2M/day, peak 200/s; p95 tool latency budget: gateway overhead &lt;30 ms,
+  underlying system dominates (200 ms - 5 s)
+Tool schema context: 300 tools x ~250 tokens schema = 75k tokens if all loaded
+  -&gt; tool search/selection required; load top 10-20 relevant tools per task
+Audit log: 2M calls/day x 2 KB = 4 GB/day; retain 1 year = 1.5 TB
+Rate limits: per agent, per user, per tool; warehouse tool capped by
+  concurrent queries (20) not requests/s
+Cache: read tools with TTL by data class; 30% hit rate target on lookup tools</code></pre>
+<p>The schema-context maths forces tool retrieval: agents cannot carry 300 tool definitions, so discovery is a search problem with its own quality metrics.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>MCP server per domain (crm, tickets, warehouse...) behind one gateway:
+  tools/list   -&gt; filtered by caller permissions, paginated, versioned
+  tools/call   {name, arguments, idempotency_key} -&gt; structured result + provenance
+Platform APIs:
+POST /v1/tools {name, description, input_schema, owner, side_effect_class,
+                auth_mode, rate_limits, eval_cases_ref}
+GET  /v1/tools/search?q=&amp;agent_id= -&gt; ranked tools caller may use
+GET  /v1/audit?tool=&amp;user=&amp;window=</code></pre>
+<pre><code>tools(tool_id, name, version, owner_team, description, schema JSONB, side_effect_class, state)
+tool_permissions(tool_id, principal_type, principal_id, scopes[])
+tool_calls(call_id, tool_id, version, agent_id, user_id, args_hash, status, latency_ms, ts)
+tool_evals(tool_id, case_id, prompt, expected_tool, expected_args, last_result)</code></pre>
+<p>Arguments are hashed in the audit log by default; full payloads stored only for tools whose data class permits, with retention limits.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Agent -&gt; MCP gateway (streamable HTTP): auth agent + delegated user
+  -&gt; authorise per tool/scope -&gt; rate limit/quota -&gt; audit record
+  -&gt; domain MCP servers (crm, tickets, warehouse) -&gt; enterprise APIs
+Tool registry: schemas, descriptions, versions, selection evals
+Tool search -&gt; top 10-20 relevant tools loaded per task (not 300)</code></pre>
+<p>Spec check (2026-12-26): MCP revision 2026-07-28 is the current stateless revision; verify current docs at https://modelcontextprotocol.io/specification/2026-07-28/changelog before pinning transport/session behaviour.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Gateway terminates MCP (streamable HTTP), authenticates agent plus delegated user token, authorises per tool and scope, applies rate limits and quotas, routes to domain MCP servers, and writes audit records. Domain servers are thin adapters owned by system teams, built from a platform SDK that provides auth propagation, error mapping to model-friendly messages, pagination, and result truncation (large results summarised with a reference to full data, so one warehouse query cannot flood context).</p>
+<p>Tool registry is the product: description quality standards (when to use, when not to, example calls), schema validation, versioning with deprecation windows, and eval cases proving a reference model selects the tool correctly and fills arguments. Promotion pipeline: sandbox with synthetic data, shadow mode, then production with owner on-call. Tool search indexes descriptions/embeddings; agents retrieve candidate tools per task, and selection accuracy is measured from production traces (wrong-tool rate, argument error rate).</p>
+<p>Safety: side-effect classes (read, reversible write, irreversible write) drive policy — approval required, dry-run mode, idempotency keys mandatory for writes. Prompt-injection defence: tool results are labelled untrusted data; tools returning external content are flagged, and agents are instructed and tested not to follow instructions inside results. Secrets never reach agents: gateway injects credentials server-side.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Central gateway + domain MCP servers (recommended)</td><td>Many systems, uniform auth/audit</td><td>Small tool count, one team</td></tr>
+<tr><td>Each team ships own MCP server, agents connect directly</td><td>Speed, autonomy</td><td>Auth/audit inconsistency, discovery chaos</td></tr>
+<tr><td>One mega-server wrapping everything</td><td>Single deployable</td><td>Ownership bottleneck, blast radius</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Gateway stateless, scales horizontally; domain servers scale per system limits. A failing underlying system circuit-breaks its tools with model-readable errors ("CRM unavailable, retry later") instead of timeouts that agents retry blindly. Tool version rollback via registry pointer. Rate-limit fairness: per-agent quotas so one runaway agent cannot exhaust the warehouse tool for everyone.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Gateway/servers</td><td>ECS/EKS + ALB</td><td>GKE/Cloud Run</td><td>AKS/Container Apps</td></tr>
+<tr><td>Identity</td><td>IAM Identity Center, Cognito/IdP OAuth</td><td>Identity Platform/IdP OAuth</td><td>Entra ID OAuth</td></tr>
+<tr><td>Registry/audit</td><td>RDS + S3 audit archive</td><td>Cloud SQL + GCS</td><td>Azure Postgres + Blob</td></tr>
+<tr><td>Secrets</td><td>Secrets Manager/KMS</td><td>Secret Manager/KMS</td><td>Key Vault</td></tr>
+</tbody></table></div>
+<p>MCP transport and tool schemas stay standard; cloud-specific parts are identity and hosting only.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Loading all 300 tool schemas into every prompt; context and selection accuracy both collapse.</li>
+<li>Service-account superuser tools: agent inherits more power than the asking user.</li>
+<li>Tool descriptions written for humans ("CRM API v2") instead of model selection.</li>
+<li>Write tools without idempotency or approval classes.</li>
+<li>Returning raw 10 MB query results into context.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Model keeps picking the wrong of two similar tools.</strong> Merge or rename with discriminating descriptions, add eval cases for the confusion pair, check tool-search ranking; measure wrong-tool rate before/after.</p>
+<p><strong>A tool's underlying API changes breaking schema.</strong> Versioned tools with deprecation window; contract tests in promotion pipeline; agents pinned to major version.</p>
+<p><strong>Security asks who accessed customer records via agents.</strong> Audit log by user, agent, tool, args hash; delegated identity means the human is accountable, not a shared service account.</p>
+<p><strong>Third-party agent client wants access.</strong> Same gateway, OAuth client registration, scoped tool subset, stricter quotas; no separate back door.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Auth delegation and policy 25; registry/discovery quality 25; audit and side-effect classes 20; capacity/context maths 15; failure isolation 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0047-design-a-multi-agent-workflow-orchestration-platform.html'>&larr; Design a Multi-Agent Workflow Orchestration Platform</a><a class='next' href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>Design Agent-to-Agent (A2A) Interoperability Between Organisations &rarr;</a></nav>
+<p>"Domain MCP servers behind one gateway that authenticates agent plus delegated user, authorises per tool, rate-limits, and audits every call. The registry enforces description quality, versioning, and selection evals, because at 300 tools agents must search for tools rather than carry 75k tokens of schemas. Writes are classified by reversibility with idempotency keys and approvals, credentials are injected server-side, and tool results are treated as untrusted data. Onboarding a tool becomes filling in the platform contract, not building auth and audit again."</p></article><nav class='pager'><a href='0047-design-a-multi-agent-workflow-orchestration-platform.html'>&larr; Design a Multi-Agent Workflow Orchestration Platform</a><a class='next' href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>Design Agent-to-Agent (A2A) Interoperability Between Organisations &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

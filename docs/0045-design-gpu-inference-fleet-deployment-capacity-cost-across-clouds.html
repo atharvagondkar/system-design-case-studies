@@ -116,74 +116,85 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-gpu-inference-fleet-deployment-capacity-cost-across-clouds">Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 45; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Plan GPU capacity for LLM inference across three clouds: forecast demand, choose instance types and commitment levels, place workloads by latency/residency/cost, keep utilisation high without breaking latency SLOs. Objective: cost per million tokens down 25% year over year at equal quality, p95 TTFT SLO held at peak, no single cloud quota able to halt growth. Constraints: GPU supply is rationed by quota and region; demand grows 8%/month with launch spikes; spot capacity is cheap but preemptible; finance wants commitments, engineering wants flexibility.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Demand shape? Assume peak 400k output tok/s today, growing 8%/month, diurnal peak/valley 3.5x.</li>
+<li>Model mix? 70B flagship 50% tokens, 8B models 40%, embeddings/rerank 10%.</li>
+<li>SLOs? Interactive TTFT p95 800 ms; batch completion windows in hours.</li>
+<li>Residency? 30% tokens pinned to EU, rest placeable by cost.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Flagship: 200k tok/s peak / 2,500 tok/s per H100-class GPU = 80 GPUs
+  +30% headroom/failover = ~104 GPUs; at $2.20/GPU-hr committed =
+  $229/hr = ~$167k/month for flagship peak capacity
+8B tier: 160k tok/s / 12k per GPU = 14 GPUs; embeddings on L4-class: 8 GPUs
+Utilisation trap: diurnal 3.5x -&gt; average utilisation of peak-sized fleet
+  ~35-40% unless batch backfill and multi-region follow-the-sun routing
+Growth: 8%/month compounds to 2.5x in a year; quota requests lead by a quarter
+Spot saving: 50-70% discount, preemption 5-15%/day -&gt; batch only, checkpointed
+Commitment: 60% base on 1-yr committed, 25% on-demand, 15% spot/batch
+  blended rate vs all on-demand: roughly 30-40% saving at same capacity</code></pre>
+<p>The fleet is sized for peak but paid for around the clock; every design choice — batch backfill, routing across time zones, small-model deflection — is really a utilisation choice.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>Internal capacity service:
+GET  /capacity/forecast?weeks=12 -&gt; tokens/s by model/region, confidence band
+POST /capacity/plan {commitments[], placements[]} -&gt; projected cost/token, risk flags
+GET  /fleet/utilisation -&gt; GPU-hours, tokens, cost per M tokens by pool/cloud
+POST /routing/policy {weights by cloud/region, latency caps, residency rules}</code></pre>
+<pre><code>pools(pool_id, cloud, region, gpu_type, model_tier, commitment_type, hourly_rate)
+fleet_nodes(node_id, pool_id, state, model_version, kv_occupancy, tokens_served)
+demand_daily(date, model_tier, region, peak_tok_s, avg_tok_s, tokens_total)
+cost_ledger(date, pool_id, gpu_hours, cost, tokens, cost_per_m_tokens)</code></pre>
+<p>Cost per million tokens by pool is the unit metric every placement and commitment decision is judged on.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Demand forecast (peak tok/s by tier/region) -&gt; capacity plan
+  -&gt; placement optimiser (cost s.t. residency, latency, quota,
+     no cloud &gt;60% of flagship) -&gt; GPU pools across clouds
+Request router -&gt; pool by latency + headroom; follow-the-sun shift
+Batch/evals backfill troughs + spot (preemptible, checkpointed)
+Measured tok/s/GPU per model/quant feeds back into the plan</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Demand forecasting combines product launches, tenant pipelines, and trend, producing peak tok/s by model tier and region with confidence bands; capacity plan converts tokens to GPUs using measured tokens/s/GPU per model/quantisation/latency class from load tests, not vendor benchmarks. Placement optimiser assigns pools to clouds/regions minimising cost subject to residency, latency (user-to-region RTT), quota ceilings, and a diversification cap (no cloud above 60% of flagship capacity). Routing at request time sends traffic to pools by latency and headroom; follow-the-sun shifting moves placeable load to regions in their valley, raising fleet utilisation.</p>
+<p>Workload classes fill valleys: offline batch (evals, synthetic data, backfills) is scheduled into troughs and onto spot, preemptible with checkpointing. Model-tier routing deflects easy requests to 8B models; quantisation (FP8) and speculative decoding raise tokens/s/GPU after eval gates. Fleet operations: node provisioning with pre-pulled weights (70B weights load in minutes; warm pools for flagship), health checks on tokens/s and error rate, drain-before-terminate, driver/CUDA version matrix tested per cloud image.</p>
+<p>Procurement rhythm: quarterly quota and commitment reviews with each cloud, using forecast bands; commitments laddered (staggered start dates) so a demand miss does not strand a year of GPUs. Showback to product teams by tokens and tier makes demand owners see marginal cost before launches.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Multi-cloud fleet, committed base + spot batch (recommended)</td><td>Quota risk, residency, price leverage</td><td>Ops complexity across three stacks</td></tr>
+<tr><td>Single cloud deep commitment</td><td>Best discount, simplest ops</td><td>Quota/region failure, negotiating leverage gone</td></tr>
+<tr><td>Managed APIs, no fleet</td><td>Demand uncertain, utilisation would be low</td><td>Unit cost at sustained 400k tok/s peak</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Region GPU capacity loss: routing shifts placeable traffic, pinned traffic degrades batch first, interactive SLO protected by headroom. Spot preemption storm: batch checkpoints resume elsewhere; interactive never on spot. Demand spike beyond forecast: burst to managed APIs under pre-negotiated rate limits, tighten batch, expedite quota. Forecast miss downward: laddered commitments and batch backfill absorb; renegotiate at quarter boundary with utilisation evidence.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>GPU pools</td><td>EC2 P5/G6, EKS</td><td>A3/H100, L4 on GKE</td><td>ND/NC series on AKS</td></tr>
+<tr><td>Commitments</td><td>Savings Plans / capacity reservations</td><td>Committed use discounts</td><td>Reserved instances / savings plan</td></tr>
+<tr><td>Spot</td><td>EC2 Spot</td><td>Spot VMs</td><td>Spot VMs</td></tr>
+<tr><td>Cost data</td><td>Cost Explorer / CUR</td><td>Billing export BigQuery</td><td>Cost Management export</td></tr>
+</tbody></table></div>
+<p>Normalise instance names to measured tokens/s and dollars; cloud marketing units do not compare.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Sizing on average demand, then missing TTFT SLO every daily peak.</li>
+<li>Committing 100% for the discount; growth mix shifts and stranded GPUs eat the saving.</li>
+<li>Benchmark tokens/s from vendor slides instead of your prompts, batch sizes, and latency class.</li>
+<li>Interactive traffic on spot to hit a cost target.</li>
+<li>Ignoring weights-load and warm-up time in autoscaling assumptions.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Finance wants 3-year commitments for maximum discount.</strong> Counter with laddered 1-year commitments plus options; model mix in 3 years is unknowable, show stranded-capacity cost under a 30% demand-miss scenario.</p>
+<p><strong>One cloud offers 40% cheaper GPUs in a far region.</strong> Check RTT against TTFT budget and residency; place batch and placeable async there first, interactive only if latency maths passes.</p>
+<p><strong>Utilisation is 32% despite backfill.</strong> Look at diurnal shape per region, routing weights, and batch backlog depth; if batch demand is insufficient, sell capacity internally via cheaper batch pricing or cut on-demand pool.</p>
+<p><strong>New model doubles tokens/s/GPU.</strong> Re-run capacity plan before renewing commitments; hardware refresh is a chance to shrink fleet, not just grow throughput.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Token-to-GPU capacity maths 25; utilisation strategy 25; commitment/spot economics 20; placement constraints 15; failure and quota risk 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>&larr; Design Global Multi-Region Active-Active Deployment with Data Residency</a><a class='next' href='index.html'>Home &rarr;</a></nav>
+<p>"Convert forecast tokens per second to GPUs using measured throughput per model and latency class, commit roughly 60% as base across clouds with a diversification cap, run on-demand for growth and spot only for checkpointed batch. Follow-the-sun routing and batch backfill attack the real enemy: a peak-sized fleet idling at 35% average utilisation. Every pool reports cost per million tokens, commitments are laddered quarterly against forecast bands, and burst to managed APIs is pre-negotiated so a launch spike is a routing decision, not an outage."</p></article><nav class='pager'><a href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>&larr; Design Global Multi-Region Active-Active Deployment with Data Residency</a><a class='next' href='index.html'>Home &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

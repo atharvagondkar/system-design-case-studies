@@ -116,74 +116,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-human-in-the-loop-review-operations-for-ai-decisions">Design Human-in-the-Loop Review Operations for AI Decisions</h1>
-<blockquote>Lens: AI PM, FDPM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design Human-in-the-Loop Review Operations for AI Decisions</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>AI decisions need human review operations: queue design, prioritisation by risk, reviewer tooling, calibration, staffing and feedback into models. Volumes grow faster than reviewer headcount, so the system must spend human attention where it changes outcomes.</p>
+<p><strong>Objective.</strong> North-star: 95% of high-risk items reviewed within SLA (e.g. 4 h) while reviewer cost per decision falls 30% (hypothetical). Guardrails: reviewer agreement kappa &gt;=0.7 on gold items, overturn/appeal rate stable, no queue starves beyond max wait.</p>
+<h2 id="clarifying-questions-with-the-answers-assumed">Clarifying questions (with the answers assumed)</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li><strong>Which decisions need humans?</strong> Low model confidence, high impact (money, safety, access), and random audit samples — three different queues with different SLAs.</li>
+<li><strong>Reviewer supply model?</strong> In-house specialists for sensitive queues, vetted vendor pool for scale queues, language coverage mapped explicitly.</li>
+<li><strong>What does review produce besides decisions?</strong> Labels for training, policy gap reports, and calibration data — designed outputs, not by-products.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-exhibit">Capacity exhibit</h2>
+<p>Capacity first for “Design Human-in-the-Loop Review Operations for AI Decisions”: the numbers in this exhibit are hypothetical teaching values, but the arithmetic — peak factors, handling time, headroom — is the part to defend.</p>
+<div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
+<tr><td>Review volume</td><td>210k items/day across 9 queues (hypothetical)</td><td>Peak 2.2x on incident days</td></tr>
+<tr><td>Handling time</td><td>Median 70 s with good tooling, 140 s without</td><td>Tooling is a capacity lever</td></tr>
+<tr><td>Staffing math</td><td>210k x 70 s = 4,083 reviewer-hours/day</td><td>At 6.5 productive h = 628 reviewers before shrinkage</td></tr>
+<tr><td>Audit sample</td><td>2% of auto-decisions = 38k/day</td><td>Included above; sized for prevalence estimation</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
-<h2 id="traps">Traps</h2>
+<h2 id="diagram">Diagram</h2>
+<pre><code>AI decision -&gt; queue router (risk = impact x uncertainty, language,
+  certification; priority ages to prevent starvation)
+  -&gt; reviewer console (evidence, rationale, precedents, policy)
+  -&gt; structured decision + reason codes -&gt; downstream action
+Gold items injected blind (5%) -&gt; reviewer calibration/coaching
+Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Read the “Design Human-in-the-Loop Review Operations for AI Decisions” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Queue router assigns items by risk score (impact x uncertainty), language, and required certification; priority ages so low-risk items cannot starve indefinitely.</li>
+<li>Reviewer console shows evidence bundle: model rationale, similar precedents, policy text, and one-click actions with structured reason codes.</li>
+<li>Calibration system injects gold items (5%) blind; reviewer accuracy/agreement tracked, coaching or queue restriction follows drift.</li>
+<li>Active-learning sampler selects items whose labels most reduce model uncertainty, balancing audit randomness vs training value.</li>
+<li>Workforce planner forecasts volume by queue (seasonality, launches, incidents) and schedules vendor capacity with SLA penalties/bonuses.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
+<h2 id="data-and-model-design">Data and model design</h2>
+<p>Labels carry reviewer ID, gold status, policy version and confidence; disagreement resolution by senior reviewers creates the training gold set. Reason-code taxonomy designed with model team so labels map to fixable causes (data gap, policy ambiguity, model error). Reviewer wellbeing: exposure limits for graphic content, rotation, and support — attrition is a capacity and quality risk, budgeted as such.</p>
+<h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
+<p>Quality: gold-item accuracy per reviewer/queue, inter-rater kappa, appeal overturn rate, audit-estimated error rate of auto-decisions. Operations: SLA attainment by queue, handling time distribution, queue age percentiles. Model feedback: label yield — fraction of reviewed items entering training and measured model improvement per 10k labels.</p>
+<h2 id="cost-exhibit">Cost exhibit</h2>
+<p>Reviewer loaded cost $19/h blended vendor/in-house; 4,083 h/day = $77.6k/day. Tooling cutting handling 70 s to 55 s saves ~$16.6k/day. Auto-decision threshold expansion must price marginal risk: each 1% volume shifted from review saves ~$780/day but adds expected error cost — computed per queue from audit error rates, not assumed zero.</p>
+<h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
+<p><strong>Recommendation.</strong> Rebuild review as risk-routed queues with gold-item calibration and active-learning sampling. Phase 1: queue taxonomy, priority by expected harm, reviewer console with evidence bundles; baseline SLA and agreement. Phase 2: calibration system, workforce forecasting and vendor surge contracts. Phase 3: threshold expansion for auto-decisions priced against audited error cost per queue. Gate expansion on appeal overturn and audit error rates. Reviewer tooling investment precedes headcount requests because handling time is the cheapest capacity.</p>
+<h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
 <ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
+<li>Fully in-house review: wins for sensitive/regulated queues and policy learning; loses on surge elasticity and language coverage cost.</li>
+<li>Crowd/platform review: wins on scale and cost for low-sensitivity labelling; loses on confidentiality, calibration depth and accountability for consequential decisions.</li>
 </ul>
-<h2 id="rubric">Rubric</h2>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Incident surge playbook: raise auto-action thresholds only for low-severity classes, extend SLAs transparently, pull vendor surge capacity, and prioritise by expected harm. Queue system partitions by type/language; reviewer console degrades to read-only evidence if model services fail, decisions still recordable.</p>
+<h2 id="cloud-deployment-aws-gcp-azure">Cloud deployment (AWS / GCP / Azure)</h2>
+<p>AWS: SQS + Step Functions queues, custom review queues (SageMaker Ground Truth/A2I closed to new customers 2026-07-30; verify current docs). GCP: Pub/Sub, Agent Platform (formerly Vertex AI) human labelling integrations. Azure: Service Bus, Azure ML labelling. Build the console and calibration layer in-house regardless; cloud queue primitives are interchangeable, reviewer workflow is the differentiator.</p>
+<h2 id="traps-that-fail-this-case">Traps that fail this case</h2>
 <ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
+<li>FIFO queues where a viral high-harm item waits behind trivia.</li>
+<li>No gold items, so reviewer drift is invisible until appeals spike.</li>
+<li>Labels without policy version or reason codes — unusable for training.</li>
+<li>Expanding auto-decisions to hit cost targets without pricing error cost.</li>
 </ul>
-<h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0073-design-latency-semantic-caching-for-llm-applications.html'>&larr; Design Latency &amp; Semantic Caching for LLM Applications</a><a class='next' href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready) &rarr;</a></nav>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Reviewers disagree with the model constantly in one queue — signal?</strong> Slice by policy clause and reason code; usually policy ambiguity or a data gap, fixed in guidance/features before more reviewer hiring.</p>
+<p><strong>How do you staff for a product launch spike?</strong> Forecast from launch plan, pre-book vendor surge, temporary threshold/SLA policy agreed with risk owners in advance.</p>
+<p><strong>Reviewer burnout in graphic queues?</strong> Exposure caps, blurring/grey-scale defaults, rotation to benign queues, counselling access; monitor attrition as an ops metric.</p>
+<p><strong>Prove review improves the model?</strong> Track label yield and run periodic training ablations excluding review labels to quantify lift.</p>
+<h2 id="scoring-rubric">Scoring rubric</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
+<tr><td>Numbers</td><td>Volumes, latency budgets and staffing computed step by step</td></tr>
+<tr><td>System</td><td>Components separated by trust and latency; audit everywhere</td></tr>
+<tr><td>Assurance</td><td>Offline/online evals with thresholds and slice checks</td></tr>
+<tr><td>Value</td><td>Dominant cost named; savings measured, not claimed</td></tr>
+<tr><td>Defence</td><td>Follow-ups answered with mechanisms, not slogans</td></tr>
+</tbody></table></div>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>Human review is a scarce, expensive, high-signal resource: route by expected harm, tool for speed, calibrate with gold items, and price every auto-decision expansion against audited error cost. Staffing maths and label yield belong on the same dashboard.</p></article><nav class='pager'><a href='0073-design-latency-semantic-caching-for-llm-applications.html'>&larr; Design Latency &amp; Semantic Caching for LLM Applications</a><a class='next' href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

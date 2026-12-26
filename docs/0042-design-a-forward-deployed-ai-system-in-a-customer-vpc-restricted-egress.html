@@ -116,74 +116,87 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress">Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</h1>
-<blockquote>Lens: none (Core)</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 42; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Deploy an AI system (RAG assistant over internal documents plus workflow agents) inside a bank's VPC. Egress is restricted: no internet, no calls to vendor SaaS, data cannot leave. Objective: production quality answers with citations, updates delivered without opening egress, observability the vendor can use without seeing customer content. Constraints: customer security review gates every component; GPUs inside the VPC are limited; identity is the customer's IdP; the vendor team has no standing access.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Data and users? Assume 2M documents, 8,000 employees, 60k queries/day peak 20/s.</li>
+<li>Egress rules exactly? Assume allowlist of vendor endpoints via proxy for signed artefacts only, or fully air-gapped with manual media transfer; design for the stricter, degrade gracefully.</li>
+<li>Model choice? Assume self-hosted open-weight 70B-class on customer GPUs, or customer's own cloud LLM endpoint inside the VPC boundary.</li>
+<li>Update cadence? Monthly model/app releases, weekly prompt/config, emergency security patches.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Queries: 60k/day, peak 20/s; per query 3k in / 600 out tokens
+  output peak = 20 x 600 over ~15 s streams = ~800 tok/s sustained
+  -&gt; 1-2 H100-class GPUs for generation, +1 for embeddings/rerank, N+1 spare
+Corpus: 2M docs x 6 chunks = 12M chunks; vectors int8 1,024 dims = 12 GB
+  + BM25 index ~40 GB; fits one well-specced node pair, replicated
+Ingestion: 20k docs/day updates; embedding 120k chunks/day = trivial batch
+Artefact size: container images + model weights 70B fp8 = ~70 GB per release;
+  over a 100 Mbps allowlisted proxy = ~1.6 hours transfer; plan delta updates
+Logs: 60k queries/day x 20 KB trace = 1.2 GB/day retained inside VPC</code></pre>
+<p>Small scale is the point: the hard problems are trust boundaries and update logistics, not throughput. Overbuilding distributed systems here fails security review and operations.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /internal/v1/ask {question, user_token} -&gt; {answer, citations[], confidence}
+POST /internal/v1/ingest {source_system, doc_ref}        (customer-side connectors)
+GET  /internal/v1/health  -&gt; component states, model version, index freshness
+Vendor channel: signed artefact bundle in; aggregated metrics bundle out
+  (counts, latency histograms, error codes; no prompts, no document text)</code></pre>
+<pre><code>documents(doc_id, source, version, acl_groups, content_hash, updated_at)
+chunks(chunk_id, doc_id, text_ref, embedding_ref, acl_hash)
+queries(query_id, user_id_hash, ts, latency_ms, cited_chunk_ids, feedback)
+releases(version, artefact_hash, signature, applied_at, applied_by, rollback_ref)
+audit_log(actor, action, object, ts)  -- customer-owned, append-only</code></pre>
+<p>User identity comes from customer IdP (OIDC/SAML); ACL groups from their directory drive retrieval filtering, evaluated inside the VPC.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>CUSTOMER VPC (no outbound except allowlisted update proxy):
+  sources -&gt; connectors -&gt; chunk/embed/index (ACL pre-filter)
+  user -&gt; answer svc -&gt; hybrid retrieval -&gt; LLM on customer GPUs
+       -&gt; citation verification -&gt; answer; traces stay inside
+Update agent polls proxy -&gt; signed bundle -&gt; verify -&gt; staged apply
+  (air-gapped variant: same bundle on media, same verification)</code></pre>
+<h2 id="architecture">Architecture</h2>
+<p>Everything runs in customer subnets: ingestion connectors read source systems (SharePoint, file shares, ticketing) with customer-issued service accounts; chunk/embed/index pipeline; hybrid retrieval with ACL pre-filtering; LLM serving on customer GPUs; answer service with citation verification; admin console for customer operators. No component initiates outbound connections except the update agent, which polls an allowlisted vendor endpoint through the customer's proxy, downloads signed bundles (images, weights, config), verifies signatures and hashes, stages them, and waits for customer-approved apply window. Fully air-gapped variant: same bundle delivered on media, same verification, same apply flow.</p>
+<p>Observability without exfiltration: dashboards and traces stay inside; a metrics exporter produces a signed, customer-reviewable bundle of aggregates (query counts, latency percentiles, error rates, feedback ratios, index freshness) that the customer approves for release, or an allowlisted push of the same aggregate schema. Support works from these aggregates plus customer-shared, redacted traces under ticket-specific approval; no standing vendor access, break-glass access is customer-granted, time-boxed, and audit-logged.</p>
+<p>Security posture: images scanned and SBOM provided, non-root containers, secrets in customer KMS/HSM, encryption at rest with customer keys, network policies default-deny, penetration test scope agreed. Model weights are treated as code: signed, versioned, rollback retained. Prompt/config changes ship as config bundles with eval results attached, applied like releases.</p>
+<p>Rollout: pilot department with labelled eval set from real questions, success criteria agreed (answer accuracy, citation correctness, refusal behaviour on out-of-scope), then staged expansion by department with ACL verification at each stage.</p>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Full in-VPC deployment (recommended here)</td><td>Egress/data rules are hard constraints</td><td>Vendor ops burden, slower iteration</td></tr>
+<tr><td>SaaS with private networking (PrivateLink-class)</td><td>Data can leave to vendor cloud region</td><td>Strict residency/egress regimes reject it</td></tr>
+<tr><td>Customer cloud LLM + vendor app in VPC</td><td>Customer already has approved model endpoint</td><td>Model quality/roadmap outside vendor control</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Scale by adding GPU replicas behind the answer service; index replicas for read load. Failure modes are operational: GPU node loss degrades to smaller model or queue with honest latency; index corruption rebuilds from document store; failed update auto-rolls back to previous signed release. Backup/restore is customer-run with vendor runbooks, tested in a game day before go-live. Capacity ceiling is explicit: if queries grow 10x, the conversation is about more GPUs, not architecture change.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS (customer account)</th><th>GCP (customer project)</th><th>Azure (customer subscription)</th></tr></thead><tbody>
+<tr><td>Runtime</td><td>EKS in VPC</td><td>GKE private cluster</td><td>AKS private cluster</td></tr>
+<tr><td>GPU</td><td>EC2 GPU nodes</td><td>GKE GPU node pools</td><td>AKS GPU node pools</td></tr>
+<tr><td>Storage</td><td>S3 + RDS in VPC</td><td>GCS + Cloud SQL</td><td>Blob + Azure Postgres</td></tr>
+<tr><td>Artefact channel</td><td>S3 via VPC endpoint/proxy</td><td>GCS via Private Service Connect</td><td>Blob via Private Endpoint</td></tr>
+<tr><td>Keys/identity</td><td>KMS + IAM/IdP federation</td><td>Cloud KMS + IAM</td><td>Key Vault + Entra ID</td></tr>
+</tbody></table></div>
+<p>Same Helm bundle everywhere; cloud differences confined to storage/identity adapters.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Designing for SaaS observability and discovering traces contain the customer's documents.</li>
+<li>Update path that requires inbound access or unapproved egress; security review kills go-live.</li>
+<li>ACLs enforced in the UI instead of retrieval; the LLM cites documents the user cannot open.</li>
+<li>No rollback or eval gate for model/prompt bundles; a bad release is stuck for a month.</li>
+<li>Vendor standing access "for support"; one audit finding ends the deployment.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Customer asks for a feature needing internet search.</strong> Offer in-VPC alternatives: curated external corpus ingested through their proxy on a schedule, or a customer-approved search endpoint; never a quiet egress exception.</p>
+<p><strong>Answer quality drops after monthly release.</strong> Eval bundle attached to release should have caught it; roll back, compare citation accuracy and refusal rate on the pilot eval set, ship fix as config bundle if prompt-level.</p>
+<p><strong>Security team demands full air-gap mid-contract.</strong> Switch update agent to media-delivered bundles, metrics bundle becomes manual export; architecture unchanged because egress was never essential to operation.</p>
+<p><strong>GPU budget cut: one GPU total.</strong> Smaller quantised model plus stronger retrieval/reranking, queueing at peak, honest latency SLO renegotiation with eval evidence of quality impact.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Trust boundary and egress design 30; update/rollback logistics 20; ACL-correct RAG inside VPC 20; observability without exfiltration 15; capacity realism 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>&larr; Design a Multi-Cloud LLM / Agent Platform Deployment</a><a class='next' href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>Design a Zero-Downtime Monolith-to-Cloud Migration &rarr;</a></nav>
+<p>"Everything that touches data runs inside the customer's VPC: connectors, index with ACL pre-filtering, self-hosted model on their GPUs, traces and audit logs under their keys. The only vendor channel is signed artefact bundles in and customer-approved aggregate metrics out, with rollback and eval gates on every release — the same flow works fully air-gapped. At a hypothetical 60k queries a day this is a trust and logistics design, not a scale design, and the pilot eval set with agreed accuracy and citation criteria is what earns expansion."</p></article><nav class='pager'><a href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>&larr; Design a Multi-Cloud LLM / Agent Platform Deployment</a><a class='next' href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>Design a Zero-Downtime Monolith-to-Cloud Migration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

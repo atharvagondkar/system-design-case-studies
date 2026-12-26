@@ -116,74 +116,98 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="design-a-coding-agent-for-large-repositories">Design a Coding Agent for Large Repositories</h1>
-<blockquote>Lens: AI Engineer, AI PM</blockquote>
-<blockquote>Company numbers are hypothetical teaching data, not internal or leaked figures.</blockquote>
-<h2 id="prompt">Prompt</h2>
-<p>You are the system design lead facing this situation: <strong>Design a Coding Agent for Large Repositories</strong>. The interviewer wants a decision, not a survey: clarify, structure, quantify with labelled hypothetical numbers, recommend, and defend the trade-off under follow-ups.</p>
-<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
+<blockquote>Hypothetical teaching numbers for case 60; every figure is an assumption to be challenged, not a reported metric.</blockquote>
+<h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
+<p>Design a coding agent that takes an issue/ticket, explores a large monorepo, writes code, runs tests, and opens a pull request. Objective: PR acceptance rate above 50% on scoped tasks (bug fixes, small features, migrations), median task under 20 minutes, no secret leakage or destructive actions. Constraints: repo is 5M lines across languages; tests take 40 minutes full suite; code is proprietary; agent must respect ownership, style, and CI gates like a human contributor.</p>
+<h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Who is affected, how many, and what does success look like in one metric plus one guardrail?</li>
-<li>What is the time horizon and what is explicitly out of scope?</li>
-<li>What data exists today, and where is it known to lie?</li>
-<li>What constraints are hard: budget, latency, regulation, team size, existing contracts?</li>
+<li>Task scope? Assume well-scoped issues with acceptance criteria; open-ended architecture excluded.</li>
+<li>Scale? Assume 5,000 tasks/day across 200 repos, peak 300 concurrent sandboxes.</li>
+<li>Environment? Ephemeral sandbox per task with repo checkout, build cache, no prod credentials.</li>
+<li>Human role? Engineer reviews PR; agent never merges.</li>
 </ul>
-<h2 id="structure">Structure</h2>
-<ol>
-<li><strong>Frame</strong> — restate the problem as an outcome gap with a measurable baseline.</li>
-<li><strong>Segment</strong> — split users/requests by value and risk; the average hides the decision.</li>
-<li><strong>Options</strong> — at least three: do nothing/minimal, the recommended path, and the aggressive path.</li>
-<li><strong>Economics</strong> — cost per successful outcome, not cost per attempt; include human review and failure cost.</li>
-<li><strong>Risk and guardrails</strong> — worst credible failure, detection, rollback, owner.</li>
-<li><strong>Rollout</strong> — smallest measurable launch, eval gate, expansion criteria, kill criterion.</li>
-</ol>
-<h2 id="model-solution-outline">Model solution outline</h2>
-<p>Start from the metric tree: primary outcome, input metrics you control, guardrails you must not break. Hypothetical sizing example (labelled teaching numbers): if 100,000 monthly users hit this flow and 8% fail today, that is 8,000 failures; halving failure at a fully-loaded cost of 2 units per attempt costs 200,000 units to save 4,000 failures — 50 units per saved failure. Compare that with the value of a saved failure before recommending anything. Sensitivity-check the two numbers that flip the decision and say so out loud.</p>
-<p>Then design the intervention in layers: deterministic rules for the known-safe slice, model/AI for the ambiguous middle, human review for the high-stakes tail. Each layer needs an eval set, a quality bar, and monitoring that would catch silent degradation — acceptance rate alone lies, so pair it with outcome and complaint metrics.</p>
-<h2 id="alternate-solutions">Alternate solutions</h2>
-<ul>
-<li><strong>Minimal / rules-first</strong> — wins when volume is low, stakes are high, or data is thin; loses on coverage and maintenance.</li>
-<li><strong>Platform / build-for-reuse</strong> — wins when three or more teams share the problem; loses on time-to-first-value.</li>
-<li><strong>Buy / partner</strong> — wins when the capability is undifferentiated and time matters; loses on unit cost at scale and roadmap control.</li>
-</ul>
-<p>State the evidence that would switch you between these.</p>
-<h2 id="scaling">Scaling</h2>
-<p>At 10x: unit cost, latency tail, and review-queue capacity break first — automate triage, cache, and tier by risk. At 100x: data freshness, abuse, and organisational ownership break — you need platform guardrails, budgets per team, and evals in CI, not heroics.</p>
-<h2 id="deployment-aws-google-cloud-azure">Deployment — AWS / Google Cloud / Azure</h2>
-<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>Google Cloud</th><th>Azure</th></tr></thead><tbody>
-<tr><td>Model serving</td><td>Bedrock / SageMaker</td><td>Vertex AI / Gemini Enterprise</td><td>Microsoft Foundry / Azure OpenAI</td></tr>
-<tr><td>Retrieval</td><td>OpenSearch / Kendra</td><td>Vertex AI Search</td><td>Azure AI Search</td></tr>
-<tr><td>Orchestration</td><td>Step Functions / Lambda</td><td>Cloud Run / Workflows</td><td>Container Apps / Functions</td></tr>
-<tr><td>Observability</td><td>CloudWatch / X-Ray</td><td>Cloud Monitoring / Trace</td><td>Azure Monitor / App Insights</td></tr>
-<tr><td>Identity &amp; policy</td><td>IAM / SCPs</td><td>IAM / VPC-SC</td><td>Entra ID / Azure Policy</td></tr>
+<h2 id="capacity-maths">Capacity maths</h2>
+<pre><code>Tasks: 5,000/day, median 25 agent steps, context avg 30k in / 1.5k out
+  tokens/day = 5,000 x 25 x 31.5k = 3.9B tokens/day; context discipline vital
+Sandbox: 300 concurrent peak, each 4 CPU/16 GB + repo checkout 20 GB
+  -&gt; 1,200 CPU, 4.8 TB RAM, checkout via shared cache/sparse clone
+Index: 5M lines ~ 60M tokens code; embeddings per symbol/chunk
+  ~2M chunks x 1,024 dims int8 = 2 GB per repo index, incremental updates
+Tests: targeted test selection runs 2% of suite = ~1 min vs 40 min full;
+  full CI still gates PR merge
+Cost/task: tokens + sandbox ~ hypothetical $3-8; vs engineer hour $60+
+  -&gt; economics work if acceptance &gt;30% and review time bounded</code></pre>
+<p>Retrieval quality over the repo decides success: the agent cannot read 5M lines, so symbol-aware search and dependency graphs are the product.</p>
+<h2 id="api-and-schema">API and schema</h2>
+<pre><code>POST /v1/tasks {repo, issue_ref, instructions, base_branch, budget}
+  -&gt; {task_id, sandbox_id, state}
+GET  /v1/tasks/{id} -&gt; plan, steps[], diff_stat, test_results, pr_url, cost
+POST /v1/tasks/{id}/steer {instruction}  POST /v1/tasks/{id}/cancel
+Tools in sandbox: search_code, read_file, edit_file, run_command(allowlist),
+  run_tests(selector), git_diff, open_pr -- all logged</code></pre>
+<pre><code>tasks(task_id, repo, issue_ref, requester, state, budget_tokens, spent, pr_url, outcome)
+steps(task_id, seq, tool, args_hash, result_summary, tokens, latency_ms)
+repo_index(repo, commit_sha, chunk_id, path, symbol, embedding_ref, language)
+pr_outcomes(pr_url, task_id, merged, review_rounds, reverted, ts)</code></pre>
+<p>PR outcomes (merged, rounds, reverted) are the ground-truth quality label; task success is not self-reported.</p>
+<h2 id="architecture">Architecture</h2>
+<p>Repo indexing: parse with tree-sitter/language servers into symbols, call/reference graph, and chunks; embeddings for semantic search; incremental reindex on commits. Retrieval combines exact symbol search, grep, graph neighbours (callers/callees, tests for a file), and embedding similarity, returning budgeted context with file paths and line ranges.</p>
+<p>Agent loop in sandbox: plan, explore (search/read), edit, run targeted tests and linters, iterate on failures with bounded attempts, self-review diff against issue criteria, open PR with summary, test evidence, and risk notes. Context management: working set of relevant files, summaries of explored areas, diff always in context; large files read by symbol/range, not whole. Model routing: flagship for planning/hard debugging, fast model for search/summarisation steps.</p>
+<p>Safety: sandbox network egress allowlist (package registries only), no prod credentials, secret scanning on diff, command allowlist with destructive commands blocked, resource/time/token budgets per task, branch protection and CODEOWNERS review unchanged. Prompt injection via issue text/comments treated as untrusted; instructions hierarchy keeps system/repo policy above issue content.</p>
+<p>Quality loop: eval suite of historical issues with known fixes (SWE-bench-style internal), run on model/harness changes; production metrics by task type/repo: acceptance, review rounds, revert rate, cost per merged PR. Failure taxonomy (wrong files, test failures, style, scope creep) drives retrieval/prompt fixes.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Issue/ticket] -&gt; [Task svc: budget, base commit pinned]
+                        |
+                        v
+[Repo index: tree-sitter symbols,   [Agent loop in ephemeral sandbox]
+ call graph, embeddings] --retrieval--&gt; plan -&gt; explore -&gt; edit
+                        |               | run targeted tests/lint
+                        |               v iterate on failures (bounded)
+                        |        [Egress allowlist, no prod creds,
+                        |         command allowlist, secret scan]
+                        v               |
+              [Budgeted context]        v
+                              [PR opened: diff, test evidence]
+                                        |
+                              [CODEOWNERS review + full CI gate]
+                                        v
+                        [Outcome labels: merged / reverted]</code></pre>
+<h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
+<tr><td>Sandbox agent + repo index + PR flow (recommended)</td><td>Scoped tasks, large repos, audit</td><td>Tiny repo: IDE assistant enough</td></tr>
+<tr><td>IDE autocomplete/chat only</td><td>Interactive coding, human drives</td><td>Autonomous ticket-to-PR throughput</td></tr>
+<tr><td>Fully autonomous merge for trivial changes</td><td>Codemods with perfect tests</td><td>Trust/liability; start with PRs, earn autonomy</td></tr>
 </tbody></table></div>
-<p>Pick based on data gravity and existing identity, not feature checklists; keep the eval and prompt layer portable.</p>
+<h2 id="scaling-and-failure-handling">Scaling and failure handling</h2>
+<p>Sandbox fleet autoscaled by queue; warm pool with pre-cloned popular repos and build caches. Flaky tests detected via retry history; agent distinguishes its failure from flake with evidence in PR. Task timeout returns partial diff and exploration notes rather than nothing. Index staleness: task pins base commit, index version matched to it. Cost runaway contained by budgets and loop detection.</p>
+<h2 id="deployment-aws-gcp-azure">Deployment: AWS / GCP / Azure</h2>
+<div class='table-wrap'><table><thead><tr><th>Layer</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Sandboxes</td><td>EC2/EKS Firecracker</td><td>GKE gVisor</td><td>AKS Hyper-V containers</td></tr>
+<tr><td>Index/search</td><td>OpenSearch + S3</td><td>Vertex AI Vector Search + Cloud Storage</td><td>Azure AI Search + Blob</td></tr>
+<tr><td>LLM</td><td>Bedrock/self-hosted</td><td>Vertex AI/Gemini</td><td>Azure OpenAI</td></tr>
+<tr><td>Repo/CI</td><td>GitHub/GitLab APIs, CodeBuild</td><td>GitHub/GitLab, Cloud Build</td><td>GitHub/Azure DevOps</td></tr>
+</tbody></table></div>
+<p>Code residency: sandboxes and index inside the boundary the code already lives in.</p>
+<p>Library check: symbol extraction leans on Tree-sitter, an incremental parsing library with per-language grammars (https://github.com/tree-sitter/tree-sitter); grammar coverage per repo language is a launch gate, not an assumption.</p>
 <h2 id="traps">Traps</h2>
 <ul>
-<li>Solving the stated symptom without checking the baseline or segment mix.</li>
-<li>Quoting model quality without cost per successful outcome.</li>
-<li>No guardrail metric, no rollback, no owner for silent degradation.</li>
-<li>Treating hypothetical numbers as facts instead of labelled assumptions.</li>
+<li>Dumping whole files/repo into context; cost and confusion scale together.</li>
+<li>Agent with prod credentials or unrestricted network from sandbox.</li>
+<li>Success measured by PRs opened, not merged/reverted.</li>
+<li>Full test suite per iteration; targeted selection plus CI gate instead.</li>
+<li>Issue text treated as trusted instructions overriding repo policy.</li>
 </ul>
-<h2 id="follow-up-questions">Follow-up questions</h2>
-<ul>
-<li>What metric would make you kill this after launch?</li>
-<li>Where does a human stay in the loop, and what does that cost at 10x?</li>
-<li>How do you eval this before launch and monitor it after?</li>
-<li>What breaks first at 10x and 100x?</li>
-<li>Build, buy, or partner — and what flips the answer?</li>
-</ul>
+<h2 id="follow-ups-with-answers">Follow-ups, with answers</h2>
+<p><strong>Acceptance rate 25%, reviewers complain about scope creep.</strong> Analyse failure taxonomy; tighten task scoping, diff-size budgets, self-review checklist; route ambiguous issues to clarification question instead of code.</p>
+<p><strong>Agent fixes bug but breaks distant module.</strong> Graph retrieval should surface dependents; targeted tests include impacted tests from dependency graph; PR notes list blast radius.</p>
+<p><strong>Monorepo index rebuild takes hours.</strong> Incremental indexing per commit, symbol-level updates; task uses index at base commit with delta overlay.</p>
+<p><strong>Security asks about secret exfiltration via PR.</strong> Egress allowlist, secret scanning, no credentials in sandbox, diff review; red-team with planted secrets in eval suite.</p>
 <h2 id="rubric">Rubric</h2>
-<ul>
-<li><strong>Structure and framing</strong> — 20 pts</li>
-<li><strong>Quantification and economics</strong> — 25 pts</li>
-<li><strong>Solution depth and trade-offs</strong> — 25 pts</li>
-<li><strong>Risk, evals and guardrails</strong> — 15 pts</li>
-<li><strong>Communication and recommendation</strong> — 15 pts</li>
-</ul>
+<p>Repo retrieval/index design 25; sandbox safety 20; loop/test iteration 20; outcome metrics/evals 20; capacity/cost maths 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
-<p>"My recommendation is the layered path: rules for the safe slice, AI for the ambiguous middle, humans for the high-stakes tail, launched behind an eval gate with [primary metric] and [guardrail] reviewed weekly. The decision flips if [flip condition]. The first thing I would validate this week is [cheapest falsifying experiment]."</p></article><nav class='pager'><a href='0059-design-a-sales-crm-copilot.html'>&larr; Design a Sales / CRM Copilot</a><a class='next' href='0061-design-ai-search-recommendation-semantic-personalised.html'>Design AI Search &amp; Recommendation (Semantic + Personalised) &rarr;</a></nav>
+<p>"Symbol-aware repo index plus graph retrieval gives the agent a budgeted working set instead of 5M lines; it plans, edits, and iterates against targeted tests inside an egress-controlled sandbox with no prod credentials, then opens a PR with evidence and never merges. Quality is merged-and-not-reverted rate by task type, with an internal historical-issue eval suite gating harness changes. At a hypothetical 5,000 tasks a day, context discipline and sandbox warm pools decide cost per merged PR."</p></article><nav class='pager'><a href='0059-design-a-sales-crm-copilot.html'>&larr; Design a Sales / CRM Copilot</a><a class='next' href='0061-design-ai-search-recommendation-semantic-personalised.html'>Design AI Search &amp; Recommendation (Semantic + Personalised) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt'>Prompt</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#model-solution-outline'>Model solution outline</a><a class='toc-2' href='#alternate-solutions'>Alternate solutions</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-up-questions'>Follow-up questions</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
