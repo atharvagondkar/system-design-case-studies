@@ -4,6 +4,9 @@
 <title>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical">Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</span></nav><div class='page-meta'>AI System Design · 1,761 words · ~9 min read</div><article><h1 id="design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical">Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An AI tutor for K-12 test prep must teach, not just answer: Socratic guidance aligned to curriculum, mastery tracking, child-safety guardrails, parent/teacher visibility, and efficacy evidence.</p>
@@ -135,13 +138,48 @@
 <tr><td>Latency</td><td>First token under 1 s for engagement</td><td>Small models for hints, larger for diagnosis</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Learner -&gt; mastery model (Bayesian knowledge tracing per skill)
+<figure class="diagram"><svg viewBox="0 0 860 572" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Learner</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">mastery model (Bayesian knowledge tracing per skill)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">next item at ~75% success target</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">Socratic dialogue tutor</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">diagnose misconception</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">guiding question</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">hint ladder</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">analogous worked example (never straight to assessed answer)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Content bank: curriculum-tagged; generated variants solver-verified</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Safety: age filters, distress escalation, session time controls</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">Parent/teacher dashboard: mastery by strand + effort</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Learner -&gt; mastery model (Bayesian knowledge tracing per skill)
   -&gt; next item at ~75% success target -&gt; Socratic dialogue tutor
      diagnose misconception -&gt; guiding question -&gt; hint ladder
      -&gt; analogous worked example (never straight to assessed answer)
 Content bank: curriculum-tagged; generated variants solver-verified
 Safety: age filters, distress escalation, session time controls
-Parent/teacher dashboard: mastery by strand + effort</code></pre>
+Parent/teacher dashboard: mastery by strand + effort</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -156,7 +194,7 @@ Parent/teacher dashboard: mastery by strand + effort</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Efficacy: randomised or matched-cohort pre/post studies per subject before efficacy claims; in-product mastery gains validated against held-out items. Safety: adversarial testing for answer-extraction, unsafe content, personal-data probing; educator review of sampled dialogues weekly. Engagement quality: hint-dependence ratio falling over time indicates learning vs answer farming.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Inference ~$0.11/session x 1.6M = $176k/day at peak scale before routing/caching; small-model hints and cached explanations cut ~55%. Content and educator review are fixed costs that protect quality. Unit economics need subscription/school licensing alignment — cost per active learner per month reported alongside learning gain, never alone.</p>
+<p>Inference ~\(0.11/session x 1.6M =\)176k/day at peak scale before routing/caching; small-model hints and cached explanations cut ~55%. Content and educator review are fixed costs that protect quality. Unit economics need subscription/school licensing alignment — cost per active learner per month reported alongside learning gain, never alone.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Build mastery model plus Socratic hint policy before content scale. Phase 1: two subjects, curriculum mapping, misconception taxonomy, safety/adversarial testing and educator review loop. Phase 2: pilot cohort with held-out assessment measuring learning gain, hint-dependence tracking. Phase 3: expand grades/subjects gated on efficacy evidence and per-language safety/pedagogy evals. Parent/teacher dashboards show mastery and effort, not verbatim surveillance. Engagement metrics never substitute for learning gain.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -180,6 +218,21 @@ Parent/teacher dashboard: mastery by strand + effort</code></pre>
 <p><strong>Distress/self-harm disclosure in chat?</strong> Safeguarding protocol: supportive response, trusted-adult resources, escalation per jurisdiction and school policy, human review.</p>
 <p><strong>How do you prove learning, not just engagement?</strong> Held-out assessment items and cohort studies; publish methods and effect sizes with confidence intervals.</p>
 <p><strong>Teacher disagrees with mastery estimate?</strong> Show evidence items behind estimate, allow override that feeds calibration.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-after-school-spike-sets-the-unit-economics">Sensitivity: the after-school spike sets the unit economics</h3>
+<p>Baseline is 480k MAU, 95k concurrent at the after-school peak, and 1.6M sessions/day averaging 22 dialogue turns — about 35.2M turns/day. At $0.11/session, gross inference is $176k/day, or roughly $79k/day after the stated 55% saving from small-model hints and cached explanations. Scaling learners proportionally:</p>
+<div class="math-display">\[T_{\mathrm{day}} = 1.6\mathrm{M\ sessions} \times 22\ \mathrm{turns}, \qquad C_{\mathrm{net}} \approx 0.45 \times \$0.11 \times S_{\mathrm{sessions}}\]</div>
+<p>At \(3\times\): 1.44M MAU, 285k concurrent, 4.8M sessions, 105.6M turns and about $238k/day net inference. At \(10\times\): 4.8M MAU, 950k concurrent, 16M sessions, 352M turns and roughly $792k/day net — near $23.8M/month, or about $4.95 per MAU per month in inference alone at any scale, since nothing in the maths gets cheaper per learner. That constant is the sensitivity: unless routing, caching of head-item explanations and hint-length discipline improve with scale, subscription or school-licence price must clear roughly five dollars per learner-month before content, safeguarding or support costs are counted.</p>
+<p>What breaks first is not throughput — inference autoscales — but the human systems around it. Educator review of sampled dialogues, safeguarding escalation handling and generated-item verification all scale with turns and items, and they cannot be autoscaled at 16:00 on a school day. A fixed sampling rate that was thorough at 35M turns/day becomes a rounding error at 352M unless review is risk-stratified by subject, language and distress-signal score. The second break is temporal concentration: 95k concurrent from 480k MAU is already a 20% concurrency ratio compressed into 15:00–20:00 local time; growth within one timezone sharpens that spike, while growth across timezones flattens it — so the same \(10\times\) MAU is either a capacity crisis or a non-event depending on geography. Content, by contrast, is sublinear: the 120k-item bank needs depth per misconception, not ten copies, which is precisely why quality review, not item count, rations expansion into new grades and languages.</p>
+<h3 id="failure-drill-a-generated-item-teaches-a-wrong-rule">Failure drill: a generated item teaches a wrong rule</h3>
+<p>Scenario: an AI-generated variant on adding fractions passes solver verification because the solver shares the generator's flawed template, and the hint ladder confidently teaches students to add denominators. Detection: item-response telemetry shows an anomalous success pattern — students who saw this item do worse on held-out fraction items than a matched cohort — educator sampling flags the dialogue, and hint-dependence for the skill rises instead of falling. Response: quarantine the item and every variant from the same template within one hour, revert that skill to human-authored items only, and push a corrective worked example to learners who received the wrong hint, flagged to their teachers. Degradation path: generated variants are disabled per-skill, not globally, so unaffected subjects keep their coverage. Pass criteria: quarantine completes within one hour of the flag in the drill, affected learners are enumerated exactly from item-exposure logs, mastery estimates for the skill are recomputed excluding the poisoned item, and template-level solver independence (a verifier that does not share the generator's method) is demonstrated before variants re-enter the bank.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (maths and reading, grades 4–10, one curriculum): learning-science owner accountable for the misconception taxonomy and hint policy, child-safety owner for adversarial testing and distress-escalation protocol; gate is zero unsafe-content escapes in red-teaming and educator sign-off on sampled dialogues. Phase 2 (pilot cohort with held-out assessment): efficacy owner runs the pre/post study; expansion requires a measured learning-gain effect with confidence intervals, and hint-dependence falling over time — engagement alone never opens the gate. Abort criteria: any safeguarding escalation mishandled, or mastery gains that vanish on held-out items, stops rollout pending review. Phase 3 (new grades, subjects, languages): each language repeats safety and pedagogy evals before launch, because filters and reading-level adaptation do not transfer by translation. Standing operation: weekly educator review board, monthly cost-per-active-learner reported next to learning gain, and parent/teacher dashboards audited to ensure they show mastery and effort rather than drifting into verbatim surveillance.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.ftc.gov/business-guidance/resources/complying-coppa-frequently-asked-questions">U.S. Federal Trade Commission, Complying with COPPA: Frequently Asked Questions</a></li>
+<li><a href="https://studentprivacy.ed.gov/ferpa">U.S. Department of Education, FERPA (Student Privacy Policy Office)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -192,7 +245,7 @@ Parent/teacher dashboard: mastery by strand + effort</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>The tutor's core is a mastery model plus a hint policy, wrapped in child-safety and privacy controls. Learning gain on held-out assessment — not minutes in app — is the metric that justifies scale.</p></article><nav class='pager'><a href='0082-design-a-meeting-organisational-knowledge-agent.html'>&larr; Design a Meeting &amp; Organisational Knowledge Agent</a><a class='next' href='0084-design-ai-supply-chain-forecasting-planning-copilot.html'>Design AI Supply-Chain Forecasting &amp; Planning Copilot &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-after-school-spike-sets-the-unit-economics'>Sensitivity: the after-school spike sets the unit economics</a><a class='toc-3' href='#failure-drill-a-generated-item-teaches-a-wrong-rule'>Failure drill: a generated item teaches a wrong rule</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

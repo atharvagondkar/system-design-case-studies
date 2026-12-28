@@ -124,6 +124,38 @@ Search shard loss: replica serves, slight staleness. Payment provider down: orde
 
 **Exactly-once order confirmation email?** Outbox pattern: order event written in same DB transaction, relayed to Kafka; consumers dedupe by order_id.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity around sale day
+
+The baseline already assumes violence: $100{,}000$ product-page views/s at peak, $10{,}000$ checkouts/s, $50$ GB of active carts, and one flash SKU taking $1{,}700$ stock decrements/s. Tripling demand gives $300{,}000$ views/s and $30{,}000$ checkouts/s; catalogue reads remain purchasable with CDN hit-ratio and search replicas, provided personalised pricing does not fragment the cache. The hot SKU at roughly $5{,}100$ decrements/s is different. Split across the proposed $64$ buckets that is about $80$ updates/s per bucket, which sounds trivial until bucket imbalance, retries and multi-item baskets make a few buckets carry several times the mean. Payment authorisation and fraud scoring, with external latency and rate limits, become the checkout ceiling before order-row inserts do.
+
+At $10\times$ — $1$ million views/s, $100{,}000$ checkouts/s, $500$ GB of carts if active carts scale too, and $17{,}000$ decrements/s aimed at one SKU — browsing is still mostly a caching bill, whereas checkout becomes an admission-control problem:
+
+$$
+\lambda_{\mathrm{checkout,10}}=10\times10{,}000=100{,}000\ \mathrm{s^{-1}},\qquad
+\frac{17{,}000}{64}\approx266\ \mathrm{decrements/s/bucket}
+$$
+
+Order storage at sale-day volume would approach $100$ million orders $\times 2$ KB $\times 10 = 2$ TB/day, so archival and index maintenance matter, yet they do not break the sale in real time. What breaks first is any synchronous dependency without a queue: payment-provider quotas, address validation, coupon counters and warehouse allocation calls. A waiting room that admits buyers at the rate reservations actually complete preserves revenue better than letting $100{,}000$ hopeful checkouts time out and retry, multiplying load. Search facet aggregations over several terabytes also need precomputation or sampled counts at this level; exact facet counts are a luxury, exact stock reservation is not.
+
+### Drill: payment webhooks arrive twenty minutes late
+
+Simulate the provider accepting authorisations while its webhook stream stalls during a flash sale. Orders accumulate in `payment_pending`, reservations approach their ten-minute TTL, and customers retry checkout. Detection thresholds: webhook lag above $120$ s, pending-order age p95 above five minutes, reservation-expiry rate above $2\%$, and duplicate-checkout attempts sharing an idempotency key spiking. The commerce SRE extends reservations only for orders with a provider authorisation reference, pauses new admissions for the affected SKU rather than releasing paid stock to the queue, and switches new attempts to the secondary provider if its error budget is clean. Reconciliation polls the provider by order reference — never by customer email or amount — and any order confirmed after its stock was reallocated is refunded automatically with a support-visible reason. The drill passes if oversold paid orders remain exactly zero and no card is charged twice.
+
+### Migration to bucketed hot-SKU inventory
+
+The inventory lead first shadows bucket counters beside the single-row counter for ordinary SKUs, comparing totals every minute. Merchandising nominates upcoming flash SKUs; checkout engineering enables bucketing for one low-risk promotion, then one genuine sale, with the order-service owner holding the abort switch. Success metrics are reservation p95 under $100$ ms, bucket-total drift of zero, oversell count zero, and checkout conversion within $1\%$ of the control sale. Abort and revert to the per-SKU sequencer if drift is nonzero for two consecutive checks, if reservation errors exceed $0.5\%$, or if support contacts about vanished carts rise materially. Finance reconciles authorisations against confirmed orders hourly during the first sale, because a technically elegant counter that loses money quietly is still a failure.
+
+### Repricing is part of capacity too
+
+Checkout repricing looks like a correctness detail until sale traffic makes it a load multiplier. Every price, coupon and delivery promise revalidated synchronously adds calls to offer, promotion and warehouse services at exactly the moment they are least able to answer. Cache the components that may be seconds stale, but keep the final reservation and total calculation authoritative and small. If the displayed total changes, say so before payment rather than silently absorbing or passing on the difference. Trust lost to a surprise total costs more than the conversion saved by hiding it.
+
+### Sources
+
+- [PostgreSQL documentation, transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+- [Stripe documentation, idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+
 ## Rubric and closing
 
 Rubric: requirements/consistency split (15), capacity maths (15), catalogue/search caching (15), inventory reservation and hot SKU (25), checkout saga/payments idempotency (20), sale-day failure handling (10).

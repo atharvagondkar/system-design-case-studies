@@ -129,6 +129,29 @@ Service check: the GCP column's Vertex AI Search is Google Cloud's managed seman
 
 **Latency p95 900 ms.** Stage profile: query understanding, retrieval fan-out, ranking features, answer start. Results must not wait for answer; stream answer after results render.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: answer generation and index freshness, in that order
+
+Separate traffic scale from catalogue scale, because they break different things. Traffic at $3\times$ is 60M searches/day peaking near 4,500 queries/s; candidate feature reads rise from 300k/s to 900k/s, and AI summaries from 6M to 18M/day. At $10\times$ traffic — 200M searches/day, 15k queries/s peak — ranking touches:
+
+$$F_{10\times}=15{,}000\ \mathrm{q/s}\times200\ \mathrm{candidates}=3\mathrm{M\ candidate\ feature\ reads/s}$$
+
+That is only feasible with features co-located in index shards; any per-candidate remote fetch turns the 400 ms p95 budget into a queueing exercise, and tail latency across shard fan-out, not mean throughput, becomes the binding constraint. Summaries at $10\times$ reach 60M/day at 1,500 in / 250 out tokens, so answer generation is a first-class inference fleet: cache by query-plus-personalisation-class, trigger only where intent is exploratory, and never let results wait for the answer. Catalogue scale is the second axis: 150M items at $3\times$ implies roughly 114 GB of int8 embeddings and a 600 GB BM25 index before replication; 500M items at $10\times$ implies about 380 GB and 2 TB, with item updates rising from 2M/day to 20M/day. Freshness then breaks before storage does — price/availability within 15 minutes across 20M daily updates requires streaming index updates with per-shard lag budgets, and the render-time price recheck for top results becomes a hot read path of its own. Personalisation state for 100M DAU growing toward a billion profiles makes opt-out and deletion propagation, not vector maths, the compliance-critical pipeline.
+
+### Failure drill: price drop makes cached answers lie
+
+Scenario: a major sale changes prices on 2M items in an hour; cached AI answers keep citing pre-sale prices and one sold-out hero product, while sponsored slots for the sale crowd organic results. Detection: answer-price verifier mismatch rate above 0.1% of generated answers, cache-invalidation lag per cited item, stale-price display alerts from render-time rechecks, and sponsored share of clicks spiking beyond its labelled slots. Any verified wrong price in a served answer is treated as a correctness incident, not a ranking wobble. Containment: disable answer generation for affected categories (results list continues, which is why decoupling matters), purge answer cache entries citing changed items, and recheck availability at render for every cited item before any answer is regenerated. Degradation ladder: full answer, then answer without prices, then results only, then fusion-order ranking if the ranker itself is implicated — each step pre-approved so the on-call is choosing, not inventing. Rollback covers ranking model and query-understanding versions separately, because a sale-day incident is often a data-freshness failure wearing a model costume; rolling back the model while prices stay stale fixes nothing and burns the incident clock. Pass criteria: wrong-price answers below 0.01% within 30 minutes of detection in the drill, results p95 stays under 400 ms throughout, sponsored labelling intact in every degraded mode, and a post-drill audit can list every query that received a stale citation.
+
+### Rollout and operating plan
+
+Phase 1 (hybrid retrieval, no answers, 5% traffic): Search Engineering owns intent-sliced success metrics, with exact-SKU queries as a protected slice; gate is no regression on navigational intent while exploratory success improves. Phase 2 (personalised reranking with reason codes and opt-out): Privacy and Product own consent, sensitive-category exclusions and user controls; abort if opt-out users see any personalisation signal or complaint rate on filter-bubble grounds rises materially. Phase 3 (AI answers for exploratory queries only): Content/Trust owns citation and price-verification standards; gate is verifier mismatch near zero on sampled answers and search-success lift in A/B, not answer engagement alone. Phase 4 (recommendations sharing the stack, sponsored separation audit): Ads owns labelling and relevance floor, Marketplace owns seller-concentration monitoring. Weekly review reads success by intent slice, latency stage breakdown, freshness lag, answer accuracy and catalogue coverage together, because a blended click metric will happily trade exact-search trust for semantic novelty.
+
+### Sources
+
+- [Malkov and Yashunin, Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs](https://arxiv.org/abs/1603.09320)
+- [Elasticsearch reference, similarity modules (BM25)](https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules-similarity.html)
+
 ## Rubric
 
 Hybrid retrieval/query understanding 25; ranking/personalisation design 20; grounded answer safety 20; capacity/feature locality maths 20; privacy/sponsored transparency 15.

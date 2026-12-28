@@ -4,6 +4,9 @@
 <title>Design Permission-Aware Enterprise Search (Beyond RAG) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-permission-aware-enterprise-search-beyond-rag">Design Permission-Aware Enterprise Search (Beyond RAG)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Permission-Aware Enterprise Search (Beyond RAG)</span></nav><div class='page-meta'>AI System Design · 1,800 words · ~9 min read</div><article><h1 id="design-permission-aware-enterprise-search-beyond-rag">Design Permission-Aware Enterprise Search (Beyond RAG)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Enterprise search beyond basic RAG: permission-aware retrieval across docs, tickets, code and chat, with freshness, ranking quality, citations and audit — answering 'what do we know and who can see it' for 30k employees.</p>
@@ -135,12 +138,49 @@
 <tr><td>Relevance eval</td><td>4,500 judged queries, refreshed quarterly</td><td>Click data with position-bias correction</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Connectors (incremental sync, deletions, ACL capture) -&gt; index
+<figure class="diagram"><svg viewBox="0 0 860 508" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">Connectors (incremental sync, deletions, ACL</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">capture)</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">index</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="113" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="138" text-anchor="middle">Query</text>
+<line class="dg-arrow" x1="406" y1="133" x2="454" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="129" text-anchor="middle">hybrid retrieval: BM25 (exact IDs) + vector</text>
+<text class="dg-text" x="652" y="146" text-anchor="middle">(semantic)</text>
+<line class="dg-arrow" x1="430" y1="162" x2="430" y2="196" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="202" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="226" text-anchor="middle">reciprocal-rank fusion</text>
+<line class="dg-arrow" x1="406" y1="222" x2="454" y2="222" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="202" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="226" text-anchor="middle">cross-encoder rerank top 50</text>
+<line class="dg-arrow" x1="430" y1="246" x2="430" y2="280" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="286" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="310" text-anchor="middle">Permission trimming: ACL bitmaps DURING retrieval (+ re-verify</text>
+<line class="dg-arrow" x1="430" y1="330" x2="430" y2="364" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="394" text-anchor="middle">restricted collections)</text>
+<line class="dg-arrow" x1="406" y1="390" x2="454" y2="390" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="394" text-anchor="middle">cited synthesis from permitted chunks</text>
+<line class="dg-arrow" x1="430" y1="414" x2="430" y2="448" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="454" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="478" text-anchor="middle">Clicks/reformulations/ratings</text>
+<line class="dg-arrow" x1="406" y1="474" x2="454" y2="474" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="454" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="478" text-anchor="middle">ranking (position-bias corrected)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Connectors (incremental sync, deletions, ACL capture) -&gt; index
 Query -&gt; hybrid retrieval: BM25 (exact IDs) + vector (semantic)
   -&gt; reciprocal-rank fusion -&gt; cross-encoder rerank top 50
 Permission trimming: ACL bitmaps DURING retrieval (+ re-verify
   restricted collections) -&gt; cited synthesis from permitted chunks
-Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pre>
+Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design Permission-Aware Enterprise Search (Beyond RAG)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -155,7 +195,7 @@ Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pr
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: nDCG@10 and recall on judged set by query class; permission tests with canary restricted docs and adversarial phrasing must return zero leakage. Online: search success rate, zero-result rate, answer citation accuracy sampled weekly, freshness lag percentiles. Ranking changes ship via A/B with guardrail metrics, not offline scores alone.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Indexing/embedding ~$58k/month, query serving $44k/month at 1.1M queries/day (hypothetical). Value: 30k employees x 3 searches/day x 4 min saved at 40% success improvement — claim a measured fraction via cohort survey and task-time studies. Connector maintenance (source API changes) is a permanent staffing line, budget 2 engineers.</p>
+<p>Indexing/embedding ~\(58k/month, query serving\)44k/month at 1.1M queries/day (hypothetical). Value: 30k employees x 3 searches/day x 4 min saved at 40% success improvement — claim a measured fraction via cohort survey and task-time studies. Connector maintenance (source API changes) is a permanent staffing line, budget 2 engineers.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Build hybrid permission-aware search with judged relevance sets. Phase 1: connectors for docs/wiki/tickets with ACL capture, deletion propagation and canary permission tests. Phase 2: hybrid retrieval, reranking, cited answer layer with insufficient-evidence honesty. Phase 3: chat/code sources, per-segment ranking A/B tests, zero-result triage loop. Gate launches on nDCG, search success and zero leakage in adversarial permission tests. Connector health is monitored like production infrastructure, with sync-lag and ACL-propagation alerts per source, since silent connector failure presents to employees as the search product simply not knowing things.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +219,21 @@ Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pr
 <p><strong>Zero-result queries cluster in one domain?</strong> Connector/coverage gap or vocabulary mismatch; add source or glossary synonyms, measure fix on judged set.</p>
 <p><strong>Ranking change improves clicks but hurts expert users?</strong> Slice by query class/role; ship per-segment or revert — aggregate wins can hide expert harm.</p>
 <p><strong>How fresh is fresh enough?</strong> Per-source SLA with lag dashboards; answers display source dates so users judge currency.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-reranking-and-acl-checks-set-the-ceiling">Sensitivity: reranking and ACL checks set the ceiling</h3>
+<p>Baseline load is 1.1M queries/day peaking at 240 qps over a 42M-document corpus with 180k updates/day and a 3.8 TB hybrid index, costing about $58k/month to index and embed plus $44k/month to serve. Scale employees and corpus together:</p>
+<div class="math-display">\[Q_{\mathrm{peak}} = 240\ \mathrm{qps} \times k, \qquad \mathrm{rerank\ load} = Q_{\mathrm{peak}} \times 50\ \mathrm{candidates}\]</div>
+<p>At \(3\times\) (90k employees) that is 126M documents, 540k updates/day, 3.3M queries/day, 720 qps peak and an 11.4 TB index; at \(10\times\) (300k employees) it is 420M documents, 1.8M updates/day, 11M queries/day, 2,400 qps peak and roughly 38 TB of index, with run cost extrapolating from about $102k/month to $306k and just over $1M/month. Sharding by source and tenant absorbs storage and BM25/vector fan-out almost linearly. The cross-encoder does not: reranking the top 50 means scoring 12k candidate documents/second at baseline peak, 36k/second at \(3\times\) and 120k/second at \(10\times\), each score a transformer forward pass inside a 2.5-second p95 budget that also has to fit ACL trimming and answer synthesis. That is the first hard ceiling, and the escape — rerank fewer candidates, distil the reranker, or cache by query class — trades directly against the nDCG gains the reranker was bought for.</p>
+<p>The second break is permission freshness under update load. Deletions and restriction changes must propagate in under an hour for restricted content while 1.8M updates/day flow through connectors; prioritising deletions over new content is easy at 180k/day and becomes a queueing-design problem at \(10\times\), especially when a single source-system permission change (a reorganised SharePoint site) invalidates ACL bitmaps on millions of chunks at once. Relevance evaluation also strains: 4,500 judged queries refreshed quarterly can certify the baseline, but at \(10\times\) the query mix spans more roles, languages and domains, and the judged set must grow per segment or aggregate nDCG will hide expert-user regressions — the exact failure the follow-ups warn about.</p>
+<h3 id="failure-drill-a-group-rename-silently-orphans-acl-bitmaps">Failure drill: a group rename silently orphans ACL bitmaps</h3>
+<p>Scenario: the IdP team renames a set of project groups during a directory cleanup; connector ACL capture keeps emitting the old group IDs, bitmaps no longer match any live group, and restricted documents either vanish for legitimate users or — in the dangerous variant, where a renamed group is later recreated for a different project — become visible to the wrong team. Detection: canary restricted documents queried every minute by synthetic users inside and outside each sensitive group, with any unexpected hit or miss paging the search on-call; zero-result rate and per-source ACL-coverage metrics alert when the fraction of chunks with resolvable group IDs drops; deletion/restriction propagation lag breaches its one-hour bound. Response: fail closed — disable the generated-answer layer and restrict the affected source to exact-match results for users whose access can be re-verified against the source system at query time; purge and re-index chunks whose ACLs reference unresolvable groups; audit query logs for any restricted document served since the rename. Pass criteria: canary detects within five minutes in the drill, no restricted chunk is served to a synthetic outsider at any point, audit enumerates every affected query, and re-enablement requires a clean canary run plus connector contract tests that reject unknown group IDs at ingestion rather than indexing them hopefully.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (docs, wiki, tickets with ACL capture): search-platform owner accountable for connectors, deletion propagation and canary tests; identity owner for IdP group quality, named explicitly as a dependency rather than assumed. Gate: zero leakage in adversarial permission tests and freshness lag within per-source SLAs. Phase 2 (hybrid retrieval, reranking, cited answers): relevance owner runs the 4,500-query judged set and per-segment A/B tests; gate is nDCG and search-success improvement without expert-segment regression, and citation accuracy sampled weekly. Abort: any confirmed permission leak, or p95 latency above 2.5 seconds sustained at peak, halts expansion and disables the answer layer first. Phase 3 (chat and code sources, zero-result triage loop): source owners in each domain co-own connector health, with sync-lag and ACL-propagation alerts treated as production incidents; two connector engineers are a permanent staffing line, not project overhead. Standing operation: quarterly judged-set refresh, weekly zero-result clustering review, and ranking changes shipped only via A/B with guardrails — offline scores alone never promote a ranker.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.opensearch.org/latest/search-plugins/hybrid-search/">OpenSearch, Hybrid search</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/search/search-document-level-access-overview">Microsoft, Document-level access control in Azure AI Search</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -191,7 +246,7 @@ Clicks/reformulations/ratings -&gt; ranking (position-bias corrected)</code></pr
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Enterprise search is permissions, freshness and ranking quality with an answer layer on top. Hybrid retrieval, ACL-trimmed indexing and judged relevance sets separate it from a chatbot over documents.</p></article><nav class='pager'><a href='0085-design-churn-prediction-retention-ai.html'>&larr; Design Churn Prediction &amp; Retention AI</a><a class='next' href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-reranking-and-acl-checks-set-the-ceiling'>Sensitivity: reranking and ACL checks set the ceiling</a><a class='toc-3' href='#failure-drill-a-group-rename-silently-orphans-acl-bitmaps'>Failure drill: a group rename silently orphans ACL bitmaps</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

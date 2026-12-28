@@ -97,6 +97,31 @@ AWS: Bedrock in VPC, Textract for OCR, KMS per-matter keys. GCP: Document AI, Ag
 
 **How do you onboard a new client's playbook?** Structured intake workshop converts positions to rules plus 30 example contracts; shadow-run against historical reviews before go-live.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: lawyer attention, not tokens, is the scarce resource
+
+Scale contract volume while holding the median 24 pages, roughly 38k tokens per contract, \$1.85 inference cost and 45-minute lawyer check constant. Monthly token throughput is then:
+
+$$\text{tokens/month}=\text{contracts}\times38{,}000$$
+
+At $3\times$, 5,400 contracts/month and a 480/day quarter-end peak mean about 205M tokens/month and roughly \$10.0k/month of inference. At $10\times$, 18,000 contracts/month, a 1,600/day peak, about 684M tokens/month and roughly \$33.3k/month. Even the larger inference bill is trivial beside the labour numbers: the 45-minute check consumes 4,050 lawyer-hours/month at $3\times$ and 13,500 hours/month at $10\times$, while released capacity versus 3.5-hour manual review grows from 4,950 hours to about 14,850 and 49,500 hours respectively. The claimed \$891k/month of released capacity becomes \$2.67M or \$8.91M only if those hours are redeployed onto billable matters; otherwise scale manufactures a review queue, not profit.
+
+What breaks first is therefore not extraction throughput, which parallelises per contract, but three human-and-governance surfaces. First, playbook onboarding: 600 active matters scaling toward 1,800 or 6,000 means per-matter keys, indexes and ethical walls multiply, and each new client's preferred/fallback/walk-away positions need the structured intake plus roughly 30 example contracts — that workshop, not the model, sets the onboarding rate. Second, gold-set maintenance: 400 annotated contracts can validate the original NDA/MSA mix, but at $10\times$ volume the contract-type and counterparty-paper mix widens, so extraction F1 $\ge 0.95$ and walk-away recall $\ge 0.97$ must be re-proven per type with fresh annotation, which is senior-lawyer time. Third, deadline triage: a 1,600/day peak with 45-minute checks needs about 1,200 lawyer-hours on that single day, so severity-and-deadline ordering stops being a nicety and becomes the product. Citation accuracy $\ge 0.99$ also gets harder to *demonstrate* as volume grows, because sampled assertion audits must grow with clause-type diversity, not stay fixed.
+
+### Failure drill: a silent numeric change in a liability cap
+
+Scenario: on counterparty paper with broken numbering, the redline generator proposes changing a liability cap from $2\times$ fees to $12\times$ fees while the rationale cites the correct playbook section, so a skim-reading lawyer sees a plausible justification attached to a materially different number. Detection layers are exercised deliberately: the numeric-value checker diffs every cap multiple, notice period and percentage between source, playbook and proposed redline and blocks signing-off on unexplained deltas; citation verification re-reads the anchor and checks entailment; and telemetry watches accept/edit/reject rates by clause type, with rejection above 30% triggering review. In the drill, seeded contracts with transposed digits, moved decimal points and carve-outs separated from their caps must all be blocked before the lawyer-approval step. If one escapes in production, the response is to disable generative redlines for that clause type (extraction-only mode, clearly labelled), recall every draft produced by the implicated model/prompt version from the audit log, and require second-lawyer approval for walk-away deviations until revalidation. Pass criteria: 100% of seeded numeric traps blocked, recall list reconciles exactly with matter audit records, and no external send is possible without a named approver at any point during degradation.
+
+### Operating plan: practice-group waves with playbook gates
+
+The responsible partner for each practice group owns playbook positions and walk-away authority; legal operations owns intake, deadline triage and realised-hours reporting; the platform/security lead owns matter isolation, per-matter keys and audit completeness; the ML lead owns gold sets and citation verification. Expand one practice group or contract type at a time, each starting with shadow runs against historical reviews before any lawyer relies on live output. Gates to widen: extraction F1 and walk-away recall at target on that type's own gold set, citation accuracy at least $0.99$ on sampled assertions, zero cross-matter retrieval in ethical-wall penetration tests, and median first-pass time at or under 45 minutes measured in the document system. Abort expansion — and revert the affected type to extraction-only — if walk-away recall dips below $0.97$, if any cross-client leakage is confirmed, or if lawyer rejection for a clause type stays above 30% after one playbook/prompt revision. Monthly reporting shows matters completed and hours actually redeployed, never theoretical savings alone.
+
+### Sources
+
+- [American Bar Association, Model Rules of Professional Conduct](https://www.americanbar.org/groups/professional_responsibility/publications/model_rules_of_professional_conduct/)
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

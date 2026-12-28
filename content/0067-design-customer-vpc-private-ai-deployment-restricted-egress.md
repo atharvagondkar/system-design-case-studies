@@ -98,6 +98,31 @@ AWS: EKS in customer account, PrivateLink, KMS, GuardDuty findings shared by cus
 
 **Exit plan?** Export of indexes, prompts, configs and logs in open formats; weights licence terms for wind-down stated upfront.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: two different $10\times$ stories, only one is about GPUs
+
+Scaling one customer's workload is arithmetic. Holding 2,000 input plus 600 output tokens and the case's $2{,}500$ output tokens/second/GPU at a $0.55$ utilisation target:
+
+$$\text{GPUs}=\frac{\text{peak req/s}\times600}{2500\times0.55}$$
+
+Baseline peak 90 req/s needs about 39 GPUs, rounded to 40 with headroom. At $3\times$ — 7.5M requests/day, 270 req/s peak, 162k output tokens/second — the fleet is roughly 118–120 H100-equivalents and, at \$2.40/GPU-hour over 730 hours, about \$210k/month before storage and network. At $10\times$ — 25M requests/day, 900 req/s, 540k output tokens/second — it is roughly 390 GPUs and about \$700k/month, at which point the SaaS comparison flips: API inference that cost about \$55k/month at baseline would be roughly \$550k/month, so private deployment can finally win on cost as well as control, provided utilisation really holds at $0.55$ and sequence lengths do not creep. The bundle, however, does not shrink: 140 GB of weights plus 18 GB of images per upgrade, and blue/green namespaces mean staging that 158 GB alongside the running stack inside a change-controlled VPC.
+
+Scaling the *number of customers* breaks different things first. Ten deployments at baseline size are still only about 400 GPUs in aggregate, but they are ten network designs, ten egress allowlists, ten golden sets, ten upgrade windows and, at 0.5 FTE of forward-deployed engineering each in year one, five engineers who cannot be pooled because each customer's data and access approvals are separate. Version skew becomes the dominant risk: customers upgrade on their own change calendars, so the vendor must support several signed bundle versions simultaneously, backport critical CVE fixes to each, and keep the offline licence grace logic correct across all of them. Telemetry stays tiny by design — under 50 KB/day per deployment, so even $10\times$ customers produce under 500 KB/day — which means the vendor's fleet-wide health picture remains deliberately coarse, and a defect that only manifests on one customer's document mix may never be visible centrally. What breaks first, in short, is not inference but the operating seam: change control, support staffing and multi-version maintenance.
+
+### Failure drill: an upgrade bundle is rejected at 02:00, mid-window
+
+Scenario: during a customer's four-hour upgrade window, the admission controller rejects the new model-serving image because its signature chains to a rotated signing key the customer's policy bundle does not yet trust, while the old namespace has already been drained for the blue/green switch. Detection is immediate and mechanical — admission-denial events, pods stuck pending, internal load-balancer health checks failing on the new namespace — but the drill tests the human path: who is paged on each side, and does anyone propose the forbidden shortcut of disabling signature verification "temporarily"? The correct degradation is to halt the switch, restore traffic to the previous namespace (which must therefore never be deleted until the new one passes golden-set evals), and ship the trust-root update as its own small signed bundle through the customer's expedited change path. Inference continues on the old version; the licence token's grace period ensures nothing fails closed. Pass criteria: production p95 latency back within 15% of baseline within 30 minutes, zero unsigned workloads admitted, rollback completed inside the original window, audit log shows every admin action including the rejected attempts, and the post-drill fix adds a pre-flight signature-chain check against the customer's actual policy bundle in staging.
+
+### Operating plan: sell drills and version discipline, not just deployment
+
+The vendor forward-deployed lead owns artefact signing, bundle contents and the joint runbook; the customer cloud/platform owner owns IAM, network policy and change approval; customer security owns egress allowlist and blocked-destination probes; the vendor support lead owns multi-version backport policy. Roll out per customer in the three phases already described — network/IAM design, staging with golden-set and $1.5\times$ peak load tests, production cutover with restore drill — and stagger customers so no more than a fixed number of upgrade windows run in the same week. Gates per deployment: egress probes to non-allowlisted destinations fail, eval regression under 2% relative on the customer golden set, p95 latency within 15% of the SaaS baseline, rollback and backup-restore rehearsed with customer witnesses, audit-log completeness 100% for admin actions. Abort or pause a deployment if egress testing finds any unauthorised path, if the customer cannot staff change windows for critical patches inside the 72-hour target, or if configuration drift from the shared repo exceeds the supported delta. Quarterly joint ops reviews version skew across the fleet and forces an upgrade-or-explicitly-accept-risk decision for any deployment more than two versions behind.
+
+### Sources
+
+- [AWS documentation, What is AWS PrivateLink?](https://docs.aws.amazon.com/vpc/latest/privatelink/what-is-privatelink.html)
+- [Sigstore documentation, Cosign signing overview](https://docs.sigstore.dev/cosign/signing/overview/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

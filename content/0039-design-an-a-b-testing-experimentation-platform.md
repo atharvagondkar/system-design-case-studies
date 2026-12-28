@@ -111,6 +111,31 @@ Metrics definitions and assignment hash must be portable; vendor lock-in there c
 
 **Leadership asks why CUPED changed the result.** It uses pre-experiment behaviour to remove predictable variance; point estimate barely moves, CI narrows. Show both raw and adjusted.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: events and collisions, not hashing
+
+Assignment hashing scales almost free; everything downstream does not. At $3\times$ volume the platform ingests $30$B events/day, about $350{,}000$/s on average, stores roughly $2.4$B deduplicated exposure rows/day, and fields $150{,}000$ assignment checks/s, still trivial for SDK-local hashing. If MAU also triples to $240$M, the $760{,}000$-users-per-arm requirement for a $0.1$-point MDE on $5\%$ conversion is met in hours, so statistical power stops being the constraint and experiment collisions take over: $600$ concurrent tests exhaust mutually exclusive layers, forcing either smaller allocations, longer queues for layer space, or orthogonal designs whose interactions nobody has power to estimate. At $10\times$ — $100$B events/day, $1.16$M/s average before peaks, $8$B exposure rows/day, $2{,}000$ experiments across $20$ metrics each — warehouse scan cost and false-discovery control break first. Forty thousand experiment-metric pairs guarantee impressive-looking noise; without FDR control on secondaries and pre-registered primaries, the platform manufactures wins. Pre-aggregation into `metric_daily`, CUPED, and exposure deduplication are therefore cost controls as much as statistical ones, and raw-event retention must shrink as volume grows.
+
+$$n_{arm} \approx \frac{16\,p(1-p)}{\delta^2} = \frac{16 \times 0.0475}{0.001^2} \approx 760{,}000$$
+
+Halving the MDE $\delta$ quadruples $n_{arm}$; no pipeline optimisation rescues an experiment whose detectable effect was never affordable.
+
+### Failure drill: SRM from a variant-specific logging bug
+
+Inject, in a staging experiment, a redirect that drops $4\%$ of treatment exposures, producing a $52/48$ split. The SRM chi-square check must block result display within one analysis cycle, guardrail dashboards must show exposure counts diverging from assignment expectations by more than $0.5\%$, and the owner must receive a provisional-results banner rather than a clean readout. Response is to pause ramp, keep assignment running only if user experience is unaffected, and hunt asymmetry across app versions, bot filtering and redirect paths; results are never repaired by reweighting away an unexplained split. Rollback means reverting the faulty client or logging change, discarding the contaminated window, and restarting the experiment clock with a new allocation epoch so pre- and post-fix users are not pooled. The drill passes if no ship decision can be taken from the UI while SRM is red and if time-to-explanation is under one working day. A platform that lets an owner override SRM with a comment has a social failure mode, so override requires experimentation-team approval recorded on the experiment.
+
+### Rollout and ownership
+
+Introduce the platform behind existing flags: first mirror assignment and exposure logging for ten running experiments and reconcile counts, then enforce power checks at launch, then move analysis to the metric registry, and only then grant ramp and kill-switch control. The experimentation team owns assignment, layers and statistical methods; product teams own hypotheses, MDEs and decisions; data engineering owns event pipelines and warehouse cost. Success metrics are assignment latency under $5$ ms added, config propagation under one minute, SRM checks on every readout, and a falling share of experiments launched underpowered. Abort criteria for a migration wave include exposure reconciliation differing by more than $0.1\%$, guardrail alerting delayed beyond fifteen minutes, or metric-registry definitions disagreeing with legacy queries beyond rounding. Kill-switch drills run monthly, because a one-minute revert that has never been exercised is a hope, and leadership readouts keep showing confidence intervals and achieved power so daily peeking stays honest.
+
+Layer capacity deserves the same forward planning as event volume. If each mutually exclusive layer supports a fixed bucket budget, the queue for experiment slots becomes a product bottleneck that teams route around with unregistered flags, destroying the very controls the platform exists to provide. Publishing layer occupancy, expected wait and interaction risk by surface lets owners choose smaller allocations or orthogonal designs deliberately instead of discovering collisions at launch review.
+
+### Sources
+
+- [Deng et al., CUPED variance reduction (WSDM 2013)](https://www.exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf)
+- [Microsoft Research, deep dive into variance reduction](https://www.microsoft.com/en-us/research/articles/deep-dive-into-variance-reduction/)
+
 ## Rubric
 
 Assignment and layering design 20; power/MDE maths 20; analysis correctness (SRM, peeking, CUPED) 25; interference handling 20; ramp/kill safety 15.

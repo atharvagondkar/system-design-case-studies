@@ -4,6 +4,9 @@
 <title>Design an A/B Testing / Experimentation Platform · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-a-b-testing-experimentation-platform">Design an A/B Testing / Experimentation Platform</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design an A/B Testing / Experimentation Platform</span></nav><div class='page-meta'>Core System Design · 1,786 words · ~9 min read</div><article><h1 id="design-an-a-b-testing-experimentation-platform">Design an A/B Testing / Experimentation Platform</h1>
 <blockquote>Hypothetical teaching numbers for case 39; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design experimentation for a consumer product: assign users to variants, log exposures and outcomes, analyse with correct statistics, guard against peeking and interference. Objective: assignment adds under 5 ms, results trustworthy enough to ship/kill on, 200 concurrent experiments without collisions. Constraints: users span devices; some experiments affect shared resources (marketplace supply, social graph) where user-level randomisation leaks; leadership wants daily readouts, statistics wants fixed horizons.</p>
@@ -148,11 +151,43 @@ exposures(user_id, experiment_id, variant, first_exposed_ts, context)
 metric_daily(experiment_id, variant, date, users, conversions, revenue_minor, ...)</code></pre>
 <p>Exposure is logged once per user per experiment (first exposure) plus daily actives; analysing per-event instead of per-user inflates significance.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>SDK: hash(user, experiment) -&gt; bucket (offline from cached config)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">SDK: hash(user, experiment)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">bucket (offline from cached config)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Config svc --signed allocations/targeting</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">SDKs (1-min refresh)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Exposures + outcomes</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">warehouse join</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">metric registry (one def)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Analysis: per-user aggregates</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">effect + CI, CUPED, SRM checks</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Launch gate: power/MDE check before an experiment may start</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>SDK: hash(user, experiment) -&gt; bucket (offline from cached config)
 Config svc --signed allocations/targeting--&gt; SDKs (1-min refresh)
 Exposures + outcomes -&gt; warehouse join -&gt; metric registry (one def)
 Analysis: per-user aggregates -&gt; effect + CI, CUPED, SRM checks
-Launch gate: power/MDE check before an experiment may start</code></pre>
+Launch gate: power/MDE check before an experiment may start</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Assignment via deterministic hashing into layers: mutually exclusive layers for experiments that must not overlap, orthogonal layers where interaction is acceptable and measured. SDKs embed the hash and fetch signed config (allocations, targeting) every minute; assignment works offline from cache, so experimentation never blocks product rendering. Targeting (country, app version, segment) evaluated before bucketing, with eligibility logged to detect sample-ratio mismatch.</p>
 <p>Event pipeline joins exposures to outcomes in the warehouse; metrics are defined once in a metric registry (SQL with owner, grain, and variance-reduction eligibility) so two teams cannot compute "conversion" differently. Analysis engine computes per-user aggregates, then effect with confidence intervals, CUPED variance reduction using pre-experiment covariates (typically 20-50% variance cut, equivalent to doubling sample), sequential testing boundaries if daily peeking is allowed, and SRM chi-square check that blocks result display when allocation is broken. Guardrail metrics run on a faster path with alerting; a crash-rate regression auto-pauses ramp.</p>
@@ -186,12 +221,27 @@ Launch gate: power/MDE check before an experiment may start</code></pre>
 <p><strong>SRM alarm fires: 52/48 split.</strong> Stop analysis, find assignment or logging asymmetry (bot filtering, app version targeting, redirect loss); results are invalid until explained, not adjusted away.</p>
 <p><strong>Experiment affects both buyers and sellers.</strong> Switch to geo/cluster randomisation or switchbacks; accept larger variance and longer duration as the price of a clean estimate.</p>
 <p><strong>Leadership asks why CUPED changed the result.</strong> It uses pre-experiment behaviour to remove predictable variance; point estimate barely moves, CI narrows. Show both raw and adjusted.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-events-and-collisions-not-hashing">Sensitivity: events and collisions, not hashing</h3>
+<p>Assignment hashing scales almost free; everything downstream does not. At \(3\times\) volume the platform ingests \(30\)B events/day, about \(350{,}000\)/s on average, stores roughly \(2.4\)B deduplicated exposure rows/day, and fields \(150{,}000\) assignment checks/s, still trivial for SDK-local hashing. If MAU also triples to \(240\)M, the \(760{,}000\)-users-per-arm requirement for a \(0.1\)-point MDE on \(5\%\) conversion is met in hours, so statistical power stops being the constraint and experiment collisions take over: \(600\) concurrent tests exhaust mutually exclusive layers, forcing either smaller allocations, longer queues for layer space, or orthogonal designs whose interactions nobody has power to estimate. At \(10\times\) — \(100\)B events/day, \(1.16\)M/s average before peaks, \(8\)B exposure rows/day, \(2{,}000\) experiments across \(20\) metrics each — warehouse scan cost and false-discovery control break first. Forty thousand experiment-metric pairs guarantee impressive-looking noise; without FDR control on secondaries and pre-registered primaries, the platform manufactures wins. Pre-aggregation into <code>metric_daily</code>, CUPED, and exposure deduplication are therefore cost controls as much as statistical ones, and raw-event retention must shrink as volume grows.</p>
+<div class="math-display">\[n_{arm} \approx \frac{16\,p(1-p)}{\delta^2} = \frac{16 \times 0.0475}{0.001^2} \approx 760{,}000\]</div>
+<p>Halving the MDE \(\delta\) quadruples \(n_{arm}\); no pipeline optimisation rescues an experiment whose detectable effect was never affordable.</p>
+<h3 id="failure-drill-srm-from-a-variant-specific-logging-bug">Failure drill: SRM from a variant-specific logging bug</h3>
+<p>Inject, in a staging experiment, a redirect that drops \(4\%\) of treatment exposures, producing a \(52/48\) split. The SRM chi-square check must block result display within one analysis cycle, guardrail dashboards must show exposure counts diverging from assignment expectations by more than \(0.5\%\), and the owner must receive a provisional-results banner rather than a clean readout. Response is to pause ramp, keep assignment running only if user experience is unaffected, and hunt asymmetry across app versions, bot filtering and redirect paths; results are never repaired by reweighting away an unexplained split. Rollback means reverting the faulty client or logging change, discarding the contaminated window, and restarting the experiment clock with a new allocation epoch so pre- and post-fix users are not pooled. The drill passes if no ship decision can be taken from the UI while SRM is red and if time-to-explanation is under one working day. A platform that lets an owner override SRM with a comment has a social failure mode, so override requires experimentation-team approval recorded on the experiment.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Introduce the platform behind existing flags: first mirror assignment and exposure logging for ten running experiments and reconcile counts, then enforce power checks at launch, then move analysis to the metric registry, and only then grant ramp and kill-switch control. The experimentation team owns assignment, layers and statistical methods; product teams own hypotheses, MDEs and decisions; data engineering owns event pipelines and warehouse cost. Success metrics are assignment latency under \(5\) ms added, config propagation under one minute, SRM checks on every readout, and a falling share of experiments launched underpowered. Abort criteria for a migration wave include exposure reconciliation differing by more than \(0.1\%\), guardrail alerting delayed beyond fifteen minutes, or metric-registry definitions disagreeing with legacy queries beyond rounding. Kill-switch drills run monthly, because a one-minute revert that has never been exercised is a hope, and leadership readouts keep showing confidence intervals and achieved power so daily peeking stays honest.</p>
+<p>Layer capacity deserves the same forward planning as event volume. If each mutually exclusive layer supports a fixed bucket budget, the queue for experiment slots becomes a product bottleneck that teams route around with unregistered flags, destroying the very controls the platform exists to provide. Publishing layer occupancy, expected wait and interaction risk by surface lets owners choose smaller allocations or orthogonal designs deliberately instead of discovering collisions at launch review.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf">Deng et al., CUPED variance reduction (WSDM 2013)</a></li>
+<li><a href="https://www.microsoft.com/en-us/research/articles/deep-dive-into-variance-reduction/">Microsoft Research, deep dive into variance reduction</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Assignment and layering design 20; power/MDE maths 20; analysis correctness (SRM, peeking, CUPED) 25; interference handling 20; ramp/kill safety 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Deterministic hash assignment in mutually exclusive layers, SDKs that never block rendering, exposures logged per user, and metrics defined once in a registry. The platform enforces power at launch — a 0.1-point MDE on 5% conversion needs roughly 760k users per arm — and analysis uses CUPED, SRM checks, and sequential boundaries so daily readouts do not manufacture false wins. Marketplace and social experiments randomise by cluster or geo because user-level assignment leaks. Ramps are staged with guardrail auto-pause and a one-minute kill switch."</p></article><nav class='pager'><a href='0038-design-an-ml-feature-store.html'>&larr; Design an ML Feature Store</a><a class='next' href='0040-design-multiplayer-game-state-matchmaking.html'>Design Multiplayer Game State &amp; Matchmaking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-events-and-collisions-not-hashing'>Sensitivity: events and collisions, not hashing</a><a class='toc-3' href='#failure-drill-srm-from-a-variant-specific-logging-bug'>Failure drill: SRM from a variant-specific logging bug</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Design Vector Search / RAG Platform · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-vector-search-rag-platform">Design Vector Search / RAG Platform</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Vector Search / RAG Platform</span></nav><div class='page-meta'>Core System Design · 1,880 words · ~9 min read</div><article><h1 id="design-vector-search-rag-platform">Design Vector Search / RAG Platform</h1>
 <blockquote>Hypothetical teaching numbers for case 37; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a retrieval platform other teams build RAG on: ingest documents, chunk and embed them, serve hybrid search with metadata filters and access control, return cited passages to an LLM. Objective: recall@10 above 0.9 against a labelled set, p95 search latency under 200 ms excluding generation, fresh documents searchable within 5 minutes. Constraints: tenants must never see each other's chunks; embedding model upgrades must not require downtime; some corpora are huge and cold, others small and hot.</p>
@@ -137,22 +140,81 @@ Ingestion: 2M docs/day x ~8 chunks = 16M embeddings/day; embedding model
 Index build: 40M-chunk tenant rebuild ~ hours -&gt; incremental segments required</code></pre>
 <p>Memory is the bill: quantisation choice (int8 vs binary with rescoring) moves RAM cost by 8x, so recall must be measured per quantisation level, not assumed.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/collections/{id}/documents  {doc_id, text|uri, metadata, acl_groups[]}
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/collections/{id}/documents {doc_id, text|uri, metadata, acl_groups[]}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">DELETE /v1/collections/{id}/documents/{doc_id}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">POST /v1/search {collection, query, filters, top_k, hybrid_alpha, acl_context}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">{hits:[{chunk_id, doc_id, score, text, citation}], latency_ms}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">POST /v1/collections/{id}/reembed {new_model} -- background migration</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/collections/{id}/documents  {doc_id, text|uri, metadata, acl_groups[]}
 DELETE /v1/collections/{id}/documents/{doc_id}
 POST /v1/search {collection, query, filters, top_k, hybrid_alpha, acl_context}
      -&gt; {hits:[{chunk_id, doc_id, score, text, citation}], latency_ms}
-POST /v1/collections/{id}/reembed   {new_model}  -- background migration</code></pre>
+POST /v1/collections/{id}/reembed   {new_model}  -- background migration</code></pre></details></figure>
 <pre><code>collections(collection_id, tenant_id, embedding_model, dims, chunking_config)
 chunks(chunk_id, doc_id, collection_id, ordinal, text_ref, metadata JSONB, acl_hash)
 documents(doc_id, collection_id, version, content_hash, updated_at, deleted_at)
 index_segments(segment_id, collection_id, state, vector_count, model_version)</code></pre>
 <p>Chunk text lives in object/columnar storage; the index holds vectors plus filterable metadata bitmaps. ACL is enforced inside search (pre-filter by group bitmap), never by post-filtering top-k, which both leaks counts and starves recall.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Docs -&gt; parse -&gt; structure-aware chunk -&gt; embed (batch)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Docs</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">parse</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">structure-aware chunk</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">embed (batch)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">new index segment</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">atomic publish (tombstones for deletes)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="212" text-anchor="middle">Query</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="212" text-anchor="middle">embed</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="203" text-anchor="middle">hybrid retrieval (BM25 + vector</text>
+<text class="dg-text" x="726" y="220" text-anchor="middle">ANN, ACL pre-filter)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">reciprocal-rank fusion</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">cross-encoder rerank top50</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">top10</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Background segment merges/compaction; recall measured per quant level</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Docs -&gt; parse -&gt; structure-aware chunk -&gt; embed (batch)
   -&gt; new index segment -&gt; atomic publish (tombstones for deletes)
 Query -&gt; embed -&gt; hybrid retrieval (BM25 + vector ANN, ACL pre-filter)
   -&gt; reciprocal-rank fusion -&gt; cross-encoder rerank top50 -&gt; top10
-Background segment merges/compaction; recall measured per quant level</code></pre>
+Background segment merges/compaction; recall measured per quant level</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Ingestion pipeline: parse (PDF/HTML/office to text with layout), chunk (structure-aware, ~500 tokens with 80-token overlap as default, tables kept intact), embed in batches, write vectors into a new index segment, publish segment atomically. Segments are immutable; deletes are tombstones applied at query time and physically purged on merge. This LSM-style design gives fresh docs in minutes without rebuilding HNSW graphs, and merges run in the background with compaction budgets.</p>
 <p>Query path: embed query (cache frequent queries), run hybrid retrieval — BM25 over an inverted index plus vector ANN — fuse with reciprocal rank fusion, apply metadata and ACL pre-filters during traversal, then cross-encoder rerank top 50 to top 10. Hybrid matters because exact identifiers, error codes, and names are where pure vector search fails. Reranker is a small model on GPU/CPU with a strict 80 ms budget; if it times out, return fusion order.</p>
@@ -186,12 +248,27 @@ Background segment merges/compaction; recall measured per quant level</code></pr
 <p><strong>A tenant needs p95 under 50 ms.</strong> Dedicated shards, binary quantisation with rescore, smaller efSearch with measured recall cost, query cache; price the tier by the RAM it pins.</p>
 <p><strong>Documents update every minute (live wiki).</strong> Incremental segments plus tombstones handle it; cap segment count via merge policy so query fan-out does not grow unboundedly.</p>
 <p><strong>How do citations stay accurate?</strong> Chunk stores doc_id, ordinal, and character offsets; the answer layer cites chunk_ids, and a verifier checks quoted spans exist in the cited chunk before display.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-where-the-memory-bill-bends">Sensitivity: where the memory bill bends</h3>
+<p>Tripling corpus and traffic together gives \(600\)M chunks and \(15{,}000\) queries/s. Int8 vectors alone grow from \(205\) GB to about \(615\) GB per replica, HNSW links from \(13\) GB to \(38\) GB, while binary codes stay near \(75\) GB before rescoring originals on SSD. Distance work rises to \(30\)–\(75\)M computations/s at \(efSearch=128\), implying roughly \(60\)–\(120\) search nodes rather than \(20\)–\(40\), and ingestion reaches \(48\)M embeddings/day, still only a few GPU-hours but now burst-shaped around tenant bulk loads. The first component to break is not ANN traversal; it is the cross-encoder, asked to score \(15{,}000 \times 50 = 750{,}000\) pairs/s inside an \(80\) ms budget. At \(10\times\) — \(2\)B chunks, \(50{,}000\) queries/s, \(2.5\)M rerank pairs/s — int8 RAM is \(2.05\) TB plus \(130\) GB of graph per replica, so shard count, replica placement and merge I/O dominate. Binary quantisation with rescoring becomes mandatory for cold collections, dedicated shards stop being a premium tier for the largest tenant, and ACL bitmap intersection over \(2\)B chunks needs per-collection partitioning rather than one shared filter structure. Cost therefore scales worse than linearly if recall is defended by raising \(efSearch\), because every extra candidate also pays fusion, ACL checks and reranking.</p>
+<div class="math-display">\[RAM_{replica} \approx N(d \cdot b + 64\ \mathrm{bytes})\]</div>
+<p>Here \(N\) is chunk count, \(d=1{,}024\) dimensions and \(b\) bytes per dimension; moving \(b\) from \(1\) to \(1/8\) is the \(8\times\) lever, bought only if labelled recall@10 survives.</p>
+<h3 id="failure-drill-a-segment-publishes-with-stale-acl-bitmaps">Failure drill: a segment publishes with stale ACL bitmaps</h3>
+<p>Quarterly, inject a segment whose vectors are correct but whose group bitmaps lag one directory sync, in a staging collection cloned from the \(40\)M-chunk tenant. Detection must fire from three independent signals: synthetic canary queries for a revoked group returning any hit (threshold: one hit pages), segment publish checks comparing bitmap hash against the ACL snapshot (any mismatch blocks publish), and recall probes dropping more than \(2\) points from the seven-day baseline. The on-call search engineer freezes segment publication for that collection, pins queries to the previous segment generation, and purges query-result and reranker caches keyed to the bad generation. Degradation is explicit: freshness SLO is sacrificed, searches keep serving the last verified generation, and bulk ingestion continues into quarantine segments. Rollback is a generation pointer flip, not a rebuild; the suspect segment is rebuilt from the chunk store and only re-published after canary, checksum and recall gates pass. Success means detection under five minutes and zero canary leaks after the flip; if either fails, ACL-bearing collections move to synchronous bitmap verification before any publish, accepting slower freshness.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Ship quantisation or chunking changes collection by collection: offline replay on labelled queries, shadow traffic at \(1\%\) with results discarded, then \(10\%\), \(50\%\) and full cutover, each step held for one peak cycle. The platform team owns segment lifecycle and recall SLOs, tenant-facing engineers own chunking overrides and labelled sets, and security owns ACL canaries and delete-propagation evidence. Promotion requires recall@10 at or above \(0.90\), p95 search under \(200\) ms excluding generation, delete visibility under one hour, and no tenant-isolation canary hits. Abort and roll back if recall falls \(2\) points, p95 exceeds \(260\) ms for fifteen minutes, merge backlog pushes segment count above the fan-out budget, or cost per thousand queries rises \(20\%\) without a recall gain. Embedding-model migrations follow the same gates on the dual index, cutting over only past \(99\%\) coverage and keeping the old generation until a full delete cycle has been observed.</p>
+<p>One further sensitivity deserves its own line in capacity reviews: overlap. Raising chunk overlap from \(80\) to \(160\) tokens on \(500\)-token chunks inflates chunk count and index size by roughly a fifth without adding documents, while sometimes buying recall that reranking would have bought cheaper. Chunking, quantisation and \(efSearch\) therefore share one experiment budget, reviewed together whenever a tenant requests a quality tier, so local tuning cannot silently multiply the fleet.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Malkov and Yashunin, HNSW graph search</a></li>
+<li><a href="https://docs.opensearch.org/latest/mappings/supported-field-types/knn-vector/">OpenSearch k-NN vector documentation</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Hybrid retrieval design 25; capacity/memory maths 20; ACL-correct filtering 20; ingestion freshness and segment lifecycle 20; migration and recall monitoring 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Immutable index segments with tombstone deletes give five-minute freshness without rebuilds; hybrid BM25 plus quantised ANN plus a budgeted reranker gives recall on both semantics and exact identifiers; ACL bitmaps filter during traversal so restricted chunks are never candidates. At a hypothetical 200M chunks, quantisation choice is an 8x RAM decision, so it is set by measured recall per collection. Embedding upgrades run dual-index with cutover at 99% coverage, and labelled-query recall is an SLO with an owner."</p></article><nav class='pager'><a href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>&larr; Design LLM Chat at Scale (ChatGPT-like Product)</a><a class='next' href='0038-design-an-ml-feature-store.html'>Design an ML Feature Store &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-where-the-memory-bill-bends'>Sensitivity: where the memory bill bends</a><a class='toc-3' href='#failure-drill-a-segment-publishes-with-stale-acl-bitmaps'>Failure drill: a segment publishes with stale ACL bitmaps</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

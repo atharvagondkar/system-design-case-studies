@@ -115,6 +115,31 @@ Pick one cloud and go deep; multi-cloud during migration multiplies the unknowns
 
 **Finance asks when savings start.** Honest answer: after dual-run ends and right-sizing; migration buys agility and exit from hardware refresh first, savings second, with per-transaction cost tracked from phase 2.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the replication link breaks before the app tier
+
+Triple peak load and data together and the migration changes kind. Traffic reaches $9{,}000$ req/s, the database is $12$ TB, initial copy at an effective $700$ Mbps takes roughly $39$ hours, and peak WAL generation rises from $60$ MB/s to $180$ MB/s — about $1.44$ Gbps, beyond the assumed $1$ Gbps dedicated link before protocol overhead. Lag then grows during exactly the peaks when cutover safety matters, so link capacity, parallel apply and write-rate smoothing become prerequisites rather than tuning. At $10\times$ — $30{,}000$ req/s, $40$ TB growing $500$ GB/month, a $130$-hour initial copy and $600$ MB/s peak WAL near $4.8$ Gbps — a single-threaded CDC apply path and a seconds-long write fence both fail: queued writes during fencing become a visible order backlog, and checksum verification over $40$ TB needs sampling plus incremental checksums designed in advance. Dual-run cost also stops being a rounding error, because $1.8\times$ steady-state spend for three months on a fleet this size is a finance decision with its own approval. The sensitivity that matters most is therefore write rate at peak, not request rate; read-heavy growth is comparatively forgiving.
+
+$$Lag_{bytes} \approx WriteRate_{MB/s} \times Lag_{s} = 60 \times 30 = 1{,}800\ \mathrm{MB}$$
+
+A thirty-second lag at base scale already means $1.8$ GB of unapplied transactions; at $3\times$ write rate the same clock lag hides $5.4$ GB, which is why gates are set in seconds and bytes together.
+
+### Failure drill: replication lag spikes ten minutes before cutover
+
+Rehearse the abort, not just the cutover. During the second full rehearsal, introduce a long-running transaction and a bulk update so lag climbs past the two-second target toward ten minutes. Detection is unambiguous: lag alarm at $10$ s, checksum divergence report, and a cutover checklist that turns red without operator interpretation. The migration lead aborts, traffic percentages stay where they are, writes remain fenced nowhere because fencing never started, and the team identifies whether the cause is a batch job that escaped inventory, schema drift, or apply parallelism. Rollback at this stage is trivial by design, which is precisely why the gate exists before promotion. A second drill covers post-cutover rollback inside the two-week reverse-replication window: promote back only after reverse lag reaches zero, replay verified, and order/payment row counts reconcile exactly. Success means aborting feels routine and blameless; a programme whose schedule punishes aborts will eventually cut over on hope. Any rehearsal that cannot restore cloud backups to a clean account also blocks production cutover, regardless of replication health.
+
+### Rollout and ownership
+
+Phases advance on evidence, not dates: landing-zone audit passed, inventory reconciled against traffic capture, replica checksums clean for seven days, cloud app tier holding p95 at or below $250$ ms at $1.5\times$ peak load test, batch dual-run outputs matching, then percentage traffic shifts with automatic revert. The migration lead owns phase gates and abort calls, database engineering owns replication and cutover mechanics, application owners own expand-only schema discipline, and finance owns the dual-run budget with per-transaction cost reported from phase two. Success metrics are zero data loss for orders and payments, error rate no worse than on-prem at each traffic step, replication lag under two seconds at peak, and rollback demonstrated in rehearsal. Abort triggers include checksum mismatch on any financial table, an uninventoried job writing to production, p95 regression beyond $400$ ms unexplained, or reverse replication not established within an hour of cutover. On-prem decommission waits until the rollback window expires, restore tests pass, and fixed-IP partner relays have named removal dates.
+
+Organisational sensitivity matters as much as link bandwidth. A feature freeze that product teams experience as indefinite will be routed around, so expand-only schema rules come with a published end date, an exception path for regulatory changes, and weekly evidence that phases are advancing. Migration credibility is a finite resource; spending it on avoidable delays leaves none for the abort decision that protects orders and payments.
+
+### Sources
+
+- [PostgreSQL logical replication documentation](https://www.postgresql.org/docs/current/logical-replication.html)
+- [Debezium change data capture documentation](https://debezium.io/documentation/)
+
 ## Rubric
 
 Phasing and rollback design 25; replication/cutover maths and gates 25; inventory and verification 20; performance/cost validation 15; failure handling 15.

@@ -4,6 +4,9 @@
 <title>Design Collaborative Document Editing (Google Docs-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-collaborative-document-editing-google-docs-like">Design Collaborative Document Editing (Google Docs-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Collaborative Document Editing (Google Docs-like)</span></nav><div class='page-meta'>Core System Design · 1,797 words · ~9 min read</div><article><h1 id="design-collaborative-document-editing-google-docs-like">Design Collaborative Document Editing (Google Docs-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Multiple users edit one document simultaneously: see each other's cursors/selections, changes appear in &lt; 200 ms, no lost edits under concurrency or brief disconnection, comments/suggestions, version history with restore, sharing permissions (view/comment/edit), offline editing with sync on reconnect. Rich text (formatting, lists, tables, embedded images). Out of scope: spreadsheet formulas, presentation mode.</p>
@@ -125,11 +128,31 @@
 <p>Storage: operation log per document grows unboundedly (a heavily edited doc: 1M ops). Snapshots + op log compaction: snapshot document state periodically (e.g. every 1,000 ops or hourly), retain ops since snapshot for sync/history; full history archived compressed. Documents: 10B stored × average 50 KB snapshot = 500 TB for snapshots alone, before op logs/history. Presence/cursor updates: 5M sessions × 2/s = 10M ephemeral updates/s — separate lightweight channel, never persisted, coalesced.</p>
 <p>Hot document: 10k viewers/editors on one doc (viral sheet/doc) — fan-out per op to 10k clients; cap editors, viewers get batched updates via pub/sub tree.</p>
 <h2 id="api-and-data-model">API and data model</h2>
-<pre><code>WS connect doc_id (auth) -&gt; snapshot {state, version} + presence
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="API and data model" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">WS connect doc_id (auth)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">snapshot {state, version} + presence</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Client op: {doc_id, base_version, op: insert(pos,text)|delete(pos,len)|format(range,attrs),</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">client_op_id}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Server broadcast: {version, op (transformed), author}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">REST: create/share/list docs, comments CRUD, version history, export</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>WS connect doc_id (auth) -&gt; snapshot {state, version} + presence
 Client op: {doc_id, base_version, op: insert(pos,text)|delete(pos,len)|format(range,attrs),
             client_op_id}
 Server broadcast: {version, op (transformed), author}
-REST: create/share/list docs, comments CRUD, version history, export</code></pre>
+REST: create/share/list docs, comments CRUD, version history, export</code></pre></details></figure>
 <pre><code>documents(id, owner_id, title, created_at, current_version, snapshot_ref)
 operations(doc_id, version, author_id, op JSONB, client_op_id, ts)  -- append-only
 snapshots(doc_id, version, state_blob_ref, ts)
@@ -151,7 +174,42 @@ Offline client: local op queue -&gt; on reconnect, sync via version exchange</co
 <p><strong>Presence and awareness.</strong> Cursor positions, selections, typing indicators over ephemeral channel with coalescing (2/s modelled above; cap bursts), TTL expiry; colours/names from identity service; viewer count aggregated for hot docs. Presence must never block op path — separate queues, shed first under load.</p>
 <p><strong>Permissions and sharing.</strong> Role checks at connect and per op (revoked editor's socket closed, pending ops rejected); link sharing with role + expiry; suggestion mode: edits as proposals requiring accept (ops stored in suggestion layer). Audit log for enterprise: who viewed/edited/exported. Encryption: TLS + at-rest; E2EE conflicts with server-side search/history features — product decision stated explicitly.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code> Editor A/B --WS op(base_v)--&gt; [Gateway]
+<figure class="diagram"><svg viewBox="0 0 860 572" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Editor A/B --WS op(base_v)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Gateway]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Viewer &lt;--batched ops</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Doc session: doc_id shard + lease]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">sequence</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">OT / CRDT merge</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Op log] [Snapshots] [Presence]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">&gt; history, search, export (async)</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="542" text-anchor="middle">Offline queue</text>
+<line class="dg-arrow" x1="258" y1="538" x2="306" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">reconnect</text>
+<line class="dg-arrow" x1="554" y1="538" x2="602" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="542" text-anchor="middle">version exchange; per-op auth</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Editor A/B --WS op(base_v)--&gt; [Gateway]
  Viewer &lt;--batched ops--          |
                     [Doc session: doc_id shard + lease]
                      sequence -&gt; OT / CRDT merge
@@ -159,8 +217,7 @@ Offline client: local op queue -&gt; on reconnect, sync via version exchange</co
                      v            v             v
                 [Op log]     [Snapshots]  [Presence]
                      +--&gt; history, search, export (async)
- Offline: local queue -&gt; reconnect -&gt; version exchange
- Permissions: connect + per op; comments anchored</code></pre>
+ Offline queue -&gt; reconnect -&gt; version exchange; per-op auth</code></pre></details></figure>
 <h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>OT + central sequencer</td><td>Proven rich-text at scale, compact state</td><td>Transform complexity, offline harder</td></tr>
@@ -177,7 +234,7 @@ Offline client: local op queue -&gt; on reconnect, sync via version exchange</co
 <tr><td>Presence/pub-sub</td><td>ElastiCache for Valkey/Redis OSS</td><td>Memorystore for Valkey/Redis</td><td>Azure Managed Redis</td></tr>
 <tr><td>Search/export</td><td>OpenSearch + ECS workers</td><td>Vertex AI Search + Cloud Run</td><td>AI Search + Container Apps</td></tr>
 </tbody></table></div>
-<p>Verify current service names in vendor docs: Microsoft Azure Managed Redis https://azure.microsoft.com/en-ca/products/managed-redis ; Google Cloud Memorystore https://docs.cloud.google.com/memorystore/docs . Check hot-doc op-log partitions against per-partition write limits.</p>
+<p>Verify service names: Microsoft Azure Managed Redis https://azure.microsoft.com/en-ca/products/managed-redis ; Google Cloud Memorystore https://docs.cloud.google.com/memorystore/docs . Check hot-doc write limits.</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>Last-writer-wins whole-document saves destroying concurrent edits.</li>
@@ -193,11 +250,27 @@ Offline client: local op queue -&gt; on reconnect, sync via version exchange</co
 <p><strong>Version history storage cost?</strong> Snapshot deltas + op compression, retention tiers by plan, cold archive; named versions pinned.</p>
 <p><strong>Anonymous link editors abuse?</strong> Rate limits, captcha, owner controls, vandalism rollback via history, edit suggestions for untrusted.</p>
 <p><strong>Real-time comments/notifications?</strong> Comment events on same WS channel; offline mentions via notification system.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="where-the-collaboration-numbers-bend">Where the collaboration numbers bend</h3>
+<p>The model assumes 100M DAU, 5M concurrent editing sessions (\(S=5\times10^6\)), 2M operations/s at peak, 200 MB/s ingress, about 400 MB/s broadcast egress, and 10M presence updates/s. Tripling sessions gives 15M concurrent editors, roughly 6M ops/s, 600 MB/s in, 1.2 GB/s out, and 30M presence updates/s. At ten times, those become 50M sessions, 20M ops/s, 2 GB/s ingress, 4 GB/s egress, and 100M presence updates/s. Bandwidth remains purchasable; fan-out and ordering do not scale as politely. Presence breaks first because cursor movement is high-frequency and low-value, followed by hot documents where one operation must reach thousands of viewers without delaying the handful of editors.</p>
+<p>Snapshot storage has a different sensitivity. Ten billion documents at an average 50 KB snapshot imply about 500 TB before history. If document count triples, snapshots approach 1.5 PB; at ten times, roughly 5 PB, again before op logs and retained versions. The governing relation for live traffic is</p>
+<div class="math-display">\[\text{egress} \approx \text{ops/s} \times \text{op bytes} \times (\text{editors per doc}-1),\]</div>
+<p>so raising average editors from 3 to 6 more than doubles broadcast cost even if typing rate is unchanged. A viral document with 10k viewers is the extreme: one 100 B op fanned out naively is about 1 MB of egress, and 100 such ops/s become 100 MB/s for a single document. That is why viewer batching, editor caps, and presence coalescing are capacity features. CRDT tombstones add a slower leak: documents edited for years carry metadata for deleted content unless garbage collection is coordinated with history retention.</p>
+<h3 id="drill-lose-the-session-owner-for-a-hot-document">Drill: lose the session owner for a hot document</h3>
+<p>Kill the node holding the lease for a document with 50 editors and 5,000 viewers while clients continue typing offline for 60 seconds. Detection uses op acknowledgement p95 above 200 ms, reconnect rate, unacked-op queue depth, snapshot load time, presence lag, and a convergence checksum sampled across replicas. Clients keep local edits, reconnect with jitter, resend unacked operations, and dedupe by <code>client_op_id</code>; viewers receive batched catch-up rather than individual ops. Degrade in order: freeze presence, reduce viewer update frequency to one batch per second or slower, disable comments and suggestions rendering, and only then make the document read-only for new joiners. If a corrupt operation or bad transform is suspected, roll back the client or session-service version and restore from the last verified snapshot as a new version, never by rewriting history. The drill passes when every synthetic edit appears exactly once, replicas converge to the same checksum, and editor acknowledgement latency recovers without a reconnect thundering herd.</p>
+<h3 id="rollout-for-a-new-op-type-or-crdt-migration">Rollout for a new op type or CRDT migration</h3>
+<p>Introduce new operations behind a document-level capability flag: old clients must render a safe placeholder, and the server must reject unknown ops from clients that cannot round-trip them. Migrate low-activity documents first, then shared team documents, then hot documents during announced windows; keep dual-read of snapshot formats until history restore is proven on migrated documents. The editor-client team owns optimistic apply and undo, collaboration backend owns sequencing and leases, infrastructure owns WebSocket capacity, and trust-and-safety owns permission revocation and abuse limits. Promote when document load stays under 1 second, op p95 remains under 200 ms same-region, divergence checks are clean, and permission-revocation tests pass. Abort on any confirmed lost edit, checksum mismatch, restore failure, or a rise in unacked ops that does not drain after reconnect; in collaborative editing, a small correctness failure outweighs a large latency win.</p>
+<p>Comment and suggestion traffic should be modelled separately from body edits. A document review can generate bursts of anchored comments, mentions, and notifications while producing few text operations, yet still overload permission checks and notification fan-out. Cap mention expansion for large groups, batch email digests, and keep comment resolution events off the critical operation path so a review storm cannot delay typing.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://beta.yjs.dev/docs/getting-started/working-with-shared-types/">Yjs Docs, Shared Types</a></li>
+<li><a href="https://automerge.org/">Automerge project</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/convergence (20), session/op capacity maths (15), OT vs CRDT decision (30), persistence/snapshots/history (15), presence/permissions (10), hot-doc/failure handling (10).</p>
 <p>Closing: "Documents are sharded to a session service that sequences operations; clients edit optimistically and rebase pending ops over remote ones. I would build on a CRDT data layer for offline-first convergence — or OT with a central sequencer if matching Docs semantics exactly — with property tests proving replicas converge. Operations append to a log compacted by snapshots for load time and history, presence rides a separate ephemeral channel, and permissions are enforced per operation. Viewers of a hot document get batched fan-out so editors keep sub-200-millisecond latency."</p></article><nav class='pager'><a href='0030-design-a-distributed-key-value-store-dynamo-style.html'>&larr; Design a Distributed Key-Value Store (Dynamo-style)</a><a class='next' href='0032-design-live-streaming-twitch-youtube-live.html'>Design Live Streaming (Twitch / YouTube Live) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#where-the-collaboration-numbers-bend'>Where the collaboration numbers bend</a><a class='toc-3' href='#drill-lose-the-session-owner-for-a-hot-document'>Drill: lose the session owner for a hot document</a><a class='toc-3' href='#rollout-for-a-new-op-type-or-crdt-migration'>Rollout for a new op type or CRDT migration</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

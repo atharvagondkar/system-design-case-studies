@@ -4,6 +4,9 @@
 <title>Design a Social News Feed · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-social-news-feed">Design a Social News Feed</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Social News Feed</span></nav><div class='page-meta'>Core System Design · 1,761 words · ~9 min read</div><article><h1 id="design-a-social-news-feed">Design a Social News Feed</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Home feed mixing followed accounts, groups and recommended posts, ranked (not purely chronological), with cursor pagination that does not repeat or skip items mid-scroll. Actions: like/comment/share/hide ("see less"), which feed ranking signals. Freshness: a followed account's post eligible within seconds; ranking may lag slightly. Out of scope: stories, notifications, ads insertion (mention slot allocation only).</p>
@@ -133,12 +136,64 @@ follows(follower_id, followee_id); blocks/mutes(user_id, target_id)
 features: user_embedding, post_embedding, author_affinity(user,author) in feature store</code></pre>
 <p>Cursor encodes (score, post_id, ranking_snapshot_id) so pagination continues within one ranked snapshot rather than re-ranking per page and repeating items.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Post -&gt; Kafka --+-- fan-out -&gt; feed_inbox (non-celebrity authors)
+<figure class="diagram"><svg viewBox="0 0 860 508" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="44" text-anchor="middle">Post</text>
+<line class="dg-arrow" x1="184" y1="39" x2="232" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="44" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="44" text-anchor="middle">fan-out</text>
+<line class="dg-arrow" x1="628" y1="39" x2="676" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="50" rx="10"/>
+<text class="dg-text" x="763" y="35" text-anchor="middle">feed_inbox (non-</text>
+<text class="dg-text" x="763" y="52" text-anchor="middle">celebrity authors)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">indexing/features (embeddings, safety labels)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">Feed req</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">candidates (inbox + celebrity pull + recommended)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">privacy/seen/safety filter</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">pre-rank</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">heavy rank</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="384" text-anchor="middle">diversity re-rank</text>
+<line class="dg-arrow" x1="258" y1="380" x2="306" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">hydrate metadata</text>
+<line class="dg-arrow" x1="554" y1="380" x2="602" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="384" text-anchor="middle">page + cursor</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="449" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="474" text-anchor="middle">Engagement events</text>
+<line class="dg-arrow" x1="258" y1="469" x2="306" y2="469" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="449" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="474" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="469" x2="602" y2="469" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="444" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="465" text-anchor="middle">counters, affinity, training</text>
+<text class="dg-text" x="726" y="482" text-anchor="middle">data</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Post -&gt; Kafka --+-- fan-out -&gt; feed_inbox (non-celebrity authors)
                 +-- indexing/features (embeddings, safety labels)
 Feed req -&gt; candidates (inbox + celebrity pull + recommended)
   -&gt; privacy/seen/safety filter -&gt; pre-rank -&gt; heavy rank
   -&gt; diversity re-rank -&gt; hydrate metadata -&gt; page + cursor
-Engagement events -&gt; Kafka -&gt; counters, affinity, training data</code></pre>
+Engagement events -&gt; Kafka -&gt; counters, affinity, training data</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Post created -&gt; Kafka -&gt; fan-out workers -&gt; feed_inbox (non-celebrity authors)
                       -&gt; indexing/feature pipeline (embeddings, quality, safety labels)
@@ -185,11 +240,30 @@ Engagement events -&gt; Kafka -&gt; counters, affinity features, training data</
 <p><strong>Measure ranking quality offline?</strong> Replay logged impressions with logged propensities, plus interleaving/A-B online; offline metrics alone mislead due to feedback loops.</p>
 <p><strong>User hides a post — immediate effect?</strong> Hide writes to user filter set checked at candidate generation; also a strong negative training signal for that author/topic for this user.</p>
 <p><strong>Ads in feed?</strong> Reserved slots in re-rank with auction candidates scored on value + revenue; frequency caps and separation rules; organic ranking unchanged.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="what-triples-what-breaks">What triples, what breaks</h3>
+<p>Take the stated peak as the unit: \(400{,}000\) feed requests/s, \(100\) heavy-model candidates after pre-ranking, \(20\) KB of metadata per page, and roughly \(1.16\) million inbox writes/s from ordinary authors. Heavy scoring therefore starts at \(40\) million scores/s and metadata egress at \(8\) GB/s. A \(3\times\) session surge — a major live event, not \(3\) billion new users — implies \(1.2\) million requests/s, \(120\) million heavy scores/s, \(24\) GB/s before media, and, if posting rises in proportion, about \(3.5\) million inbox writes/s. The first wall is inference queueing inside the \(80\) ms ranking slice: batching efficiency improves briefly, then p95 latency climbs because every request still waits for its slowest feature shard. Feature-store hot keys for a few viral posts are second; the wide-column inbox, being partitionable by recipient, is comparatively comfortable.</p>
+<p>At \(10\times\), the arithmetic stops being a capacity purchase and becomes a product change:</p>
+<div class="math-display">\[R_{10}=4.0\times10^{6}\ \mathrm{req/s},\qquad
+H_{10}=R_{10}\times100=4.0\times10^{8}\ \mathrm{heavy\ scores/s},\qquad
+E_{10}=80\ \mathrm{GB/s}\]</div>
+<p>Even cutting heavy candidates from \(100\) to \(30\) leaves \(120\) million scores/s. User embeddings would not grow if sessions rather than people multiplied, which is the useful distinction: storage stays near \(512\) GB, while compute, seen-state writes and impression logging grow tenfold. Impression logging is the quiet casualty — \(4\) million pages/s \(\times 20\) posts is \(80\) million impression records/s before likes are counted, so training-data ingestion and the recent-seen store need sampling or aggregation long before the inbox does. The planned degradation ladder is therefore candidate count first (\(1{,}000\to300\to200\)), then heavy-model depth, then recommended-source quota, preserving followed-account freshness and privacy filtering throughout.</p>
+<h3 id="drill-a-ranking-deploy-that-learns-to-love-outrage">Drill: a ranking deploy that learns to love outrage</h3>
+<p>Quarterly, inject a shadow model whose hide/report weight is accidentally ten times too small into \(1\%\) of traffic in one region during a simulated celebrity-post spike. Detection is not engagement rising — that is expected and misleading — but hide rate per \(1{,}000\) impressions exceeding its seven-day same-hour baseline by \(25\%\) for ten minutes, report rate doubling, and author-concentration (share of impressions from the top \(0.1\%\) of authors) crossing its guardrail while p95 stays deceptively healthy. The ranking on-call freezes model promotion, the feed SRE shifts the canary cohort back to the previous model snapshot, and candidate quotas temporarily favour followed accounts over recommendations. Rollback is complete only when hide rate returns within \(5\%\) of baseline and the snapshot cursor proves no user received a mixed-model page sequence. Any post whose safety label changed during the drill is rechecked at hydration rather than trusted from cache.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>A new ranker ships as: offline replay owned by the ranking lead; shadow scoring with no user-visible effect, owned by ML platform; \(0.1\%\), \(1\%\) and \(10\%\) canaries gated jointly by ranking, trust-and-safety and feed SRE; then regional expansion. Success requires p95 below \(300\) ms, no privacy-filter regressions in sampled audits, hide/report rates no worse than control, and meaningful-interaction gains that survive position-bias correction. Abort on any confirmed privacy leak, a sustained \(10\%\) relative hide-rate increase, fan-out lag above \(60\) s for ordinary authors, or inference cost per \(1{,}000\) pages rising \(20\%\) without quality gain. Product owns the value weights; nobody tunes them during an incident to make a graph look better.</p>
+<h3 id="a-note-on-candidate-quotas-under-stress">A note on candidate quotas under stress</h3>
+<p>Quota policy is where capacity and editorial judgement collide. If recommended candidates are cut first during a surge, the feed becomes safer and cheaper but also narrower, and new authors lose the exploration impressions that keep the graph from fossilising. Reserve a small exploration slice even in degraded mode, funded by trimming heavy candidates for users with abundant followed content. Conversely, a user who follows twelve accounts needs recommendations to fill a page at all. Measure degraded-mode quality separately by follow-graph density; a global average will hide the cold-start users whom load shedding hurt most.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://engineering.fb.com/2021/01/26/core-infra/news-feed-ranking/">Meta Engineering, News Feed ranking powered by machine learning</a></li>
+<li><a href="https://engineering.fb.com/2016/10/20/networking-traffic/client-side-ranking-to-more-efficiently-show-people-stories-in-feed/">Meta Engineering, client-side ranking for feed stories</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/degradation (15), capacity incl. scoring funnel maths (25), candidate generation + hybrid fan-out (20), ranking stages and feedback loops (20), pagination/seen/privacy (10), failure fallbacks (10).</p>
 <p>Closing: "Candidates come from a pushed inbox for normal authors, pull for celebrities, and embedding retrieval for recommendations; then a funnel — filter, pre-rank, heavy rank, diversity re-rank — fits 1,000 candidates into a 300 ms page at 400k requests a second. Pagination runs inside a ranked snapshot so scrolling never repeats, privacy and blocks filter before ranking, and every stage has a dumber fallback so the feed degrades to chronological instead of erroring. Engagement is the objective only with hide/report and quality guardrails beside it."</p></article><nav class='pager'><a href='0009-design-chat-messaging-whatsapp-like.html'>&larr; Design Chat / Messaging (WhatsApp-like)</a><a class='next' href='0011-design-e-commerce-catalogue-cart-orders.html'>Design E-Commerce: Catalogue, Cart &amp; Orders &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#what-triples-what-breaks'>What triples, what breaks</a><a class='toc-3' href='#drill-a-ranking-deploy-that-learns-to-love-outrage'>Drill: a ranking deploy that learns to love outrage</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#a-note-on-candidate-quotas-under-stress'>A note on candidate quotas under stress</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

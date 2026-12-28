@@ -4,6 +4,9 @@
 <title>Design AI Search &amp; Recommendation (Semantic + Personalised) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ai-search-recommendation-semantic-personalised">Design AI Search &amp; Recommendation (Semantic + Personalised)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design AI Search &amp; Recommendation (Semantic + Personalised)</span></nav><div class='page-meta'>AI System Design · 1,805 words · ~9 min read</div><article><h1 id="design-ai-search-recommendation-semantic-personalised">Design AI Search &amp; Recommendation (Semantic + Personalised)</h1>
 <blockquote>Hypothetical teaching numbers for case 61; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design search plus recommendations for a content/commerce catalogue where queries are natural language ("gift for a runner who hates gadgets under $50"), results are personalised, and an AI answer summarises top results with citations. Objective: search success (click/purchase or satisfied answer) up 15% over keyword baseline, p95 results under 400 ms, answer generation streaming after results. Constraints: catalogue 50M items with prices/availability changing hourly; personalisation must respect privacy/opt-out; sponsored results labelled and separated; hallucinated products/prices are unacceptable.</p>
@@ -139,12 +142,35 @@ Recommendations: home feed precomputed per user segment + real-time rerank
 Updates: 2M item updates/day (price/stock) -&gt; streaming index updates</code></pre>
 <p>Candidate-feature locality again: ranking 200 candidates per query at 1,500 q/s cannot fetch features remotely per candidate.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>GET  /v1/search?q=&amp;user_id=&amp;filters=&amp;cursor=
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">GET /v1/search?q=&amp;user_id=&amp;filters=&amp;cursor=</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">{results:[{item_id, title, price, availability, sponsored, reason}],</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">answer_stream_url?, facets, latency_ms}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">GET /v1/recommendations?user_id=&amp;surface=home</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">items with reason codes</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">POST /v1/events {user_id, item_id, type: impression|click|purchase, position, query_id}</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">POST /v1/catalogue/items {item_id, title, description, price, attrs, availability}</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>GET  /v1/search?q=&amp;user_id=&amp;filters=&amp;cursor=
   -&gt; {results:[{item_id, title, price, availability, sponsored, reason}],
       answer_stream_url?, facets, latency_ms}
 GET  /v1/recommendations?user_id=&amp;surface=home -&gt; items with reason codes
 POST /v1/events {user_id, item_id, type: impression|click|purchase, position, query_id}
-POST /v1/catalogue/items {item_id, title, description, price, attrs, availability}</code></pre>
+POST /v1/catalogue/items {item_id, title, description, price, attrs, availability}</code></pre></details></figure>
 <pre><code>items(item_id, seller_id, title, description, category, price_minor, availability, updated_at)
 item_embeddings(item_id, model_version, vector_ref)
 user_profiles(user_id, interest_vector, price_band, locale, personalisation_opt_out)
@@ -155,7 +181,42 @@ search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)</cod
 <p>AI answer layer retrieves top items, generates summary constrained to those items with citations to item cards; numeric verifier checks prices against item store; if retrieval confidence low, show results without answer rather than summarising weak matches. Recommendations share retrieval/ranking stack with different candidate sources and slate rules (diversity, novelty, fatigue). Feedback loop: impressions/clicks/purchases logged with position and query context; training corrects position bias; offline relevance judgements plus online A/B with search-success metric.</p>
 <p>Privacy: personalisation opt-out switches to contextual ranking; user profile deletable; sensitive categories excluded from personalisation signals; reason codes ("because you bought running shoes") shown and controllable.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Query: 'gift for runner &lt;$50'] -&gt; [Query understanding: intent,
+<figure class="diagram"><svg viewBox="0 0 860 740" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Query: 'gift for runner &lt;$50']</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Query understanding: intent,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">budget/entity constraints]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[BM25 exact/SKU] [Vector ANN semantic] [Personalised + trending]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">[Fusion + filters: stock, price, policy]</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Ranker: relevance, affinity, price fit,</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">quality, diversity; sponsored separate]</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">[Results render first] [AI answer: cited items only,</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">price rechecked at render price-verified, streamed]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="710" text-anchor="middle">[Impressions/clicks/purchases + position]</text>
+<line class="dg-arrow" x1="406" y1="706" x2="454" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="710" text-anchor="middle">[Training, bias-corrected]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Query: 'gift for runner &lt;$50'] -&gt; [Query understanding: intent,
                                      budget/entity constraints]
                                             |
               +-----------------+-----------+------------+
@@ -172,7 +233,7 @@ search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)</cod
               v                                    v
      [Results render first]              [AI answer: cited items only,
       price rechecked at render           price-verified, streamed]
-[Impressions/clicks/purchases + position] -&gt; [Training, bias-corrected]</code></pre>
+[Impressions/clicks/purchases + position] -&gt; [Training, bias-corrected]</code></pre></details></figure>
 <h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
 <div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Hybrid retrieval + ranker + grounded answer (recommended)</td><td>Natural-language queries, large catalogue</td><td>Small catalogue, exact-match dominance</td></tr>
@@ -203,12 +264,26 @@ search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)</cod
 <p><strong>Answer cites a sold-out item.</strong> Availability rechecked at render; answer regenerated or item removed with citation update; cache invalidation on stock change.</p>
 <p><strong>Personalisation creates filter bubble complaints.</strong> Diversity/novelty in slate, reason codes with controls, exploration slots; measure catalogue coverage and seller concentration.</p>
 <p><strong>Latency p95 900 ms.</strong> Stage profile: query understanding, retrieval fan-out, ranking features, answer start. Results must not wait for answer; stream answer after results render.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-answer-generation-and-index-freshness-in-that-order">Sensitivity: answer generation and index freshness, in that order</h3>
+<p>Separate traffic scale from catalogue scale, because they break different things. Traffic at \(3\times\) is 60M searches/day peaking near 4,500 queries/s; candidate feature reads rise from 300k/s to 900k/s, and AI summaries from 6M to 18M/day. At \(10\times\) traffic — 200M searches/day, 15k queries/s peak — ranking touches:</p>
+<div class="math-display">\[F_{10\times}=15{,}000\ \mathrm{q/s}\times200\ \mathrm{candidates}=3\mathrm{M\ candidate\ feature\ reads/s}\]</div>
+<p>That is only feasible with features co-located in index shards; any per-candidate remote fetch turns the 400 ms p95 budget into a queueing exercise, and tail latency across shard fan-out, not mean throughput, becomes the binding constraint. Summaries at \(10\times\) reach 60M/day at 1,500 in / 250 out tokens, so answer generation is a first-class inference fleet: cache by query-plus-personalisation-class, trigger only where intent is exploratory, and never let results wait for the answer. Catalogue scale is the second axis: 150M items at \(3\times\) implies roughly 114 GB of int8 embeddings and a 600 GB BM25 index before replication; 500M items at \(10\times\) implies about 380 GB and 2 TB, with item updates rising from 2M/day to 20M/day. Freshness then breaks before storage does — price/availability within 15 minutes across 20M daily updates requires streaming index updates with per-shard lag budgets, and the render-time price recheck for top results becomes a hot read path of its own. Personalisation state for 100M DAU growing toward a billion profiles makes opt-out and deletion propagation, not vector maths, the compliance-critical pipeline.</p>
+<h3 id="failure-drill-price-drop-makes-cached-answers-lie">Failure drill: price drop makes cached answers lie</h3>
+<p>Scenario: a major sale changes prices on 2M items in an hour; cached AI answers keep citing pre-sale prices and one sold-out hero product, while sponsored slots for the sale crowd organic results. Detection: answer-price verifier mismatch rate above 0.1% of generated answers, cache-invalidation lag per cited item, stale-price display alerts from render-time rechecks, and sponsored share of clicks spiking beyond its labelled slots. Any verified wrong price in a served answer is treated as a correctness incident, not a ranking wobble. Containment: disable answer generation for affected categories (results list continues, which is why decoupling matters), purge answer cache entries citing changed items, and recheck availability at render for every cited item before any answer is regenerated. Degradation ladder: full answer, then answer without prices, then results only, then fusion-order ranking if the ranker itself is implicated — each step pre-approved so the on-call is choosing, not inventing. Rollback covers ranking model and query-understanding versions separately, because a sale-day incident is often a data-freshness failure wearing a model costume; rolling back the model while prices stay stale fixes nothing and burns the incident clock. Pass criteria: wrong-price answers below 0.01% within 30 minutes of detection in the drill, results p95 stays under 400 ms throughout, sponsored labelling intact in every degraded mode, and a post-drill audit can list every query that received a stale citation.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (hybrid retrieval, no answers, 5% traffic): Search Engineering owns intent-sliced success metrics, with exact-SKU queries as a protected slice; gate is no regression on navigational intent while exploratory success improves. Phase 2 (personalised reranking with reason codes and opt-out): Privacy and Product own consent, sensitive-category exclusions and user controls; abort if opt-out users see any personalisation signal or complaint rate on filter-bubble grounds rises materially. Phase 3 (AI answers for exploratory queries only): Content/Trust owns citation and price-verification standards; gate is verifier mismatch near zero on sampled answers and search-success lift in A/B, not answer engagement alone. Phase 4 (recommendations sharing the stack, sponsored separation audit): Ads owns labelling and relevance floor, Marketplace owns seller-concentration monitoring. Weekly review reads success by intent slice, latency stage breakdown, freshness lag, answer accuracy and catalogue coverage together, because a blended click metric will happily trade exact-search trust for semantic novelty.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Malkov and Yashunin, Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules-similarity.html">Elasticsearch reference, similarity modules (BM25)</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Hybrid retrieval/query understanding 25; ranking/personalisation design 20; grounded answer safety 20; capacity/feature locality maths 20; privacy/sponsored transparency 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Query understanding extracts constraints, hybrid BM25 plus vector retrieval finds candidates, a ranker blends relevance, personal affinity, price fit, and quality with sponsored slots separated and labelled, and the AI answer summarises only retrieved items with citations and price verification. At a hypothetical 1,500 queries a second, candidate features live with the index and results render before the answer streams. Personalisation carries reason codes and opt-out, and success is measured by intent slice so semantic gains do not hide exact-search regressions."</p></article><nav class='pager'><a href='0060-design-a-coding-agent-for-large-repositories.html'>&larr; Design a Coding Agent for Large Repositories</a><a class='next' href='0062-design-a-personalisation-engine-next-best-action.html'>Design a Personalisation Engine (Next-Best-Action) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-answer-generation-and-index-freshness-in-that-order'>Sensitivity: answer generation and index freshness, in that order</a><a class='toc-3' href='#failure-drill-price-drop-makes-cached-answers-lie'>Failure drill: price drop makes cached answers lie</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

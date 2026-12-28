@@ -131,6 +131,31 @@ Service check: the AWS mapping row uses Amazon Location Service, whose current d
 
 **Multi-city launch?** City config (fees, radius, incentives), geo-sharded data, local supply ops dashboards.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: physics before compute
+
+Baseline peak is $500$ orders/s, $15$k restaurant-list queries/s, $500$k active riders pinging every five seconds for $100$k location writes/s, about $250$k dispatch scores/s and $100$k tracking pushes/s. Triple demand and those become $1{,}500$ orders/s, $45$k list queries/s, $1.5$M riders, $300$k pings/s and $300$k tracking pushes/s. Tenfold growth implies $5{,}000$ orders/s, $150$k list queries/s, $5$M riders, $1$M pings/s and $1$M tracking pushes/s. Dispatch scoring can grow faster than orders if growth densifies the same neighbourhoods:
+
+$$\text{scores/s}=\text{orders/s}\times\text{candidates within }3\,\mathrm{km}$$
+
+If candidates per order rise from $500$ to $1{,}500$ while orders triple, scoring jumps from $250$k/s to $2.25$M/s, a ninefold increase. Geo-index pruning, precomputed rider features and scoring only a shortlist are therefore mandatory. Yet the first thing to break is usually physical: kitchen prep capacity, rider supply in rain, and offer-acceptance latency. A perfectly scaled API that accepts orders no rider can fulfil merely manufactures refunds. Location storage itself stays small — latest positions are about $50\,\mathrm{MB}$ at baseline, $150\,\mathrm{MB}$ at $3\times$ and $500\,\mathrm{MB}$ at $10\times$ before overhead — provided pings stay in Redis and only sampled history is persisted.
+
+### Drill: dinner peak, rain, dispatch degradation
+
+Run the drill on a rainy Friday pattern: order rate doubles in twenty minutes, rider online count falls $15\%$, and dispatch p95 latency rises. Detection thresholds are operational: assignment taking over $60$ seconds for more than $5\%$ of accepted orders, unassigned orders older than three minutes, prep-time prediction error beyond eight minutes, location freshness worse than $15$ seconds, and cancellation rate up two percentage points. Marketplace operations lengthens quoted ETAs, raises rider incentives in deficit zones, pauses or throttles restaurants whose prep queues blow out, and narrows delivery radius where rider density is thin. Engineering degrades dispatch to greedy nearest-rider with batching caps tightened, sheds menu personalisation before order placement, and coalesces tracking pushes. Rollback restores full scoring zone by zone once assignment p95 returns under a minute and late deliveries stop climbing; abort the drill — and in production, stop accepting orders in a zone — if paid orders cannot be assigned within the promised window.
+
+### Rollout and ownership
+
+Launch dispatch or ETA changes city by city, never globally at dinner. Dispatch engineering owns scoring and offer timeouts, marketplace operations owns incentives and zone throttling, restaurant operations owns prep-time honesty and pause controls, rider operations owns supply response, and payments owns refund policy by stage. Start with one mid-density city at lunch, compare against a holdout, then expand. Success means assignment within about a minute, ETA error and late rate no worse than control, rider utilisation up without earnings per hour falling, and cancellation rate flat. Abort if stacked orders add more than eight minutes to the first drop, if restaurant rejection spikes, or if customer refunds rise by more than $0.5$ percentage points.
+
+Menu and catalogue reads hide a second peak. A viral restaurant or a city-wide offer can concentrate list and menu traffic on a few thousand items; cache stampedes at offer start, when thousands of clients request the same menu as its cached copy expires, are best handled with request coalescing and stale-while-revalidate rather than bigger databases. Cash-on-delivery changes the failure economics too: a failed assignment for a prepaid order is a refund, but for COD it is also rider cash exposure and fake-order risk, so COD share by zone should feed dispatch and fraud thresholds. Batching economics deserve explicit limits — stacking a second order saves a rider trip only if the first customer's food does not cool past quality thresholds, which is why the added-delay cap, not rider utilisation alone, should govern the stack. Restaurant pause behaviour is a supply signal, not an error: when kitchens pause en masse during a festival peak, discovery should demote long-prep restaurants early and quote honest ETAs, instead of letting acceptance rate collapse after customers have paid.
+
+### Sources
+
+- [Redis geospatial data type](https://redis.io/docs/latest/develop/data-types/geospatial/)
+- [Amazon Location Service developer guide](https://docs.aws.amazon.com/location/)
+
 ## Rubric and closing
 
 Rubric: requirements/order lifecycle (15), capacity incl. location/tracking maths (20), dispatch scoring/batching (25), ETA/prep prediction (15), payments/fraud (15), peak/failure handling (10).

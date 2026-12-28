@@ -134,6 +134,31 @@ Service check: the archive row relies on Amazon S3 Object Lock's WORM retention 
 
 **Regulatory reporting?** Derived read models from journal; report definitions versioned; auditors get read replica + reconstruction tooling.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the hot row returns
+
+Baseline posting is $50$M transactions/day, about $580$/s average and $5{,}000$ journal entries/s at peak, with roughly $200$M lines/day, $40\,\mathrm{GB/day}$ and $15\,\mathrm{TB/year}$ including indexes. Triple volume and the ledger sees $150$M transactions/day, $1{,}740$/s average, $15{,}000$ entries/s peak, $600$M lines/day, $120\,\mathrm{GB/day}$ and $45\,\mathrm{TB/year}$. At $10\times$ it is $500$M/day, $5{,}800$/s average, $50{,}000$ entries/s peak, $2$B lines/day, $400\,\mathrm{GB/day}$ and $150\,\mathrm{TB/year}$. Balance reads rise from $100$M/day to $300$M and then $1$B/day, which replicas and materialised balances can absorb. The serial term is the system fee account:
+
+$$\lambda_{\text{shard}}=\frac{\lambda_{\text{peak}}}{64}\approx 78/\mathrm{s}\ \text{baseline},\quad 234/\mathrm{s}\ \text{at }3\times,\quad 781/\mathrm{s}\ \text{at }10\times$$
+
+Sixty-four fee sub-accounts keep each shard's update rate plausible, but write-ahead log throughput, index maintenance on journal lines and lock waits on popular merchant accounts become the ceiling on a single primary. What breaks first is therefore not storage — archive tiers handle that — but transaction latency under hot-account contention. Sharding accounts with cross-shard two-phase posting is the eventual answer, and it should be adopted only when measured lock wait and WAL saturation demand it, because cross-shard atomicity is exactly where duplicate or half-posted money bugs breed.
+
+### Drill: failover with client retries and a reconciliation break
+
+Rehearse primary failure mid-peak while payment services retry transfers and the morning bank file disagrees with a settlement account. Detection is unforgiving: any trial-balance difference other than zero per currency, idempotency-key conflicts with different payloads, replication lag above five seconds before failover, suspense-account items ageing beyond their clearance SLA, and posting p95 breaching the balance-query budget's companion target. Ledger on-call pauses posting rather than risking divergence, promotes the synchronous replica, and lets idempotency keys make retries safe — same key and payload returns the original journal, same key with different payload is an error, never a second posting. Finance operations quarantines the reconciliation break in suspense with an owner and deadline; corrections are reversal entries, never edits to history. Rollback means resuming posting on the verified primary and draining queues in order. Abort resumption if recomputed balances disagree with materialised balances for any sampled account, however small the amount.
+
+### Rollout and ownership
+
+Migrate to sharded system accounts or a new account type in shadow first: dual-post to a non-authoritative ledger, compare balances and trial balance daily, then cut over low-value internal accounts before merchant settlement. Ledger engineering owns posting invariants and failover, finance operations owns reconciliation and suspense clearance, risk owns negative-balance policy by account type, and compliance owns audit access and retention. Success requires zero unexplained balance differences, reconciliation breaks cleared inside SLA, posting throughput headroom of at least $2\times$ peak, and statement reconstruction matching snapshots. Abort cutover on a single unexplained minor-unit difference; in a ledger, "almost balanced" is a failed state, not a rounding note.
+
+Holds create a time-based workload the posting rate hides. Every authorisation needs an expiry sweep, and a mass expiry — a travel platform releasing thousands of hotel holds at checkout hour — must release available balance promptly without contending with live postings on the same accounts. Foreign-exchange legs add rounding discipline: converting at a snapshotted rate rarely lands on whole minor units in both currencies, so the residual belongs in an explicit rounding account whose balance is itself reconciled, never silently absorbed into a customer leg. Statement generation is a read pattern with audit weight: running balances over years of lines for an active merchant account need daily snapshots plus replay, or every statement becomes a scan that competes with posting. Micropayments are the pressure valve to design before they arrive — netting thousands of sub-cent transfers off-ledger into periodic settlement entries caps throughput needs, but only with explicit intraday exposure limits per participant, because netting converts a throughput problem into a credit-risk decision that finance, not engineering, must own.
+
+### Sources
+
+- [PostgreSQL transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+- [Amazon S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html)
+
 ## Rubric and closing
 
 Rubric: requirements/invariants (25), throughput/hot-account maths (15), posting transaction design (25), holds/refunds/reconciliation (20), audit/multi-currency (10), failure stance (5).

@@ -4,6 +4,9 @@
 <title>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-identity-auth-login-sessions-oauth-sso">Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</span></nav><div class='page-meta'>Core System Design · 1,820 words · ~9 min read</div><article><h1 id="design-identity-auth-login-sessions-oauth-sso">Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Accounts with email/phone + password, social login, MFA (TOTP, WebAuthn/passkeys, SMS as fallback), sessions across devices, OAuth 2.0/OIDC provider for first- and third-party apps, enterprise SSO (SAML/OIDC federation, SCIM provisioning), account recovery, and risk-based step-up (new device, impossible travel). Security is the product: credential stuffing defence, breached-password screening, audit logs.</p>
@@ -140,16 +143,106 @@ federations(org_id, protocol: saml|oidc, idp_metadata, attribute_mapping)
 audit_log(actor, action, target, ts, ip, result)  -- append-only</code></pre>
 <p>Tokens and secrets stored hashed (refresh tokens, client secrets, recovery codes); passwords Argon2id with per-user salt, parameters versioned for upgrades.</p>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Clients -&gt; edge (WAF, bot/rate limits) -&gt; auth service (stateless, autoscaled)
+<figure class="diagram"><svg viewBox="0 0 860 592" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Clients</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">edge (WAF, bot/rate limits)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">auth service (stateless,</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">autoscaled)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">credential verification (Argon2 pool, breached-password check)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">risk engine (device, velocity, geo)</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">allow / MFA step-up / deny</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">session service (Redis + DB) ; token service (JWT signing, JWKS)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">federation adapters (SAML/OIDC to enterprise IdPs), SCIM endpoints</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">APIs validate JWT locally; revocation list + short access-token TTL bound staleness</text>
+<line class="dg-arrow" x1="430" y1="488" x2="430" y2="522" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="533" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="558" text-anchor="middle">Events</text>
+<line class="dg-arrow" x1="406" y1="553" x2="454" y2="553" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="528" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="549" text-anchor="middle">audit log, security analytics, user notifications</text>
+<text class="dg-text" x="652" y="566" text-anchor="middle">(new device login)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients -&gt; edge (WAF, bot/rate limits) -&gt; auth service (stateless, autoscaled)
    |- credential verification (Argon2 pool, breached-password check)
    |- risk engine (device, velocity, geo) -&gt; allow / MFA step-up / deny
    |- session service (Redis + DB) ; token service (JWT signing, JWKS)
    |- federation adapters (SAML/OIDC to enterprise IdPs), SCIM endpoints
 APIs validate JWT locally; revocation list + short access-token TTL bound staleness
-Events -&gt; audit log, security analytics, user notifications (new device login)</code></pre>
+Events -&gt; audit log, security analytics, user notifications (new device login)</code></pre></details></figure>
 <p>Signing keys in KMS/HSM, rotated with overlapping JWKS publication; access tokens short-lived (5–15 min), refresh tokens rotating with reuse detection.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Web/mobile/3P apps] --login, OAuth code+PKCE--&gt; [Edge WAF + rate limits]
+<figure class="diagram"><svg viewBox="0 0 860 824" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Web/mobile/3P apps] --login, OAuth code+PKCE</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Edge WAF + rate limits]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">session cookie / JWT (5-15 min) v</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">&lt;</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Auth service: risk engine]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">[Argon2id pool] &lt;</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">&gt; [MFA: passkey/</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">breached-pw check TOTP/SMS]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">[Session store: Redis] &lt;</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">&gt; [Token svc: JWKS/KMS]</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">[Refresh families + reuse detect]</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="626" text-anchor="middle">[Enterprise IdP] --SAML 2.0/OIDC + SCIM</text>
+<line class="dg-arrow" x1="406" y1="622" x2="454" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="626" text-anchor="middle">[Federation adapters]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="710" text-anchor="middle">[APIs] --validate JWT locally, cached JWKS</text>
+<line class="dg-arrow" x1="406" y1="706" x2="454" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="710" text-anchor="middle">[Revocation list &lt;60 s]</text>
+<line class="dg-arrow" x1="430" y1="730" x2="430" y2="764" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="794" text-anchor="middle">[All auth events]</text>
+<line class="dg-arrow" x1="406" y1="790" x2="454" y2="790" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="794" text-anchor="middle">&gt; [Append-only audit log]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Web/mobile/3P apps] --login, OAuth code+PKCE--&gt; [Edge WAF + rate limits]
         |                                                |
         | session cookie / JWT (5-15 min)                v
         +&lt;------------------------------- [Auth service: risk engine]
@@ -161,7 +254,7 @@ Events -&gt; audit log, security analytics, user notifications (new device login
               [Refresh families + reuse detect]        |
 [Enterprise IdP] --SAML 2.0/OIDC + SCIM--&gt; [Federation adapters]
 [APIs] --validate JWT locally, cached JWKS--&gt; [Revocation list &lt;60 s]
-[All auth events] --------------------------&gt; [Append-only audit log]</code></pre>
+[All auth events] --------------------------&gt; [Append-only audit log]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Sessions vs JWTs.</strong> Web: opaque session cookie (HttpOnly, Secure, SameSite) backed by server-side session — instant revocation, device list, "log out everywhere". APIs/mobile: JWT access token + rotating refresh token. Refresh reuse detection: if an old refresh token is presented again, treat as theft — revoke whole token family and force re-login. Token binding to device key (DPoP/mTLS) for high-assurance clients.</p>
 <p><strong>OAuth/OIDC correctness.</strong> Authorization code flow with PKCE for all clients (including confidential), exact redirect URI matching, state + nonce, scopes least-privilege, consent screen for third parties. Implicit flow banned. Client credentials for service-to-service. OIDC ID token for identity, access token for APIs — never use ID token as API credential. Refresh tokens for third parties scoped, revocable per user/app in settings.</p>
@@ -202,11 +295,26 @@ Events -&gt; audit log, security analytics, user notifications (new device login
 <p><strong>GDPR deletion with audit retention?</strong> Delete/anonymise user data, retain minimal security logs under legal basis with retention limits; tokens/sessions revoked immediately.</p>
 <p><strong>Bot signup farms?</strong> Risk scoring, email/phone verification tiers, velocity limits, delayed privileges for new accounts.</p>
 <p><strong>Session fixation / CSRF?</strong> Rotate session id on login/privilege change; SameSite cookies + CSRF tokens for cookie-authenticated mutations.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-hashing-is-the-tax-collector">Sensitivity: hashing is the tax collector</h3>
+<p>The stated peak is \(10{,}000\) logins/s. With Argon2id at \(250\,\mathrm{ms}\) and \(64\,\mathrm{MB}\) per verification, that already needs about \(2{,}500\) cores and, if those verifications truly run concurrently, roughly \(160\,\mathrm{GB}\) of aggregate hashing memory:</p>
+<div class="math-display">\[C_{\text{hash}}=\lambda_{\text{login}}\times 0.25\,\mathrm{s},\qquad M_{\text{hash}}\approx C_{\text{hash}}\times 64\,\mathrm{MB}\]</div>
+<p>Triple legitimate logins and the peak becomes \(30{,}000\)/s, \(7{,}500\) cores and about \(480\,\mathrm{GB}\); tenfold growth means \(100{,}000\)/s, \(25{,}000\) cores and \(1.6\,\mathrm{TB}\) spread across the hashing pool. Sessions move from \(300\)M records and \(60\,\mathrm{GB}\) to \(900\)M/\(180\,\mathrm{GB}\) and then \(3\)B/\(600\,\mathrm{GB}\) before replication and index overhead. Refresh writes rise from about \(1{,}160\)/s to \(3{,}480\)/s and \(11{,}600\)/s, still modest. JWT validation is comparatively cheap: \(1\)M API requests/s at \(50\,\mu\mathrm{s}\) is about \(50\) cores, becoming \(150\) and \(500\) cores at \(3\times\) and \(10\times\), distributed across API hosts. What breaks first is therefore not token checking but the deliberately expensive password path, particularly because credential stuffing can add ten times legitimate volume. Pre-hash rate limiting, breached-password screening and risk-based challenges must shed attack traffic before it reaches Argon2; otherwise the security control becomes the denial-of-service amplifier. Passkey adoption changes the slope itself, since WebAuthn verification avoids the memory-hard password cost for enrolled users.</p>
+<h3 id="drill-signing-key-compromise-during-a-stuffing-wave">Drill: signing-key compromise during a stuffing wave</h3>
+<p>Run the drill as two simultaneous faults: a suspected JWT signing-key leak and login attempts rising to five times baseline with a \(95\%\) failure rate. Detection combines impossible-travel and token-use anomalies, refresh-token reuse events above baseline by \(10\times\), hash-queue p95 wait over \(2\) seconds, and login success rate collapsing while MFA completions stay normal. Security incident command rotates signing keys, publishes the new JWKS with overlap only long enough for honest tokens to expire, revokes refresh families for affected cohorts, and forces step-up authentication for sensitive actions. Degradation sheds signup and password-reset traffic before login, tightens per-IP and per-account velocity limits, and may shorten access-token TTL from fifteen minutes to five. Rollback does not mean restoring the suspect key; it means returning rate limits and TTLs to normal after reuse alerts fall to baseline for two hours and revocation propagation is verified under \(60\) seconds across regions.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Introduce stronger Argon2 parameters or passkey prompts by cohort: employees first, then \(1\%\) of consumer logins, then enterprise tenants with their administrators notified. Identity engineering owns the auth service and token lifetimes, security owns threat thresholds and key ceremony, support owns recovery scripts, and enterprise customer teams own SCIM and federation changes. Success requires login p95 under \(500\,\mathrm{ms}\) excluding user MFA time, lockout and recovery-ticket rates within \(10\%\) of baseline, and no increase in account-takeover reports. Abort the cohort expansion if legitimate login failure rises by more than one percentage point, passkey enrolment creates recovery loops, or deprovisioned enterprise users retain sessions beyond sixty seconds.</p>
+<p>Factor mix changes cost as much as login count. If SMS remains the fallback for even \(10\%\) of \(200\)M daily logins, that is \(20\)M messages/day before retries, with per-message fees and SIM-swap exposure dwarfing compute; pushing those users to passkeys or TOTP is a margin decision as well as a security one. Recovery traffic deserves the same capacity planning as login: a major outage or a forced password reset after a breach disclosure can send reset requests to ten times normal within an hour, and the reset path must not become an enumeration or account-takeover oracle under that load. Enterprise federation has its own burst shape — Monday morning, thousands of organisations' identity providers redirecting simultaneously, plus SCIM provisioning batches when a large customer reorganises. Cache federation metadata, bulkhead per-tenant concurrency so one broken IdP cannot exhaust auth threads, and measure deprovisioning latency separately from login latency. Finally, audit-log volume scales with attempts, including attacks: at stuffing volumes the append-only log can grow faster than the session store, so retention tiers and sampling of failed-attempt detail must be decided before an incident decides them.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="http://www.rfc-editor.org/info/rfc7636">RFC 7636: Proof Key for Code Exchange</a></li>
+<li><a href="https://www.w3.org/TR/webauthn-3/">W3C Web Authentication Level 3</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/threat model (20), login/hashing capacity maths (15), sessions/tokens/revocation (25), OAuth/OIDC + SSO correctness (20), MFA/recovery/abuse defence (15), failure behaviour (5).</p>
 <p>Closing: "Short-lived JWTs validated locally, rotating refresh tokens with reuse detection, and server-side sessions where instant revocation matters. Passwords use Argon2id with capacity planned for hashing cost, breached-password screening and risk-based step-up blunt credential stuffing, and passkeys are the preferred second factor. OAuth is authorization-code with PKCE and exact redirect matching; enterprise SAML/OIDC plus SCIM deprovisioning revokes live sessions. Recovery gets the same suspicion as login, because attackers use whichever door is weaker."</p></article><nav class='pager'><a href='0020-design-ads-click-aggregation-billing-counters.html'>&larr; Design Ads Click Aggregation &amp; Billing Counters</a><a class='next' href='0022-design-a-stock-price-ticker-market-data-feed.html'>Design a Stock Price Ticker / Market Data Feed &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-hashing-is-the-tax-collector'>Sensitivity: hashing is the tax collector</a><a class='toc-3' href='#drill-signing-key-compromise-during-a-stuffing-wave'>Drill: signing-key compromise during a stuffing wave</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

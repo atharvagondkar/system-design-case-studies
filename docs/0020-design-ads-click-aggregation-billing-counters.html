@@ -4,6 +4,9 @@
 <title>Design Ads Click Aggregation &amp; Billing Counters · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ads-click-aggregation-billing-counters">Design Ads Click Aggregation &amp; Billing Counters</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Ads Click Aggregation &amp; Billing Counters</span></nav><div class='page-meta'>Core System Design · 1,770 words · ~9 min read</div><article><h1 id="design-ads-click-aggregation-billing-counters">Design Ads Click Aggregation &amp; Billing Counters</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Count ad impressions and clicks per campaign/ad/publisher, aggregate for reporting (near real time) and billing (exact, auditable), detect invalid traffic (bots, click fraud) before charging advertisers, and support budgets/pacing: stop serving when daily budget exhausted. Disputes require reconstructing counts from raw logs.</p>
@@ -135,19 +138,121 @@ Billing ledger: advertiser charges derived from validated aggregates, adjustment
 Budget state: campaign_id -&gt; spent_today, cap, pacing curve</code></pre>
 <p>Signed beacons (HMAC over ids+timestamp) prevent forged impression/click injection by third parties; req_id joins impression→click for CTR and fraud analysis.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Ad server -&gt; impression stream --+-&gt; Kafka -&gt; stream aggregation
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Ad server</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">impression stream</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">stream aggregation</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Click redirector</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">click stream -+ |- IVT validation</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">windowed counters (min/hr)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">budget spend</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">ad serving</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="374" text-anchor="middle">Raw events</text>
+<line class="dg-arrow" x1="258" y1="370" x2="306" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">immutable object storage</text>
+<line class="dg-arrow" x1="554" y1="370" x2="602" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="374" text-anchor="middle">batch recompute/audit</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="458" text-anchor="middle">Validated aggregates</text>
+<line class="dg-arrow" x1="258" y1="454" x2="306" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">reporting store</text>
+<line class="dg-arrow" x1="554" y1="454" x2="602" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="458" text-anchor="middle">billing ledger/invoices</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Ad server -&gt; impression stream --+-&gt; Kafka -&gt; stream aggregation
 Click redirector -&gt; click stream -+   |- IVT validation
                                       |- windowed counters (min/hr)
                                       +- budget spend -&gt; ad serving
 Raw events -&gt; immutable object storage -&gt; batch recompute/audit
-Validated aggregates -&gt; reporting store -&gt; billing ledger/invoices</code></pre>
+Validated aggregates -&gt; reporting store -&gt; billing ledger/invoices</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Ad server -&gt; impression log stream --------&gt; Kafka -&gt; stream aggregation
+<figure class="diagram"><svg viewBox="0 0 860 508" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Ad server</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">impression log stream</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">&gt; Kafka</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">stream aggregation</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Click redirector</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">click log stream</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">&gt; |- validation/IVT scoring</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">windowed counters (minute/hour)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">budget spend updates</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">serving nodes</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="355" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="380" text-anchor="middle">Raw events</text>
+<line class="dg-arrow" x1="258" y1="375" x2="306" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="371" text-anchor="middle">object storage (immutable,</text>
+<text class="dg-text" x="430" y="388" text-anchor="middle">partitioned)</text>
+<line class="dg-arrow" x1="554" y1="375" x2="602" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="355" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="380" text-anchor="middle">batch recomputation/audit</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="449" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="474" text-anchor="middle">Aggregates</text>
+<line class="dg-arrow" x1="184" y1="469" x2="232" y2="469" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="444" width="166" height="50" rx="10"/>
+<text class="dg-text" x="319" y="465" text-anchor="middle">reporting store;</text>
+<text class="dg-text" x="319" y="482" text-anchor="middle">validated aggregates</text>
+<line class="dg-arrow" x1="406" y1="469" x2="454" y2="469" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="449" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="474" text-anchor="middle">billing ledger</text>
+<line class="dg-arrow" x1="628" y1="469" x2="676" y2="469" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="449" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="474" text-anchor="middle">invoices</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Ad server -&gt; impression log stream --------&gt; Kafka -&gt; stream aggregation
 Click redirector -&gt; click log stream ------&gt;   |- validation/IVT scoring
                                                |- windowed counters (minute/hour)
                                                |- budget spend updates -&gt; serving nodes
 Raw events -&gt; object storage (immutable, partitioned) -&gt; batch recomputation/audit
-Aggregates -&gt; reporting store; validated aggregates -&gt; billing ledger -&gt; invoices</code></pre>
+Aggregates -&gt; reporting store; validated aggregates -&gt; billing ledger -&gt; invoices</code></pre></details></figure>
 <p>Two paths deliberately: streaming for reporting/pacing (fast, approximate), batch recomputation from raw logs for billing finalisation (exact, reproducible). Differences reconciled with adjustment entries, never silent edits.</p>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Counting correctly.</strong> Dedupe by req_id+event type (beacon retries, double-fires). Late events: mobile clicks delayed; windows allowed lateness (e.g. 1 h streaming, batch finalises at day+2). Exactly-once aggregation via stream processor checkpointing + idempotent sink upserts keyed by (entity, window). Time zones: billing day defined in advertiser timezone; store UTC, aggregate with tz-aware windows.</p>
@@ -187,11 +292,26 @@ Aggregates -&gt; reporting store; validated aggregates -&gt; billing ledger -&gt
 <p><strong>CPC auction pricing interaction?</strong> Clearing price computed at serving, stored on impression/click event; aggregation sums actual prices, not averages.</p>
 <p><strong>Frequency cap across devices?</strong> Identity graph where consented; otherwise per-device caps and probabilistic estimates stated as such.</p>
 <p><strong>Make-goods for under-delivery?</strong> Ledger credit entries linked to campaign; serving priority boost until delivered.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-impressions-dominate-pairs-explode">Sensitivity: impressions dominate, pairs explode</h3>
+<p>Start from \(100\)B impressions and \(2\)B clicks daily: \(20\,\mathrm{TB}\) plus \(0.6\,\mathrm{TB}\) raw, peaking near \(3\)M impressions/s and \(70\)k clicks/s. At \(3\times\) that is \(300\)B impressions, \(6\)B clicks, \(61.8\,\mathrm{TB/day}\) and peaks of \(9\)M/s and \(210\)k/s. At \(10\times\) it is one trillion impressions, \(20\)B clicks, \(206\,\mathrm{TB/day}\), \(30\)M impressions/s and \(700\)k clicks/s at peak. Local combining keeps stream CPU roughly linear, so the fragile term is cardinality. The (ad, hour) state grows from about \(4\,\mathrm{GB}\) to \(12\,\mathrm{GB}\) and \(40\,\mathrm{GB}\) if ad count scales with traffic, which is manageable; observed (campaign, publisher, day) pairs, already near \(500\)M, would reach \(1.5\)B and then \(5\)B, and that sparse join state — not raw ingest — breaks first. Budget risk scales in money rather than percentage:</p>
+<div class="math-display">\[\text{overspend}\approx \dot{S}\,\Delta t,\qquad \$10\mathrm{k/h}\times 60\,\mathrm{s}\approx \$167\ \text{at baseline}\]</div>
+<p>If a campaign's spend rate triples, the same sixty-second propagation delay leaks about $$500$; at ten times the rate, about $$1{,}667\(, still near\)1.7\%$ but now large enough to trigger contractual disputes. A single hot campaign also concentrates Kafka partitions, so salting with a second-stage combine must be ready before a major sporting event, not improvised during it. Reporting storage and batch recomputation grow linearly and can be bought; exact pair-level billing state and overspend dollars cannot.</p>
+<h3 id="drill-invalid-traffic-model-turns-hostile">Drill: invalid-traffic model turns hostile</h3>
+<p>Simulate a new IVT model that suddenly invalidates \(18\%\) of clicks for a large publisher whose historical rate is \(3\%\), while conversion volume stays normal. Detection thresholds: publisher IVT rate moving more than five percentage points in fifteen minutes, advertiser-level valid-click drop above \(10\%\) hour-on-hour, sampled human-review false-positive estimate above \(2\%\), and stream-versus-batch count divergence above \(0.25\%\). Trust-and-safety on-call freezes the model version, reverts scoring to the previous release, and marks affected windows preliminary rather than billable. Clicks keep redirecting — the redirector never fails closed — and raw signed events remain immutable for recomputation. Degradation is deliberately asymmetric: pacing may use conservative spend estimates, but invoicing waits for batch finalisation and adjustment entries. Rollback completes only after replaying the affected hours and issuing ledger credits where advertisers were charged; abort the model permanently if false positives stay above \(2\%\) on the labelled sample.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Ship counting changes in shadow first: stream aggregates run beside production for one full billing cycle while finance reconciles them against batch recomputation from raw logs. Ads infrastructure owns aggregation and budget broadcast, trust and safety owns IVT thresholds, finance owns invoice finalisation and adjustment policy, and publisher operations owns appeals evidence. Promote from \(1\%\) of campaigns to all campaigns only if reporting lag stays under five minutes, budget overspend remains below the \(5\%\) bound, and stream-batch divergence is under \(0.1\%\) at day close. Abort if spend-delta age exceeds \(30\) seconds for sustained periods, if any campaign overspends beyond its contractual cap, or if dispute reconstruction cannot reproduce an invoice from raw events.</p>
+<p>CTR is another lever worth stressing independently of traffic. If click-through rises from \(2\%\) to \(4\%\) on the same \(100\)B impressions — a format change, say, or a shift to search-like placements — clicks double to \(4\)B/day and peak click ingest to roughly \(140\)k/s while impression cost is unchanged; IVT scoring, attribution joins and CPC budget burn all double, and campaigns exhaust budgets by midday unless pacing curves are re-estimated. Time-zone boundaries create a daily thundering herd of their own: advertiser-local midnight resets budgets and reporting windows for many campaigns at once, so spend-delta broadcasts and day-close batch jobs should be staggered by timezone rather than fired on UTC midnight. Frequency capping shares the counter infrastructure but has opposite freshness needs — a stale cap shows an ad once too often, a stale budget spends real money — so under load, shed frequency-cap precision first and protect spend accuracy. Attribution windows add storage rather than throughput pressure: thirty days of click identifiers for conversion joins is \(60\)B records at baseline click volume, which argues for aggregated, thresholded conversion reporting instead of indefinite user-level retention.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://support.google.com/google-ads/answer/11182074?hl=en">Google Ads: About invalid traffic</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html">Amazon S3 Object Lock</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/billing exactness (20), volume/cardinality maths (20), stream+batch counting design (25), IVT and pacing (20), audit/privacy (10), failure behaviour (5).</p>
 <p>Closing: "Signed impression and click events stream into windowed aggregation for five-minute reporting and budget pacing, while immutable raw logs in object storage let batch recomputation produce the exact, auditable numbers billing runs on. Invalid traffic is scored and excluded with measured false-positive rates, spend deltas broadcast to serving nodes bound budget overspend to a stated percentage, and every adjustment is a ledger entry. Fast numbers are labelled preliminary; invoiced numbers can be reproduced from raw events on demand."</p></article><nav class='pager'><a href='0019-design-an-analytics-logging-pipeline.html'>&larr; Design an Analytics / Logging Pipeline</a><a class='next' href='0021-design-identity-auth-login-sessions-oauth-sso.html'>Design Identity &amp; Auth (Login, Sessions, OAuth/SSO) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-impressions-dominate-pairs-explode'>Sensitivity: impressions dominate, pairs explode</a><a class='toc-3' href='#drill-invalid-traffic-model-turns-hostile'>Drill: invalid-traffic model turns hostile</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

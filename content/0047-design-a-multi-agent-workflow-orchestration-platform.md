@@ -112,6 +112,31 @@ Keep graph definitions and traces exportable; engine choice is replaceable, work
 
 **Team wants free-form agent swarm, no graph.** Allow dynamic sub-agent spawning inside a node with its own budget and trace, but keep outer graph for approvals, budgets, and audit.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: state writes and approvals scale differently
+
+At $3\times$ volume the platform runs $1.5$M workflows/day and $18$M agent steps, about $210$ steps/s average and $1{,}200$/s at peak, consuming roughly $126$B tokens/day at $7{,}000$ tokens per step. Checkpoint writes reach $900$ GB/day at $50$ KB per step, and human approvals rise to $75{,}000$/day; with a two-hour median wait, around $6{,}250$ runs are parked awaiting people at any moment, holding state but no compute. At $10\times$ — $5$M runs, $60$M steps, $700$ steps/s average and $4{,}000$/s peak, $420$B tokens/day, $3$ TB/day of checkpoint writes and $250{,}000$ approvals/day — the durable state store and LLM provider quotas break before worker CPU does. Context discipline dominates cost: resending whole run history makes input tokens grow with steps, so per-node declared context slices are the difference between linear and quadratic spend. Approval operations also become a product surface, because a quarter-million daily decisions need routing, delegation, SLA escalation and bulk handling for low-risk payloads, or the platform's completion rate is capped by human attention rather than engineering.
+
+$$CheckpointBytes_{day} = Runs \times StepsPerRun \times 50\ \mathrm{KB}$$
+
+For the base case that is $500{,}000 \times 12 \times 50$ KB, about $300$ GB/day; retention policy decides how much of it stays hot.
+
+### Failure drill: a looping workflow burns budget overnight
+
+Inject a two-agent review loop whose exit condition never fires, with each cycle calling a write tool. Detection thresholds: progress detector sees the same tool call and near-identical payload three times, step count crosses the per-node cap, run cost passes $80\%$ of budget with an alert to the owning team, and per-workflow circuit breaker trips when loop-paused runs exceed $1\%$ of starts in an hour. The engine pauses the run rather than killing it, preserving checkpoints and the idempotency keys that prevent duplicate emails or CRM updates on resume. An operator inspects the graph trace, cancels or resumes with edited state, and the fix ships as a new workflow version while in-flight runs finish on the version they started. Degradation for other tenants is prevented by per-team concurrency quotas and token budgets enforced in the engine. The drill passes if spend stops at the budget guard, no write side effect duplicates, and the trace explains the loop without reading raw prompts. If alerts reach only a dashboard nobody owns overnight, paging ownership is assigned before more teams onboard.
+
+### Rollout and ownership
+
+Onboard workflows by risk: read-only research chains first, then write tools behind approvals, then autonomous writes with tight budgets and proven idempotency. Each workflow version passes golden-input evals, cost-estimate checks and a failure-injection run that kills workers mid-step before promotion. Platform engineering owns the durable engine, guards and trace tooling; workflow-owning teams own graph logic, prompts and approval staffing; tool owners own idempotency contracts and side-effect classification; finance owns budget policy and cost-per-run reporting. Success gates are completion rate above $95\%$ excluding cancellations, realised cost within $20\%$ of estimate, resume-after-crash demonstrated, and approval median wait inside SLA. Abort onboarding a team if its write tools lack idempotency keys, if context per step is unbounded, or if nobody staffs its approval queue. Graph definitions and traces stay exportable, so replacing the engine later does not strand workflow history or audit evidence.
+
+Version sensitivity grows with run duration. Workflows that park for days on approvals will routinely span platform deploys and workflow edits, so compatibility is tested by resuming old-version runs on new workers in staging, not assumed from schema discipline. A run that cannot resume after an upgrade is a failed promise even if every new run succeeds, and upgrade gates treat parked-run resumption as a release criterion.
+
+### Sources
+
+- [Temporal durable execution documentation](https://docs.temporal.io/evaluate/understanding-temporal)
+- [OpenTelemetry documentation](https://opentelemetry.io/docs/)
+
 ## Rubric
 
 Durable execution and checkpointing 25; idempotent side effects 20; budget/loop guards 20; human approval design 15; observability and eval 20.

@@ -4,6 +4,9 @@
 <title>Design a Distributed Key-Value Store (Dynamo-style) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-distributed-key-value-store-dynamo-style">Design a Distributed Key-Value Store (Dynamo-style)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Distributed Key-Value Store (Dynamo-style)</span></nav><div class='page-meta'>Core System Design · 1,918 words · ~10 min read</div><article><h1 id="design-a-distributed-key-value-store-dynamo-style">Design a Distributed Key-Value Store (Dynamo-style)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Highly available key-value store for shopping-cart/session/catalogue-class workloads: get/put/delete by key, tunable consistency per request, always-writable during network partitions and node failures (AP in CAP terms), incremental scale-out, no single point of failure. Values up to ~1 MB. Out of scope: secondary indexes/transactions (mention limits), strong consistency as default.</p>
@@ -147,7 +150,57 @@ Ring membership via gossip; vnode tokens balance load and speed recovery</code><
 <p><strong>Failure detection and recovery.</strong> Gossip membership with phi-accrual suspicion; temporary failure → hinted handoff (coordinator stores hint, delivers on return; hints expire). Permanent loss → replica repair streams ranges from surviving replicas, throttled. Merkle trees per token range compare replica state efficiently to find divergent keys without full scans.</p>
 <p><strong>Hot partitions and skew.</strong> Celebrity key / hot tenant overloads its replicas: client-side caching, key splitting for counters, adaptive replication (extra copies of hot keys served for reads). Partition size variance from value-size skew handled by vnode load metrics and token movement.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code> Client --&gt; coordinator (any node)
+<figure class="diagram"><svg viewBox="0 0 860 992" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">coordinator (any node)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">hash(key)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">ring position</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">preference list N=3 (AZ-aware, vnodes)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">/ | \</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Replica AZ-1] [Replica AZ-2] [Replica AZ-3]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">WAL+memtable WAL+memtable WAL+memtable</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">SSTables SSTables SSTables</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">Write ack at W=2; read R=2, newest vector clock,</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="710" text-anchor="middle">then read-repair stale replicas.</text>
+<line class="dg-arrow" x1="430" y1="730" x2="430" y2="764" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="794" text-anchor="middle">Down replica: sloppy quorum</text>
+<line class="dg-arrow" x1="406" y1="790" x2="454" y2="790" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="794" text-anchor="middle">hinted handoff on return</text>
+<line class="dg-arrow" x1="430" y1="814" x2="430" y2="848" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="854" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="878" text-anchor="middle">Background: gossip, Merkle anti-entropy, compaction</text>
+<line class="dg-arrow" x1="430" y1="898" x2="430" y2="932" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="938" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="962" text-anchor="middle">Siblings</text>
+<line class="dg-arrow" x1="406" y1="958" x2="454" y2="958" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="938" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="962" text-anchor="middle">app merge (cart union) or LWW if loss is OK</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --&gt; coordinator (any node)
                 | hash(key) -&gt; ring position
                 v
         preference list N=3 (AZ-aware, vnodes)
@@ -159,7 +212,7 @@ Ring membership via gossip; vnode tokens balance load and speed recovery</code><
  then read-repair stale replicas.
  Down replica: sloppy quorum -&gt; hinted handoff on return
  Background: gossip, Merkle anti-entropy, compaction
- Siblings -&gt; app merge (cart union) or LWW if loss is OK</code></pre>
+ Siblings -&gt; app merge (cart union) or LWW if loss is OK</code></pre></details></figure>
 <h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Dynamo-style AP (chosen)</td><td>Always-writable, scale-out, partition tolerance</td><td>Conflicts/siblings; no transactions/indexes</td></tr>
@@ -193,11 +246,27 @@ Ring membership via gossip; vnode tokens balance load and speed recovery</code><
 <p><strong>Read latency optimisation?</strong> R=1 with read repair, client-side coordinator near replicas, hedged requests, Bloom filters + block cache tuning.</p>
 <p><strong>Backup/restore point-in-time?</strong> Snapshots per node coordinated by token range + WAL archive; restore is a rebuild, test it.</p>
 <p><strong>When to choose CP instead?</strong> Money, inventory, uniqueness constraints — anywhere merge is impossible or regulated.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="recomputing-the-ring-at-3x-and-10x">Recomputing the ring at 3x and 10x</h3>
+<p>The baseline stores 10B keys of 1 KB: 10 TB logical, 30 TB at replication factor \(N=3\), and about 45 TB after metadata, tombstones, and compaction headroom. Sixty nodes carry roughly 0.75 TB and 33k ops/s each against a 2M ops/s peak. Triple both keys and traffic and the same headroom policy implies 30B keys, about 135 TB physical, 6M ops/s, and roughly 180 nodes. At ten times, it is 100B keys, about 450 TB physical, 20M ops/s, and around 600 nodes. Storage arithmetic stays linear; operations do not. Gossip membership, token-range repair, Merkle-tree comparison, and compaction scheduling all become fleet-management problems, and a rolling upgrade touches 600 nodes rather than 60.</p>
+<p>A useful check separates capacity from quorum amplification. With \(R=W=2\), each client operation contacts at least two replicas, so replica-side work is approximately</p>
+<div class="math-display">\[\text{replica ops/s} \approx (R \text{ or } W) \times \text{client ops/s} = 2 \times 20\text{M} = 40\text{M/s at 10x,}\]</div>
+<p>before read repair, hinted handoff, and anti-entropy. If traffic triples while data stays fixed, adding nodes still helps throughput but leaves each node with less data; if data triples while traffic stays fixed, cheaper high-capacity nodes may win, yet repair time per failed node rises. The first break at 3x is likely compaction debt on write-heavy ranges: pending compaction bytes grow, read amplification rises, and p99 leaves the 50 ms target even though average ops/s looks safe. At 10x, sibling creation during partitions and tombstone accumulation become correctness-adjacent costs, because application merge queues and grace-period storage grow with concurrent-write rate, not merely key count.</p>
+<h3 id="drill-partition-one-az-and-keep-accepting-cart-writes">Drill: partition one AZ and keep accepting cart writes</h3>
+<p>Isolate one AZ for 30 minutes while writing the same cart keys from both sides, then heal the partition. Measure write availability, p99 latency, sibling rate per 1,000 reads, hinted-handoff backlog and oldest hint age, read-repair rate, tombstone count, and time for Merkle anti-entropy to report convergence. The expected behaviour is uncomfortable but designed: both sides accept writes, some reads return siblings, and cart merge unions items rather than picking a silent winner. Degrade by raising \(W\) only for payment-adjacent keyspaces, shedding analytics scans, throttling repair so foreground quorum traffic keeps its latency budget, and pausing tombstone purge until every replica has acknowledged the delete. Rollback is not restoring one side over the other; it is stopping the faulty client or coordinator version, then letting repair converge. The drill fails if acknowledged writes disappear, deleted keys resurrect, sibling rate keeps rising after heal, or repair traffic pushes p99 beyond 50 ms for more than ten minutes.</p>
+<h3 id="migration-plan-and-decision-gates">Migration plan and decision gates</h3>
+<p>Move a keyspace by creating the new ring or table, dual-writing from the client library, backfilling token ranges, comparing sampled keys and sibling counts, then shifting reads by tenant or key prefix. Storage engineering owns ring balance and repair throttles; application teams own merge functions and must sign off sibling semantics; SRE owns AZ placement and partition drills. Promote when p99 read and write latency remain under 50 ms at peak, error rate is below the agreed budget, repair lag is bounded, and no range exceeds its compaction-debt threshold. Abort the cutover if dual-write divergence grows for two consecutive checks, hot partitions exceed twice median node load, or merge failures appear in production-shaped data. Keeping the old store readable until anti-entropy and tombstone grace have both completed is slower, but it prevents a rollback from resurrecting deletes.</p>
+<p>Read-heavy growth is cheaper than write-heavy growth in one specific way: extra replicas can absorb reads, but every additional replica also receives writes, compaction, and repair. If the 70% read share rises to 90%, consider read replicas or client caching for catalogue keys; if writes become the majority, protect WAL fsync and compaction bandwidth before buying more read capacity.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html">DeCandia et al., Dynamo: Amazon's Highly Available Key-value Store</a></li>
+<li><a href="https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory">Apache Cassandra configuration reference</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/AP stance (20), capacity/quorum maths (20), hashing/vnodes/replication placement (20), conflicts/tombstones/repair (25), failure/partition behaviour (10), alternates judgement (5).</p>
 <p>Closing: "Consistent hashing with virtual nodes spreads ten billion keys across the fleet; each key lives on three AZ-separated replicas, writes ack at W=2 and reads at R=2 so acknowledged writes are visible, and sloppy quorum with hinted handoff keeps the store writable through node and AZ failures. Vector clocks expose concurrent versions as siblings for the application to merge — carts union, counters commute — while tombstones, read repair and Merkle anti-entropy converge replicas. It trades strict consistency for always-on writes, and I would only pay that trade where merge semantics exist."</p></article><nav class='pager'><a href='0029-design-a-distributed-cache-redis-like.html'>&larr; Design a Distributed Cache (Redis-like)</a><a class='next' href='0031-design-collaborative-document-editing-google-docs-like.html'>Design Collaborative Document Editing (Google Docs-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#recomputing-the-ring-at-3x-and-10x'>Recomputing the ring at 3x and 10x</a><a class='toc-3' href='#drill-partition-one-az-and-keep-accepting-cart-writes'>Drill: partition one AZ and keep accepting cart writes</a><a class='toc-3' href='#migration-plan-and-decision-gates'>Migration plan and decision gates</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

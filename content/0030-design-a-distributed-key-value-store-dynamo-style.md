@@ -126,6 +126,35 @@ Sources (verify current docs): Apache Cassandra configuration https://cassandra.
 
 **When to choose CP instead?** Money, inventory, uniqueness constraints — anywhere merge is impossible or regulated.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Recomputing the ring at 3x and 10x
+
+The baseline stores 10B keys of 1 KB: 10 TB logical, 30 TB at replication factor $N=3$, and about 45 TB after metadata, tombstones, and compaction headroom. Sixty nodes carry roughly 0.75 TB and 33k ops/s each against a 2M ops/s peak. Triple both keys and traffic and the same headroom policy implies 30B keys, about 135 TB physical, 6M ops/s, and roughly 180 nodes. At ten times, it is 100B keys, about 450 TB physical, 20M ops/s, and around 600 nodes. Storage arithmetic stays linear; operations do not. Gossip membership, token-range repair, Merkle-tree comparison, and compaction scheduling all become fleet-management problems, and a rolling upgrade touches 600 nodes rather than 60.
+
+A useful check separates capacity from quorum amplification. With $R=W=2$, each client operation contacts at least two replicas, so replica-side work is approximately
+
+$$
+\text{replica ops/s} \approx (R \text{ or } W) \times \text{client ops/s} = 2 \times 20\text{M} = 40\text{M/s at 10x,}
+$$
+
+before read repair, hinted handoff, and anti-entropy. If traffic triples while data stays fixed, adding nodes still helps throughput but leaves each node with less data; if data triples while traffic stays fixed, cheaper high-capacity nodes may win, yet repair time per failed node rises. The first break at 3x is likely compaction debt on write-heavy ranges: pending compaction bytes grow, read amplification rises, and p99 leaves the 50 ms target even though average ops/s looks safe. At 10x, sibling creation during partitions and tombstone accumulation become correctness-adjacent costs, because application merge queues and grace-period storage grow with concurrent-write rate, not merely key count.
+
+### Drill: partition one AZ and keep accepting cart writes
+
+Isolate one AZ for 30 minutes while writing the same cart keys from both sides, then heal the partition. Measure write availability, p99 latency, sibling rate per 1,000 reads, hinted-handoff backlog and oldest hint age, read-repair rate, tombstone count, and time for Merkle anti-entropy to report convergence. The expected behaviour is uncomfortable but designed: both sides accept writes, some reads return siblings, and cart merge unions items rather than picking a silent winner. Degrade by raising $W$ only for payment-adjacent keyspaces, shedding analytics scans, throttling repair so foreground quorum traffic keeps its latency budget, and pausing tombstone purge until every replica has acknowledged the delete. Rollback is not restoring one side over the other; it is stopping the faulty client or coordinator version, then letting repair converge. The drill fails if acknowledged writes disappear, deleted keys resurrect, sibling rate keeps rising after heal, or repair traffic pushes p99 beyond 50 ms for more than ten minutes.
+
+### Migration plan and decision gates
+
+Move a keyspace by creating the new ring or table, dual-writing from the client library, backfilling token ranges, comparing sampled keys and sibling counts, then shifting reads by tenant or key prefix. Storage engineering owns ring balance and repair throttles; application teams own merge functions and must sign off sibling semantics; SRE owns AZ placement and partition drills. Promote when p99 read and write latency remain under 50 ms at peak, error rate is below the agreed budget, repair lag is bounded, and no range exceeds its compaction-debt threshold. Abort the cutover if dual-write divergence grows for two consecutive checks, hot partitions exceed twice median node load, or merge failures appear in production-shaped data. Keeping the old store readable until anti-entropy and tombstone grace have both completed is slower, but it prevents a rollback from resurrecting deletes.
+
+Read-heavy growth is cheaper than write-heavy growth in one specific way: extra replicas can absorb reads, but every additional replica also receives writes, compaction, and repair. If the 70% read share rises to 90%, consider read replicas or client caching for catalogue keys; if writes become the majority, protect WAL fsync and compaction bandwidth before buying more read capacity.
+
+### Sources
+
+- [DeCandia et al., Dynamo: Amazon's Highly Available Key-value Store](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html)
+- [Apache Cassandra configuration reference](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory)
+
 ## Rubric and closing
 
 Rubric: requirements/AP stance (20), capacity/quorum maths (20), hashing/vnodes/replication placement (20), conflicts/tombstones/repair (25), failure/partition behaviour (10), alternates judgement (5).

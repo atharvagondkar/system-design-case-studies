@@ -4,6 +4,9 @@
 <title>Design LLM Inference Serving on a GPU Fleet (vLLM) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-llm-inference-serving-on-a-gpu-fleet-vllm">Design LLM Inference Serving on a GPU Fleet (vLLM)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design LLM Inference Serving on a GPU Fleet (vLLM)</span></nav><div class='page-meta'>AI System Design · 1,897 words · ~9 min read</div><article><h1 id="design-llm-inference-serving-on-a-gpu-fleet-vllm">Design LLM Inference Serving on a GPU Fleet (vLLM)</h1>
 <blockquote>Hypothetical teaching numbers for case 53; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design serving for a 70B open-weight model on a GPU fleet using vLLM-class continuous batching: maximise throughput at a latency SLO, handle long contexts, rolling model updates, node failures. Objective: p95 TTFT under 700 ms, inter-token latency under 60 ms at target concurrency, GPU utilisation above 60% during peak. Constraints: H100-class GPUs, 80 GB HBM each; requests vary 500-32k context; streaming responses; some requests are batch jobs sharing the fleet.</p>
@@ -153,11 +156,32 @@ nodes(node_id, gpu_type, pool, model_version, state, last_heartbeat)
 request_log(request_id, tenant, in_tokens, out_tokens, ttft_ms, itl_ms, replica, ts)</code></pre>
 <p>PagedAttention block tables live in GPU/host memory per replica; durable state is only deployment and request logs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Gateway: admission control (KV estimate, tenant quotas) -&gt; 429s
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">Gateway: admission control (KV estimate, tenant</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">quotas)</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">429s</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">Load balancer routes by queue depth / KV occupancy / prefix affinity</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Replica (TP=2): vLLM continuous batching, paged KV, prefix cache</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">chunked prefill interleaved with decode (protect inter-token lat.)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Batch traffic fills spare KV/compute only; preempted by interactive</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Gateway: admission control (KV estimate, tenant quotas) -&gt; 429s
 Load balancer routes by queue depth / KV occupancy / prefix affinity
 Replica (TP=2): vLLM continuous batching, paged KV, prefix cache
   chunked prefill interleaved with decode (protect inter-token lat.)
-Batch traffic fills spare KV/compute only; preempted by interactive</code></pre>
+Batch traffic fills spare KV/compute only; preempted by interactive</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Load balancer routes by replica load signals (queue depth, KV occupancy, prefix-cache affinity for shared system prompts) rather than round-robin. Each replica runs vLLM with continuous batching: scheduler admits requests when KV blocks available, decodes all running sequences per step, preempts lowest-priority sequences (recompute or swap) under memory pressure. Chunked prefill interleaves long prompt processing with decode steps so a 32k-context arrival does not stall 64 streaming users. Prefix caching reuses KV for shared prefixes; cache-aware routing sends same-tenant/system-prompt requests to replicas holding that prefix.</p>
 <p>Admission control at gateway: estimate KV need from prompt length plus max_tokens cap, reject/queue beyond fleet headroom with 429 and retry-after; per-tenant concurrency and token quotas. Batch traffic admitted only into spare KV/compute, preemptible by interactive. Speculative decoding optional per pool after measuring acceptance and ITL impact. Quantisation FP8 default after eval; FP16 pool for quality-sensitive tenants if evals demand.</p>
@@ -191,12 +215,26 @@ Batch traffic fills spare KV/compute only; preempted by interactive</code></pre>
 <p><strong>Prefix cache hit rate near zero.</strong> System prompts differ per request (timestamps, user data early in prompt); restructure prompt so stable prefix comes first, route by prefix hash.</p>
 <p><strong>New model version uses 20% more KV.</strong> Recompute concurrency per replica, adjust admission and replica count before rollout; canary with KV occupancy alarms.</p>
 <p><strong>GPU supply halved for a month.</strong> Protect interactive SLO: shed batch, route easy traffic to smaller model, tighten max_tokens/context quotas, burst to managed API.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-linear-gpu-maths-non-linear-operational-pain">Sensitivity: linear GPU maths, non-linear operational pain</h3>
+<p>Tripling peak starts to 3,600/s at 400 output tokens each demands 1.44M output tokens/s; at the assumed 2,560 tok/s per TP=2 replica that is about 564 replicas, or 1,128 GPUs, with prefill load rising to 5.4M input tokens/s. At \(10\times\) — 12,000 starts/s — the requirement is 4.8M output tokens/s, roughly 1,880 replicas and 3,760 GPUs, and 18M input tokens/s of prefill:</p>
+<div class="math-display">\[\text{replicas} = \frac{\text{starts/s} \times \text{output tokens}}{\text{per-replica tok/s at SLO}} = \frac{12{,}000 \times 400}{2{,}560} \approx 1{,}880.\]</div>
+<p>The formula is linear; everything around it is not. GPU supply, power and rack networking become the first constraint — 3,760 H100-class GPUs is a datacentre programme with procurement lead times, so capacity planning replaces autoscaling as the control loop, and warm headroom of even 10% is 376 idle GPUs. Second, KV pressure depends on context mix, not starts: if p95 context drifts from 8k toward 16k as agent workloads arrive, per-request KV roughly doubles from the 623 MB average, concurrency per replica halves, and replica count doubles again without traffic changing. Third, failure rate scales with fleet size: at 1,880 replicas, node failures are a daily background event, so drain, quarantine and stream-resume paths must be fully automatic rather than operator-assisted. Fourth, the load balancer's view of queue depth and KV occupancy across thousands of replicas goes stale faster than it can be polled, pushing routing toward hierarchical or gossip-based load signals. Batch backfill also shrinks as a fraction: at \(10\times\) interactive load, spare KV is scarcer relative to batch demand, and preemption storms become likelier unless batch admission is capped by absolute KV share.</p>
+<h3 id="failure-drill-a-replica-pool-starts-preempting-under-long-context-surge">Failure drill: a replica pool starts preempting under long-context surge</h3>
+<p>Monthly in staging, and once per quarter as a controlled production game day on one pool, inject a surge of 32k-context requests at three times the normal long-context share while interactive traffic runs at peak shape. Detection: KV occupancy per replica, preemption rate, TTFT and inter-token latency p95 by pool, queue depth, and prefix-cache hit rate. Thresholds: inter-token p95 above 60 ms for five minutes, preemptions above 1% of running sequences per minute, or TTFT p95 above 700 ms each page the serving on-call. Response: admission control tightens for long-context requests first (429 with retry-after), batch traffic is shed entirely, long-context arrivals are steered to the dedicated pool, and if latency still breaches, max_tokens and context quotas tighten per tenant. Rollback in this context is config: scheduler parameters, chunked-prefill budget and admission thresholds revert to the last known-good set; a bad model version rolls back by traffic-weight shift to the previous replica set. Pass criteria: interactive SLOs recover within 10 minutes, no interactive request is preempted more than once, shed batch jobs resume without data loss, and the post-drill report quantifies how much long-context headroom the pool actually had.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (serving team): single-pool TP=2 FP8 deployment behind admission control, shadow traffic from the incumbent path, SLO dashboards on TTFT, inter-token latency, KV occupancy and preemptions. Phase 1 (capacity owner plus product owners): interactive/batch pool split, per-tenant quotas, prefix-aware routing. Phase 2 (model release owner): weekly model rollout by replica replacement with canary weights and automatic rollback on SLO or eval regression. Phase 3 (platform team): long-context pool, speculative decoding where acceptance rates justify it, multi-region capacity with procurement-led planning. Named owners: serving on-call, capacity/procurement owner, model release owner, tenant-quota owner for abuse and fairness. Success gates: p95 TTFT under 700 ms and inter-token p95 under 60 ms at forecast peak, GPU utilisation above 60% at peak without SLO breach, preemption rate below 0.1% of sequences, and cost per million output tokens within 10% of plan. Abort criteria: SLO breach sustained 30 minutes during a rollout step, KV-exhaustion errors reaching interactive tenants, or a model version failing eval gates — each halts traffic shift and returns weight to the previous version.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.06180">Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/">vLLM documentation</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>KV/throughput maths 30; scheduler/admission design 25; routing and prefix cache 15; rollout/failure handling 15; quantisation/parallelism choices 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"FP8 70B replicas with tensor parallelism across two GPUs, continuous batching with paged KV cache, chunked prefill so long prompts do not stall streaming users, and admission control based on KV headroom. Routing follows queue depth, KV occupancy, and prefix-cache affinity; batch traffic backfills spare capacity and preempts first. Capacity comes from required output tokens per second divided by measured per-replica throughput at SLO — at a hypothetical 480k tokens a second, that arithmetic, plus warm headroom for minute-scale replica starts, is the fleet plan."</p></article><nav class='pager'><a href='0052-design-llm-observability-and-telemetry-platform.html'>&larr; Design LLM Observability and Telemetry Platform</a><a class='next' href='0054-design-a-real-time-voice-agent-phone-support.html'>Design a Real-Time Voice Agent (Phone Support) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-linear-gpu-maths-non-linear-operational-pain'>Sensitivity: linear GPU maths, non-linear operational pain</a><a class='toc-3' href='#failure-drill-a-replica-pool-starts-preempting-under-long-context-surge'>Failure drill: a replica pool starts preempting under long-context surge</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

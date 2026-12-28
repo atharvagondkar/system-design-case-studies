@@ -97,6 +97,31 @@ AWS: ALB + ECS/EKS gateway, Bedrock as one provider, ElastiCache for limits/cach
 
 **How is budget enforcement fair during incidents?** Incident mode raises caps for on-call use cases with post-hoc review; non-prod sheds first.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: provider quotas and fallback volume break before the gateway does
+
+Hold the request shape fixed — 1.8k input and 450 output tokens, blended \$4.10/M tokens before optimisation, 12% semantic-cache hit rate, 0.4% of requests needing fallback. Baseline is 38M requests/day, 1,900 req/s peak, 85B tokens/day and \$348k/day unoptimised, about \$226k/day after routing and caching. At $3\times$: 114M requests/day, 5,700 req/s peak, 255B tokens/day, roughly \$1.04M/day before optimisation and \$678k/day after. At $10\times$: 380M requests/day, 19,000 req/s peak, 850B tokens/day, about \$3.48M/day falling to \$2.26M/day. Gateway infrastructure, roughly \$9k/day at baseline provisioning, scales sub-linearly because the gateway is stateless; even a naive linear extrapolation to \$90k/day at $10\times$ stays small against token spend. The saving from routing 35% of simple tasks to a model at one-sixth price likewise scales, from about \$88k/day toward \$880k/day, which is exactly why quality floors matter more, not less, at scale: a routing error that silently degrades a task family now affects ten times as many users before the 0.5% shadow-scoring sample catches it, unless that sample is stratified per use case rather than global.
+
+The binding constraints are external. Provider rate limits and committed-throughput quotas are negotiated per account and region; a gateway happily offering 19,000 req/s into providers provisioned for 1,900 will manufacture throttling, and fallback arithmetic turns hostile:
+
+$$\text{fallback/day}=\text{requests/day}\times0.004$$
+
+That is about 152k fallbacks/day at baseline, 456k at $3\times$ and 1.52M at $10\times$ — and during a genuine provider outage the fallback share is not 0.4% but whatever fraction of traffic that provider carried, arriving all at once at the surviving providers. Retry budgets, circuit breakers and low-priority batch shedding therefore have to be sized for correlated failure, not average error rates. Internally, the hot spots are the sharded rate-limit counters and semantic cache: cache lookup must stay inside the 25 ms added-p95 budget while the cache itself grows with prompt diversity across 60 teams becoming, plausibly, several hundred. Metering also stops being trivial: 380M usage records/day must land within 60 seconds for budget enforcement to mean anything, so metering lag, not request latency, becomes the governance risk.
+
+### Failure drill: the cheapest provider throttles at month-end peak
+
+Scenario: at month-end, several teams burn remaining budget on batch jobs just as the low-cost provider begins returning 429s; the router, scoring on price, keeps sending it traffic, retries multiply load, and fallback begins flooding the frontier provider, whose latency climbs for interactive traffic. Detection: per-provider 429/5xx rate and circuit-breaker state, router decision distribution versus its trailing baseline, added gateway p95 latency against the 25 ms budget, cache hit rate, and cost-per-successful-task by team in near-real time. Thresholds for the drill: provider error rate above 2% for three minutes opens the breaker; fallback share above 5% of traffic pages the gateway on-call; interactive p95 degradation above 20% triggers batch shedding. Degradation path is explicit priority inversion — non-prod and batch traffic is shed with clear 429 semantics and retry-after guidance, interactive and restricted-data traffic keeps its policy-compliant routes, and budget hard caps stay enforced so the incident does not become a spend incident. Rollback of a bad routing-config change is a config-version revert, rehearsed separately. Pass criteria: breaker opens without human intervention, no request is rerouted across a data-policy boundary during fallback, interactive success rate stays at or above 99% of its pre-incident level, and metering reconciles token counts with provider invoices for the incident window.
+
+### Operating plan: onboard by spend, govern by successful task
+
+The gateway platform lead owns routing, adapters and circuit breakers; the FinOps owner owns budgets, alerts at 50/80/100% and provider quota negotiations; each team owner owns their quality floor and eval suite; the security/privacy owner owns data-class policy encoding and prompt-logging rules. Onboard teams in descending spend order, first in observe mode (metering and policy checks, no rerouting), then with cost routing and semantic cache enabled per use case only after its eval suite defines a quality floor. Gates to expand routing: shadow-scored routing regret within tolerance, quality-floor breaches at zero for two consecutive weeks, cache serving never crossing policy scope in audit samples, added p95 latency under 25 ms, and fallback game-day success at least 99% of affected requests. Abort or reverse routing for a use case if its task-success metric drops beyond the agreed band, if budget enforcement lags metering by more than the agreed window, or if a provider deprecation leaves a task family without an evaluated successor. Weekly review ranks teams by cost per successful task, and quota headroom per provider is a standing agenda item once utilisation passes 70% of any committed limit.
+
+### Sources
+
+- [OpenTelemetry documentation](https://opentelemetry.io/docs/)
+- [Microsoft Azure documentation, Azure API Management key concepts](https://learn.microsoft.com/en-us/azure/api-management/api-management-key-concepts)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

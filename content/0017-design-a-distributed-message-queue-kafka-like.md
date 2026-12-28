@@ -114,6 +114,38 @@ Add brokers, reassign partitions (throttled replication to avoid saturating netw
 
 **Consumer poison message?** Skip after N failures to DLQ topic with original headers; partition must not stall forever on one record.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Throughput is a disk and network budget
+
+At $10$ million messages/s of $1$ KB, ingress is $10$ GB/s, replication factor three makes $30$ GB/s of writes, seven days is about $6$ PB logical and $18$ PB replicated before compression, and five consumer groups can pull $50$ GB/s. Roughly $60$ brokers cover ingest at $500$ MB/s each; about $150$ are provisioned for egress, rebuilds and failure. Triple ingest to $30$ million messages/s and those become $30$ GB/s in, $90$ GB/s replicated, $18$ PB logical retention, $54$ PB replicated, and perhaps $150$ GB/s of consumer egress. Broker count for ingest alone rises toward $180$, with a realistic fleet near $450$. Compression at $3$–$5\times$ rescues storage and network only if producers actually batch; small unbatched records from chatty clients quietly remove that assumption.
+
+At $10\times$:
+
+$$
+100\mathrm{M\ msg/s}\times1\ \mathrm{KB}=100\ \mathrm{GB/s},\qquad
+100\times3=300\ \mathrm{GB/s\ replicated\ writes}
+$$
+
+Seven-day retention reaches about $60$ PB logical and $180$ PB replicated before compression, while consumer fan-out could demand $500$ GB/s. Around $600$ brokers would be needed for ingest arithmetic and perhaps $1{,}500$ provisioned. What breaks first is not a single broker's NVMe; it is partition leadership balance, controller metadata for hundreds of thousands of partitions, and rebuild traffic after failures. A dead broker's partitions must re-replicate while live traffic continues, so headroom is a durability feature. Tiered storage changes the retention bill, moving sealed segments to object storage, but the hot tail, page cache and leader network still size the fleet. Hot keys remain immune to cluster size: one partition has one leader, however many brokers watch.
+
+### Drill: an availability zone disappears during peak produce
+
+Remove one AZ carrying a third of partition leaders while producers use `acks=all` and `min.insync.replicas=2`. Detection is immediate and specific: under-replicated partitions spike, ISR shrink events surge, produce p99 crosses $50$ ms, and consumer high watermarks stall on partitions electing new leaders. The streaming SRE confirms elections choose only in-sync replicas, refuses unclean leader election as a shortcut, and throttles partition reassignment so rebuild traffic does not strangle surviving leaders. Producers with insufficient ISR receive explicit errors and back off with jitter rather than retrying in lockstep. Consumers keep reading committed data up to the high watermark; lag alerts fire on growth rate, not merely absolute lag. Recovery is declared when under-replicated partitions return to zero, ISR sizes are restored, and an offset audit shows no acknowledged message missing. Only then are reassignment throttles relaxed.
+
+### Rolling out tiered storage without losing replay
+
+Streaming platform owns broker and tiering configuration; topic owners classify retention and replay needs; SRE owns rebuild throttles; data governance approves object-storage residency. Begin with a high-volume, low-criticality topic, tiering sealed segments while keeping the hot window on broker disks. Verify consumer replay from old offsets, segment deletion after retention, and restore behaviour when object storage is slow. Success requires produce p99 still under $50$ ms, replay throughput meeting incident-recovery needs, broker disk headroom above $30\%$, and cost per retained terabyte falling as modelled. Abort if remote reads stall consumer groups during a replay drill, if compaction topics behave unexpectedly across tiers, or if deletion lags create compliance risk. Expansion proceeds topic class by topic class; a flag day across $200{,}000$ partitions is how a storage saving becomes an outage.
+
+### Consumer lag is a business signal
+
+Lag in messages is an engineering number; lag in time is the one product teams understand. A group $10$ million messages behind on a topic producing $1$ million/s is ten seconds stale, while the same count on a slow topic may mean hours. Report both, with the age of the oldest unprocessed message and the catch-up rate at current consumer throughput. That framing prevents two opposite errors: paging for harmless backlog on an analytics topic, and calmly watching a fraud-detection consumer drift minutes behind payments.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Confluent documentation, replication and in-sync replicas](https://docs.confluent.io/kafka/design/replication.html)
+
 ## Rubric and closing
 
 Rubric: requirements/ordering scope (15), capacity incl. replication/retention maths (25), log/segment/zero-copy design (20), ISR durability semantics (20), consumer groups/offsets (10), failure/scaling (10).

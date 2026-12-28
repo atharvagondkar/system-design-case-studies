@@ -4,6 +4,9 @@
 <title>Design Web Search: Crawler + Index + Ranking · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-web-search-crawler-index-ranking">Design Web Search: Crawler + Index + Ranking</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Web Search: Crawler + Index + Ranking</span></nav><div class='page-meta'>Core System Design · 1,705 words · ~9 min read</div><article><h1 id="design-web-search-crawler-index-ranking">Design Web Search: Crawler + Index + Ranking</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Crawl the public web, build an inverted index, answer queries with ranked results (title, snippet, URL) in &lt; 500 ms, fresh enough that news pages appear in minutes and ordinary pages in days. Handle spam/SEO manipulation, duplicate content, language/region relevance, safe search. Out of scope: ads auction, AI answer generation (mention retrieval reuse), verticals (images/video as separate indexes).</p>
@@ -141,7 +144,60 @@ Query: parse/understand -&gt; cache -&gt; fan out to index tiers/shards
   -&gt; retrieve candidates -&gt; rank (BM25 + authority + freshness + personalisation)
   -&gt; snippet generation -&gt; results page</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Seeds/sitemaps] -&gt; [Crawl frontier: priority + per-host politeness]
+<figure class="diagram"><svg viewBox="0 0 860 656" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Seeds/sitemaps]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Crawl frontier: priority + per-host politeness]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">robots.txt (RFC 9309)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Fetchers]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Parse, canonicalise, SimHash dedupe]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">outlinks</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">frontier</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="374" text-anchor="middle">[Document store]</text>
+<line class="dg-arrow" x1="258" y1="370" x2="306" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Delta index segments</text>
+<line class="dg-arrow" x1="554" y1="370" x2="602" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="374" text-anchor="middle">merges]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">[Offline: link authority, spam scores]</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="542" text-anchor="middle">[Query]</text>
+<line class="dg-arrow" x1="258" y1="538" x2="306" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">[Understand + head-query cache]</text>
+<line class="dg-arrow" x1="554" y1="538" x2="602" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="542" text-anchor="middle">[Tiered index shards]</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="626" text-anchor="middle">[BM25/block-max WAND top ~1k]</text>
+<line class="dg-arrow" x1="258" y1="622" x2="306" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="602" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">[LTR re-rank]</text>
+<line class="dg-arrow" x1="554" y1="622" x2="602" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="602" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="626" text-anchor="middle">[Snippets]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Seeds/sitemaps] -&gt; [Crawl frontier: priority + per-host politeness]
                           | robots.txt (RFC 9309)
                           v
                     [Fetchers] -&gt; [Parse, canonicalise, SimHash dedupe]
@@ -150,7 +206,7 @@ Query: parse/understand -&gt; cache -&gt; fan out to index tiers/shards
                     [Document store] -&gt; [Delta index segments -&gt; merges]
 [Offline: link authority, spam scores] ------^
 [Query] -&gt; [Understand + head-query cache] -&gt; [Tiered index shards]
-        -&gt; [BM25/block-max WAND top ~1k] -&gt; [LTR re-rank] -&gt; [Snippets]</code></pre>
+        -&gt; [BM25/block-max WAND top ~1k] -&gt; [LTR re-rank] -&gt; [Snippets]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Crawler.</strong> Frontier scheduling balances importance (authority, traffic), freshness (change rate estimate per URL/host), and politeness (per-host rate, robots.txt, crawl-delay). Fetchers handle redirects, canonicalisation (URL normalisation, parameter stripping), near-duplicate detection (shingling/SimHash) so index is not flooded with copies. Trap avoidance: infinite URL spaces (calendars, faceted navigation), spider traps, huge files, slow hosts with timeouts. JavaScript rendering for important pages is expensive (headless browser ~seconds/page) — selective rendering queue by importance.</p>
 <p><strong>Indexing.</strong> Tokenisation per language (stemming, stopwords, CJK segmentation), fields (title, headings, body, anchor text) with separate posting statistics. Segments: small delta segments from fresh crawl, merged into larger tiers; deletions/tombstones for removed pages, legal removals fast-pathed. Compression: delta-encoded doc ids, variable-byte, block skipping (skip lists / block-max WAND) so ranking can skip posting blocks that cannot beat current top-k threshold.</p>
@@ -190,11 +246,26 @@ Query: parse/understand -&gt; cache -&gt; fan out to index tiers/shards
 <p><strong>Multilingual ranking?</strong> Language detection per doc/query, per-language tokenisation and indexes or language field filtering, cross-language only when intent suggests.</p>
 <p><strong>AI answers over index?</strong> Retrieval layer supplies cited passages; ranking quality and freshness directly bound answer quality; generation is downstream.</p>
 <p><strong>Measure ranking quality?</strong> Human rater sets, interleaving, A/B with guardrails; offline NDCG on judged queries plus online success metrics.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-fan-out-is-the-budget">Sensitivity: fan-out is the budget</h3>
+<p>Baseline: \(10\)B pages, \(100\,\mathrm{TB}\) extracted text, a \(20\)–\(50\,\mathrm{TB}\) compressed index, about \(20\)k fetches/s at \(1\,\mathrm{GB/s}\), and \(50\)k queries/s at peak. Tripling gives \(30\)B pages, \(300\,\mathrm{TB}\) text, \(60\)–\(150\,\mathrm{TB}\) index, \(60\)k fetches/s and \(150\)k queries/s. Tenfold growth reaches \(100\)B pages, \(1\,\mathrm{PB}\) text, \(200\)–\(500\,\mathrm{TB}\) index, \(200\)k fetches/s at roughly \(10\,\mathrm{GB/s}\), and \(500\)k queries/s. The serving term is the dangerous one because document-partitioned search multiplies queries by shards:</p>
+<div class="math-display">\[\text{shard-queries/s}=Q\times S,\qquad 50\mathrm{k}\times1{,}000=50\mathrm{M/s\ at\ baseline}\]</div>
+<p>If shard count triples with the corpus while queries also triple, naive fan-out rises ninefold to \(450\)M shard-queries/s; at \(10\times\) both ways it is a hundredfold, \(5\)B/s, before ranking. That is why head-query caching, importance-tiered indexes, block-max WAND pruning and deadline-aware partial results are economic necessities rather than optimisations. Crawling breaks differently: politeness caps per host mean fetch parallelism needs host diversity, and JavaScript rendering at seconds per page cannot scale to the long tail. Storage can be bought; shard fan-out, crawl politeness and spam defence cannot.</p>
+<h3 id="drill-spam-wave-meets-a-shard-loss">Drill: spam wave meets a shard loss</h3>
+<p>Simulate a coordinated link-farm and cloaking campaign targeting finance queries during the loss of one index replica set. Detection uses quality signals, not only uptime: judged-query NDCG dropping more than \(0.01\), zero-result rate up \(20\%\) relative, p99 latency breaching \(500\,\mathrm{ms}\) from shard tail, spam-classifier score distribution shifting on newly crawled hosts, and crawl error or robots-violation alarms per host. Search-quality on-call pushes demotion lists and classifier updates to ranking without waiting for reindex, freezes authority recomputation from the contaminated link graph, and serves partial results by deadline rather than timing out whole queries. Crawl operations backs off abusive or overloaded hosts and quarantines trap URL spaces. Rollback restores the prior ranking model and authority snapshot if NDCG does not recover within an hour; abort any freshness boost for the affected query class until cloaked pages are tombstoned and caches purged.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Ship ranking or index-tier changes behind interleaving and judged evaluation first, then a small query slice with language and region stratification. Search quality owns NDCG and rater guidelines, crawling owns frontier politeness and rendering budget, index infrastructure owns segment merges and shard replicas, and trust and safety owns spam and legal-removal fast paths. Success means NDCG non-inferior within \(0.002\), p95 latency under \(500\,\mathrm{ms}\), news freshness in minutes for priority sources, and cost per thousand queries flat. Abort if navigational queries regress, if a language segment loses more than the agreed NDCG margin, or if removal requests stop propagating to caches within the promised window.</p>
+<p>Rendering budget is where crawl economics become editorial choices. If headless rendering costs a few seconds of CPU per page, rendering even \(1\%\) of a \(20\)k pages/s crawl means hundreds of concurrent browsers; that budget should follow measured JavaScript dependence and page importance, not site-owner requests. Language coverage multiplies index work quietly: tokenisation, stemming and spelling models per language, plus language identification errors that file a page under the wrong segment, show up as quality regressions no infrastructure metric will catch. Snippet generation is a serving cost with a trust dimension — extracting query-biased passages from stored text is CPU per result, and a snippet that misrepresents the page, especially for health or finance queries, is a quality incident. Legal removals and site-owner opt-outs must propagate faster than the normal merge cycle, which means tombstones checked at serving time and cache purges keyed by URL, not merely deletion from the next segment build. Freshness spending should follow measured query demand rather than crawlable supply: recrawling pages nobody searches for is budget taken directly from the news, commerce and reference pages users actually judge the engine by.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/info/rfc9309">RFC 9309: Robots Exclusion Protocol</a></li>
+<li><a href="https://lucene.apache.org/core/9_9_2/core/org/apache/lucene/search/similarities/BM25Similarity.html">Apache Lucene BM25Similarity</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/scale honesty (15), crawl/index/query capacity maths (25), crawler politeness/dedupe (15), index segments/compression/pruning (20), ranking/spam/freshness (20), serving failure economics (5).</p>
 <p>Closing: "A polite, priority-driven crawler feeds delta index segments; documents are deduped, canonicalised and scored for authority and spam offline. Queries fan out to a tiered, document-partitioned index with block-max pruning, BM25 retrieval, and a learning-to-rank re-ranker blending relevance, authority and freshness. Head queries cache, deadlines bound shard tail latency, and legal removals fast-path past normal indexing. At ten billion pages this is buildable; at a hundred billion the serving fan-out maths, not the crawler, decides the budget."</p></article><nav class='pager'><a href='0024-design-ride-hailing-uber-like.html'>&larr; Design Ride-Hailing (Uber-like)</a><a class='next' href='0026-design-video-streaming-youtube-netflix-like-vod.html'>Design Video Streaming (YouTube / Netflix-like VOD) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-fan-out-is-the-budget'>Sensitivity: fan-out is the budget</a><a class='toc-3' href='#drill-spam-wave-meets-a-shard-loss'>Drill: spam wave meets a shard loss</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

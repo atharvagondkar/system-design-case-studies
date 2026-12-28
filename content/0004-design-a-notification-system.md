@@ -119,6 +119,35 @@ Queues are the shock absorber and the priority mechanism: separate topics per pr
 
 **Cost control?** SMS is the expensive channel: route by country cost, prefer push/WhatsApp where consented, cap marketing SMS, and report cost per delivered notification by campaign.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: provider ceilings arrive before queue ceilings
+
+The design carries $500$ million notifications/day, averaging about $5{,}800$/s, split into $350$ million push, $100$ million email, $30$ million SMS, and $20$ million in-app. At $3\times$, volume is $1.5$ billion/day or roughly $17{,}400$/s average; at $10\times$, $5$ billion/day or $58{,}000$/s average. A campaign that reaches $50$ million users in ten minutes already needs about $83{,}000$/s of ingestion and routing. The equivalent campaign becomes $250{,}000$/s at $3\times$ audience and $830{,}000$/s at $10\times$, although sensible campaign pacing should stretch send windows rather than demand that burst.
+
+Storage scales linearly and unpleasantly. Notification records at $1$ KB each consume $500$ GB/day now, $1.5$ TB/day at $3\times$, and $5$ TB/day at $10\times$; thirty hot days grow from $15$ TB to $45$ TB and $150$ TB. Provider quotas bite earlier. If a warmed email IP can send $100{,}000$ messages/hour, it handles $2.4$ million/day, so $100$ million daily emails need about $42$ such IPs before redundancy:
+
+$$
+N_{\text{IP}} = \frac{100{,}000{,}000}{100{,}000 \times 24} \approx 42, \qquad N_{\text{IP},10\times} \approx 417
+$$
+
+SMS averages $347$/s today, about $1{,}040$/s at $3\times$, and $3{,}470$/s at $10\times$, far beyond a single $100$–$1{,}000$ TPS aggregator route during peaks. Push token hygiene also becomes a capacity issue: with $300$ million devices, even a $1\%$ stale-token rate creates millions of doomed sends. What breaks first is therefore email reputation and SMS route capacity, then status-store write throughput; internal queues can be scaled, but external trust cannot be provisioned overnight.
+
+### Drill: OTPs age behind a marketing blast
+
+Start a $50$-million-user campaign, then throttle one SMS aggregator to half its contracted TPS while OTP traffic rises. The paging metric is queue age, not depth: transactional p95 handoff above five seconds, OTP queue age above $30$ seconds, provider $429$ responses above $2\%$ for five minutes, or delivery-receipt lag doubling all trigger action. The incident commander pauses marketing workers first, preserving push and email capacity for transactional traffic, then shifts SMS volume to a second route by country where sender IDs are already approved. OTPs older than their validity window are dropped rather than delivered late, and callers receive a clear expired status so users can request a fresh code. If push is healthy, eligible users receive an in-app or push fallback, but marketing consent rules still apply. Rollback of the campaign resumes at $10\%$ of its former rate only after OTP p95 stays below two seconds for twenty minutes and provider throttling disappears. The drill fails if dashboards show messages merely accepted by providers while users still wait.
+
+### Adding a WhatsApp-style channel safely
+
+The lifecycle PM owns use cases and frequency policy, a deliverability lead owns provider approval and template quality, the SRE lead owns queues and failover, Compliance owns consent evidence, and Support owns user-facing explanations. Launch begins with transactional templates for one country, explicit opt-in checks, and a small set of senders whose quality ratings can be monitored hourly. Volume rises from $1\%$ to $10\%$, $50\%$, and $100\%$ of eligible traffic only if delivery rate, block rate, opt-out rate, and cost per delivered message stay within agreed bands. Abort if blocks exceed the provider warning threshold, template rejections spike, or transactional latency regresses because the new channel steals worker capacity. Rollback is a router rule returning traffic to SMS or push; templates and consent records remain intact for a later retry. Marketing use waits until transactional quality has survived a full month-end peak.
+
+The operating budget should separate internal compute from provider spend per delivered message by channel and country. SMS and email reputation work can dwarf queue costs, so a campaign that looks cheap in worker utilisation may still be expensive once aggregator fees, dedicated IPs, and opt-out damage are included in the same report.
+
+### Sources
+
+- [Apple User Notifications](https://developer.apple.com/documentation/usernotifications)
+- [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging)
+
 ## Rubric and closing
 
 Rubric: requirements incl. priority separation (20), capacity and provider-limit maths (15), queue/router architecture (20), retries/dedupe/expiry semantics (20), preferences/caps/compliance (15), failure and deliverability handling (10).

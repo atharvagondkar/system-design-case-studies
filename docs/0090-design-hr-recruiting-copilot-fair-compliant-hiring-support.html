@@ -4,6 +4,9 @@
 <title>Design HR Recruiting Copilot (Fair, Compliant Hiring Support) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-hr-recruiting-copilot-fair-compliant-hiring-support">Design HR Recruiting Copilot (Fair, Compliant Hiring Support)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design HR Recruiting Copilot (Fair, Compliant Hiring Support)</span></nav><div class='page-meta'>AI System Design · 1,768 words · ~9 min read</div><article><h1 id="design-hr-recruiting-copilot-fair-compliant-hiring-support">Design HR Recruiting Copilot (Fair, Compliant Hiring Support)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An HR recruiting copilot supports sourcing, screening, structured interviews and scheduling — under employment-law, bias-audit and candidate-trust constraints. It must help recruiters without making or laundering discriminatory decisions.</p>
@@ -135,12 +138,38 @@
 <tr><td>Scheduling</td><td>14k interviews/month</td><td>Coordinator time saved via automation</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Requisition -&gt; structured job-related criteria (manager sign-off)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Requisition</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">structured job-related criteria (manager sign-off)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Applications</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">copilot scores evidence vs criteria (quoted spans)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Sourcing: criteria-based pool search; outreach drafted, recruiter-sent</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Structured interviews: same core questions, rubrics, mapped notes</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Scheduling automation (availability, time zones, reminders)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Audit dashboard: stage pass rates by group, overrides, quality-of-hire</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Requisition -&gt; structured job-related criteria (manager sign-off)
 Applications -&gt; copilot scores evidence vs criteria (quoted spans)
 Sourcing: criteria-based pool search; outreach drafted, recruiter-sent
 Structured interviews: same core questions, rubrics, mapped notes
 Scheduling automation (availability, time zones, reminders)
-Audit dashboard: stage pass rates by group, overrides, quality-of-hire</code></pre>
+Audit dashboard: stage pass rates by group, overrides, quality-of-hire</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design HR Recruiting Copilot (Fair, Compliant Hiring Support)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -179,6 +208,20 @@ Audit dashboard: stage pass rates by group, overrides, quality-of-hire</code></p
 <p><strong>Candidate requests human review?</strong> Defined path with SLA, reviewer sees criteria evidence, outcome logged for audit.</p>
 <p><strong>Hiring manager wants culture-fit scoring?</strong> Redirect to structured job-related criteria and values behaviours with rubrics; unstructured fit is where bias hides.</p>
 <p><strong>How is quality-of-hire measured?</strong> 6/12-month performance and retention correlation by source/stage, interpreted cautiously with small samples.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-recruiter-minutes-and-audit-slices-are-the-scarce-resource">Sensitivity: recruiter minutes and audit slices are the scarce resource</h3>
+<p>Baseline volume is 1,900 requisitions/year, 640k applications (9k/week at peak), 14k interviews/month, platform/inference about $27k/month, and recruiter review falling from 6 minutes to a 90-second copilot-assisted review — the stated 48k hours/year saved. The residual human load, not the saved load, is what scales:</p>
+<div class="math-display">\[H_{\mathrm{review}}(k)=\frac{640{,}000k\times1.5\ \mathrm{min}}{60}=16{,}000k\ \mathrm{hours/year},\qquad P(k)\approx \$27\mathrm{k}\times k\ \mathrm{/month}\]</div>
+<p>At \(3\times\): 5,700 requisitions, 1.92M applications, 27k applications/week at peak, 42k interviews/month, about $81k/month platform cost, and 48k hours/year of residual 90-second reviews. At $10\times$: 19,000 requisitions, 6.4M applications, 90k/week peak, 140k interviews/month, about $270k/month, and 160k review hours/year — roughly 80 full-time recruiters doing first-pass review alone, before sourcing, interviews or candidate care. Inference is never the bottleneck; parsing queues scale horizontally. What breaks first at \(3\times\) is scheduling exception handling and hiring-manager calibration: 42k interviews/month means timezone, panel-availability and rescheduling edge cases grow faster than the happy path automation removes. At \(10\times\) the binding constraint is fairness assurance per slice. Adverse-impact monitoring needs adequate sample sizes per stage, per demographic group, per jurisdiction and per job family; slicing 6.4M applications that finely still leaves small cells for senior or niche roles, so statistical power — not compute — limits how quickly a biased feature can be detected and cleared. The $120k year-one audit/legal/validation budget likewise does not scale down per application: each new jurisdiction or job family re-triggers validation, so audit cost grows with surface area while platform cost grows with volume.</p>
+<h3 id="failure-drill-proxy-leakage-quietly-re-enters-screening">Failure drill: proxy leakage quietly re-enters screening</h3>
+<p>Scenario: a model or prompt update improves time-to-shortlist, but the evidence summaries begin rewarding uninterrupted career histories and prestigious-university phrasing; within one quarter the screening-stage pass rate for one demographic group falls to 0.72 of the highest group's rate, below the four-fifths screening threshold, while aggregate quality metrics look better than ever. Detection: stage pass-rate dashboards by group where lawful, computed weekly with statistical tests rather than raw ratios alone; override-rate divergence by recruiter; and quoted-span audits checking whether summaries cite job-related evidence or proxy-flavoured text. A breach sustained over two consecutive weekly computations, or any single computation with both a sub-0.8 impact ratio and statistical significance, triggers the drill path. Response: suspend the screening-summary feature for the affected job families (scheduling and structured-interview support continue), revert to the previous validated model/prompt version, and re-review applications screened during the exposure window with human-only review for those near the threshold. Candidate-facing remediation and regulator documentation follow the jurisdiction rules configured for each market; the independent bias audit is brought forward rather than waiting for the annual cycle. Pass criteria: feature suspended within one business day of confirmed breach, exposure window enumerated exactly from version logs, re-review completed with outcomes logged, and re-launch only after a validation study on historical/simulated funnels shows impact ratios back within screening bounds with adequate sample sizes.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (talent-acquisition product lead owns; employment counsel and the data-protection officer co-sign): structured criteria builder with hiring-manager sign-off, evidence-quoting summaries, jurisdiction rule configuration, candidate disclosure and human-review path; gate is a validation-study design approved before any live screening. Phase 2 (recruiting operations lead owns; independent auditor engaged where law requires): pilot requisitions in a limited set of job families and jurisdictions, adverse-impact monitoring per stage from day one, recruiter training on override duties so human review is an active control. Success metrics: time-to-shortlist down toward the 40% target, quality-of-hire correlation at 6/12 months tracked cautiously, candidate complaint and human-review request rates, and impact ratios within bounds. Phase 3 (TA leadership owns scale decisions per stage, not per product): expand only stages and jurisdictions that pass fairness and quality gates; any feature breaching screening thresholds is suspended, not tuned quietly in production. Abort triggers: unexplained impact-ratio breach, candidate-review SLA misses, or a vendor/model change shipped without re-validation. Quarterly bias audits and an annual independent audit where required are standing operating costs, reported alongside cost per hire so cheap-and-biased can never present as efficiency.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nyc.gov/assets/dca/downloads/pdf/about/DCWP-AEDT-FAQ.pdf">NYC Department of Consumer and Worker Protection, Local Law 144 AEDT FAQ</a></li>
+<li><a href="https://www.ecfr.gov/current/title-29/subtitle-B/chapter-XIV/part-1607">eCFR, Uniform Guidelines on Employee Selection Procedures (29 CFR Part 1607)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +234,7 @@ Audit dashboard: stage pass rates by group, overrides, quality-of-hire</code></p
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Recruiting AI earns its place through structured criteria, quoted evidence, human decisions and continuous adverse-impact auditing. Time-to-shortlist gains count only while fairness and quality-of-hire hold.</p></article><nav class='pager'><a href='0089-design-a-retail-store-associate-copilot-edge-cloud.html'>&larr; Design a Retail Store Associate Copilot (Edge + Cloud)</a><a class='next' href='0091-design-a-secure-sandbox-for-agent-code-tool-execution.html'>Design a Secure Sandbox for Agent Code/Tool Execution &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-recruiter-minutes-and-audit-slices-are-the-scarce-resource'>Sensitivity: recruiter minutes and audit slices are the scarce resource</a><a class='toc-3' href='#failure-drill-proxy-leakage-quietly-re-enters-screening'>Failure drill: proxy leakage quietly re-enters screening</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

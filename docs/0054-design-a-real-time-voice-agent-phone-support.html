@@ -4,6 +4,9 @@
 <title>Design a Real-Time Voice Agent (Phone Support) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-real-time-voice-agent-phone-support">Design a Real-Time Voice Agent (Phone Support)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Real-Time Voice Agent (Phone Support)</span></nav><div class='page-meta'>AI System Design · 1,877 words · ~9 min read</div><article><h1 id="design-a-real-time-voice-agent-phone-support">Design a Real-Time Voice Agent (Phone Support)</h1>
 <blockquote>Hypothetical teaching numbers for case 54; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a phone voice agent for customer support: answers calls, understands speech, resolves common intents (order status, refunds, appointments), transfers to humans with context. Objective: response latency under 800 ms from end of user speech to start of agent speech, containment 50% of calls without human, CSAT not below human baseline for contained calls. Constraints: telephony audio is 8 kHz and noisy; users interrupt (barge-in); accents and code-switching are common; regulated disclosures must be spoken verbatim; calls are recorded with consent rules by region.</p>
@@ -152,11 +155,40 @@ consents(call_id, recording_consent, disclosure_version, ts)
 transfers(call_id, queue, reason, summary_ref, wait_ms)</code></pre>
 <p>Transcripts and recordings retained per region policy; PII (card numbers) redacted in transcript and never stored in audio analytics.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Caller -&gt; SIP/WebRTC media gateway -&gt; streaming ASR (partials)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Caller</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">SIP/WebRTC media gateway</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">streaming ASR (partials)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">VAD + semantic endpointing</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">dialogue manager (LLM + tools;</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">regulated steps = deterministic scripts)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">streaming TTS</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Barge-in: user speech stops TTS, becomes new turn with context</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Latency budget: 200+150+300+150 = 800ms to first agent audio</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Caller -&gt; SIP/WebRTC media gateway -&gt; streaming ASR (partials)
   VAD + semantic endpointing -&gt; dialogue manager (LLM + tools;
   regulated steps = deterministic scripts) -&gt; streaming TTS
 Barge-in: user speech stops TTS, becomes new turn with context
-Latency budget: 200+150+300+150 = 800ms to first agent audio</code></pre>
+Latency budget: 200+150+300+150 = 800ms to first agent audio</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Media gateway terminates SIP/WebRTC, streams audio to session service. Streaming ASR emits partials; voice activity detection plus semantic endpointing decides turn end (silence alone cuts off slow speakers). Dialogue manager is an LLM with structured tools and a state machine for regulated flows: identity verification, disclosures, and payment steps are deterministic scripts the LLM cannot improvise. LLM streams tokens to streaming TTS sentence-by-sentence; first audio starts while later sentences generate. Barge-in: user speech during agent audio stops TTS immediately, ASR captures interruption, dialogue treats it as new turn with context of what was already said.</p>
 <p>Tool calls execute with timeouts and spoken fillers ("let me check that") only when latency requires; results are summarised for speech (short sentences, numbers read naturally, no markdown). Authentication: caller ID plus knowledge/OTP step-up before account actions; refund/write caps with human approval beyond. Escalation triggers: low ASR confidence repeatedly, sentiment/frustration signals, out-of-scope intent, user asks for human — transfer includes summary, transcript, auth state, and intent so the customer does not repeat themselves.</p>
@@ -191,12 +223,26 @@ Latency budget: 200+150+300+150 = 800ms to first agent audio</code></pre>
 <p><strong>ASR fails on a regional accent slice.</strong> Slice WER monitoring finds it; add training/fine-tune data, language/accent model routing, and confirmation prompts for low-confidence entities like names/numbers.</p>
 <p><strong>User interrupts constantly.</strong> Barge-in must stop audio within ~100 ms and treat interruption as turn; check echo cancellation so agent does not interrupt itself.</p>
 <p><strong>Refund fraud via voice agent.</strong> Auth step-up, caps, velocity limits per account, anomaly detection on refund intents; voice is a channel, not a weaker policy.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-concurrency-carriers-and-humans-in-that-order">Sensitivity: concurrency, carriers and humans — in that order</h3>
+<p>Tripling volume means 300k calls/day and 1.2M call-minutes/day; if the peak factor holds, peak concurrency rises from 2,000 to about 6,000 simultaneous calls, ASR capacity from roughly 20 GPUs to 60 (with TTS of similar order), and media bandwidth from 128 Mbps to about 384 Mbps. At \(10\times\) it is 1M calls/day, 4M call-minutes, roughly 20,000 concurrent calls, about 200 ASR GPUs plus comparable TTS, and 1.28 Gbps of telephony media:</p>
+<div class="math-display">\[\text{concurrent calls} \approx \frac{\text{calls/day} \times \text{minutes/call}}{1{,}440} \times \text{peak factor} = \frac{10^6 \times 4}{1{,}440} \times 7 \approx 19{,}400.\]</div>
+<p>Cost scales linearly and stays favourable — at $0.15–0.40 per minute, $10\times$ volume costs roughly $0.6–1.6M/day in platform and telephony versus several times that for human handling — but three things break before compute does. First, carrier capacity: SIP trunk concurrency and calls-per-second limits are contracted, regional and slow to expand, and 20,000 concurrent calls across three languages means multiple carriers per region with failover tested, not assumed. Second, the human escalation queue: at 50% containment, \(10\times\) still sends about 500k calls/day to humans, so containment must improve with scale or the contact centre, not the agent, becomes the bottleneck — and pushing containment by trapping users destroys CSAT. Third, latency under load: the 800 ms budget (200 endpointing + 150 ASR + 300 LLM TTFT + 150 TTS) has no queueing allowance, so ASR/TTS/LLM capacity must be provisioned for peak concurrency with headroom, because a 200 ms queue at any stage is audible. Accent and language slices also multiply: each new region adds ASR word-error-rate slices that need their own monitoring and data.</p>
+<h3 id="failure-drill-asr-provider-degrades-mid-peak">Failure drill: ASR provider degrades mid-peak</h3>
+<p>Quarterly, during a simulated peak, throttle the primary ASR provider in staging — or shift a small production percentage to a degraded configuration — so partial transcripts arrive late and word-error rate climbs on one language slice. Detection: per-stage latency percentiles (endpointing, ASR final, LLM TTFT, TTS first chunk), ASR confidence distribution by language, barge-in success rate, containment and transfer rate by intent. Thresholds: end-of-speech to first-audio p95 above 800 ms for five minutes, ASR low-confidence turns above twice baseline, or transfer rate up 5 percentage points in an hour each trigger failover. Response: traffic shifts to the secondary ASR/TTS provider (a voice change is acceptable, silence is not), new calls in the affected language route to the healthy stack, and in-flight calls finish on their current provider unless latency makes conversation impossible, in which case they transfer to humans with summary and auth state. Rollback is the call-percentage flag returning traffic once the provider recovers and a canary slice proves latency and confidence are back to baseline. Pass criteria: failover completes within 10 minutes, no call drops without a transfer or callback offer, regulated disclosures remain verbatim throughout, and CSAT on failover calls stays within 2 points of baseline.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (voice platform team plus compliance owner): one region, one language, top five intents, read-only tools, human transfer always offered. Phase 1 (product owner): top-20 intents, limited writes with caps, containment and CSAT gates per intent before each intent expands. Phase 2 (contact-centre operations lead): second and third languages, accent-slice quality monitoring, callback overflow instead of busy tone. Phase 3 (platform team): multi-carrier redundancy per region, speech-to-speech segments only where evals prove disclosure control. Named owners: voice on-call, telephony/carrier owner, dialogue and prompts owner, compliance owner for disclosures and recording consent, contact-centre lead for escalation staffing. Success gates: p95 response latency under 800 ms, containment at or above 50% with CSAT not below the human baseline for contained calls, transfer-with-context success above 98%, and cost per contained call within plan. Abort criteria: CSAT dropping more than 3 points on any intent, disclosure or consent defects, or refund-write errors above zero tolerance — each rolls that intent back to human handling while the rest of the agent keeps running.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc3261">RFC 3261, SIP: Session Initiation Protocol</a></li>
+<li><a href="https://www.w3.org/TR/webrtc/">W3C WebRTC specification</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Latency pipeline budget 25; dialogue/state/tool design 25; escalation and CSAT/containment balance 20; capacity/cost maths 15; compliance/recording 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"A fully streaming cascade: media gateway, streaming ASR with semantic endpointing, LLM dialogue with deterministic scripts for identity and disclosures, sentence-streamed TTS, and barge-in that stops audio instantly. The 800 ms budget is allocated per stage — 200 endpointing, 150 ASR, 300 LLM first token, 150 TTS — because any batch stage breaks conversation. Containment is measured with CSAT and transfer quality, humans receive summary plus auth state, and at a hypothetical 2,000 concurrent calls the fleet is sized by concurrency and latency, not tokens."</p></article><nav class='pager'><a href='0053-design-llm-inference-serving-on-a-gpu-fleet-vllm.html'>&larr; Design LLM Inference Serving on a GPU Fleet (vLLM)</a><a class='next' href='0055-design-multimodal-document-ai-invoices-forms-contracts.html'>Design Multimodal Document AI (Invoices, Forms, Contracts) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-concurrency-carriers-and-humans-in-that-order'>Sensitivity: concurrency, carriers and humans — in that order</a><a class='toc-3' href='#failure-drill-asr-provider-degrades-mid-peak'>Failure drill: ASR provider degrades mid-peak</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

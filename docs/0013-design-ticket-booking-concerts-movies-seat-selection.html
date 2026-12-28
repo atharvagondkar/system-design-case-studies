@@ -4,6 +4,9 @@
 <title>Design Ticket Booking (Concerts / Movies, Seat Selection) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ticket-booking-concerts-movies-seat-selection">Design Ticket Booking (Concerts / Movies, Seat Selection)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Ticket Booking (Concerts / Movies, Seat Selection)</span></nav><div class='page-meta'>Core System Design · 1,762 words · ~9 min read</div><article><h1 id="design-ticket-booking-concerts-movies-seat-selection">Design Ticket Booking (Concerts / Movies, Seat Selection)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Browse events/shows, view seat map with real-time availability, select specific seats, hold them while paying (e.g. 8 minutes), pay, receive e-tickets (QR). Release holds on timeout/abandon. Prevent double-selling a seat absolutely; prevent bots/scalpers from hoarding during on-sales. Support general-admission (quantity-only) inventory too. Out of scope: resale marketplace, venue entry scanning hardware (QR validation API only).</p>
@@ -137,11 +140,53 @@ bookings(id, user_id, show_id, total_minor, status, payment_ref)
 tickets(id, booking_id, seat_id, qr_secret, status)</code></pre>
 <p>Seat status transitions are conditional updates with version check; the database row is the arbiter — no cache or lock service is trusted for the final claim.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Fans -&gt; waiting room (hot events) -&gt; admission tokens (rate-capped)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Fans</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">waiting room (hot events)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">admission tokens (rate-capped)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Seat map &lt;- CDN snapshots (1-2s TTL) + delta updates (WS/poll)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="212" text-anchor="middle">Hold svc</text>
+<line class="dg-arrow" x1="406" y1="207" x2="454" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="203" text-anchor="middle">transactional DB (conditional seat update, all-or-</text>
+<text class="dg-text" x="652" y="220" text-anchor="middle">none)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="300" text-anchor="middle">Payment webhook</text>
+<line class="dg-arrow" x1="184" y1="296" x2="232" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="300" text-anchor="middle">seats held</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="300" text-anchor="middle">sold</text>
+<line class="dg-arrow" x1="628" y1="296" x2="676" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="300" text-anchor="middle">tickets issued</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="384" text-anchor="middle">Hold-expiry sweeper</text>
+<line class="dg-arrow" x1="258" y1="380" x2="306" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">release seats</text>
+<line class="dg-arrow" x1="554" y1="380" x2="602" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="384" text-anchor="middle">seat-map version bump</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Fans -&gt; waiting room (hot events) -&gt; admission tokens (rate-capped)
 Seat map &lt;- CDN snapshots (1-2s TTL) + delta updates (WS/poll)
 Hold svc -&gt; transactional DB (conditional seat update, all-or-none)
 Payment webhook -&gt; seats held-&gt;sold -&gt; tickets issued
-Hold-expiry sweeper -&gt; release seats -&gt; seat-map version bump</code></pre>
+Hold-expiry sweeper -&gt; release seats -&gt; seat-map version bump</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Fans -&gt; waiting-room/queue (hot events) -&gt; admission tokens at controlled rate
 Seat map: CDN cache (1-2s TTL, versioned) + delta updates via WebSocket/poll
@@ -187,11 +232,29 @@ Anti-bot: device signals, CAPTCHA on queue entry, per-account/IP velocity limits
 <p><strong>Season tickets / presales?</strong> Presale codes as eligibility gate before queue; season seats pre-blocked in seat inventory per show.</p>
 <p><strong>Entry validation offline at venue?</strong> Signed QR verified with public key offline; scan events sync later; duplicate scan detection delayed — accept and flag.</p>
 <p><strong>Accessibility seats?</strong> Inventory class with companion seats, eligibility attestation, protected from general sale until late release window.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="contention-not-data-volume">Contention, not data volume</h3>
+<p>For the stadium case, \(2\) million fans in ten minutes is \(3{,}300\) arrivals/s, polling every five seconds would be \(400{,}000\) seat-map reads/s, and \(500{,}000\) hold attempts in the first minute is about \(8{,}300\)/s against \(60{,}000\) seats. Triple the audience and arrivals reach roughly \(10{,}000\)/s, naive polling \(1.2\) million reads/s, and hold attempts about \(25{,}000\)/s. CDN snapshots make reads boring, as intended. The contest is admission: if checkout sustainably completes \(2{,}000\) admissions/min, a \(6\)-million-person queue is mostly a fairness and communication problem, because at most \(60{,}000\) people can succeed. Letting everyone hammer holds merely converts disappointment into database lock queues and payment timeouts.</p>
+<p>At \(10\times\), \(20\) million arrivals in ten minutes means \(33{,}000\) arrivals/s and, without snapshot caching, \(4\) million map reads/s:</p>
+<div class="math-display">\[\frac{20{,}000{,}000}{600}\approx33{,}333\ \mathrm{arrivals/s},\qquad
+\frac{20{,}000{,}000}{5}=4{,}000{,}000\ \mathrm{polls/s}\]</div>
+<p>Hold attempts near \(83{,}000\)/s would be aimed at rows that can satisfy under \(1\%\) of demand. What breaks first is not storage — bookings remain about \(10\) GB/day at baseline volume — but trust mechanics: queue-position estimates, bot filtering, per-account limits and the payment provider's \(5{,}000\)/s platform peak. Seat-map deltas also grow because held seats churn as holds expire; versioned snapshots with one-to-two-second TTL keep that bounded. Dynamic pricing must freeze at hold time, otherwise a demand surge changes prices for people already paying and creates support cases no database constraint can fix.</p>
+<h3 id="drill-the-expiry-sweeper-dies-at-on-sale-plus-nine-minutes">Drill: the expiry sweeper dies at on-sale plus nine minutes</h3>
+<p>Kill the sweeper just as the first eight-minute holds should return to inventory, while payment webhooks continue normally. Detection is specific: oldest expired-but-still-held seat age exceeds \(60\) s, available-seat count flatlines despite abandonment, and hold success rate falls while queue admissions continue. The ticketing SRE pauses new admissions rather than admitting fans to a map full of zombie holds, restarts the sweeper in idempotent batches ordered by expiry, and extends holds with a payment attempt genuinely in progress. Seats are released only where <code>expires_at</code> has passed and no payment reference exists; a late webhook for a resold seat triggers automatic refund, never a second ticket. Recovery is declared when expired-hold age returns under \(15\) s, seat-map version advances normally, and reconciliation shows every seat in exactly one of available, held, sold or blocked.</p>
+<h3 id="launching-a-waiting-room-for-a-new-venue">Launching a waiting room for a new venue</h3>
+<p>Venue operations supplies capacity, presale rules and accessibility inventory; anti-abuse owns device and velocity signals; ticketing engineering owns admission tokens; payments owns provider limits. Start with a lower-demand show, randomising early queue positions and admitting at half the measured checkout completion rate. Raise admission only while hold p95, payment success and queue-position error stay inside agreed bands. Success means no double-sold seat, bot-flagged purchases below the venue's threshold, accessible seats protected until their release window, and fans receiving honest wait estimates. Abort to a ballot or paused sale if duplicate QR issuance appears, if admission tokens can be replayed, or if payment success drops ten points below the venue baseline. A slower sale that fans believe was fair beats a fast one they screenshot as rigged.</p>
+<h3 id="accessibility-and-resale-change-the-maths">Accessibility and resale change the maths</h3>
+<p>Not every seat is interchangeable inventory. Accessible seats with companion places, obstructed-view seats and presale allocations fragment the map, so headline capacity overstates what a general queue can buy. Protect those classes in the hold transaction itself rather than by convention in the user interface. Transfers and resale, if allowed, must reissue the QR credential and invalidate the old one atomically with the ownership change. Otherwise the system can be perfectly correct about seats and still admit two people waving screenshots of the same ticket at the gate.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://developers.cloudflare.com/waiting-room/">Cloudflare documentation, Waiting Room</a></li>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL documentation, transaction isolation</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/fairness (15), contention maths (20), atomic hold + expiry/payment race (30), seat-map caching/deltas (15), anti-bot/queue (10), failure handling (10).</p>
 <p>Closing: "Reads are approximate and cached — versioned seat-map snapshots with deltas — while writes are exact: a multi-seat hold is one conditional transaction, all-or-nothing, with ordered locking. Holds expire and sweep back to inventory, payment webhooks confirm or auto-refund, and idempotency keys make retries safe. For a stadium on-sale, a waiting room admits fans at checkout-sustainable rate with randomised early positions, because fairness and not crashing are features. The database row, never a cache or lock service, decides who got the seat."</p></article><nav class='pager'><a href='0012-design-hotel-booking-booking-com-like.html'>&larr; Design Hotel Booking (Booking.com-like)</a><a class='next' href='0014-design-file-storage-sync-dropbox-drive.html'>Design File Storage &amp; Sync (Dropbox / Drive) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#contention-not-data-volume'>Contention, not data volume</a><a class='toc-3' href='#drill-the-expiry-sweeper-dies-at-on-sale-plus-nine-minutes'>Drill: the expiry sweeper dies at on-sale plus nine minutes</a><a class='toc-3' href='#launching-a-waiting-room-for-a-new-venue'>Launching a waiting room for a new venue</a><a class='toc-3' href='#accessibility-and-resale-change-the-maths'>Accessibility and resale change the maths</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

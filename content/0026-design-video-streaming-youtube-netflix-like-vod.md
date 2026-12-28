@@ -132,6 +132,31 @@ Service check: Azure Media Services was retired on 30 June 2024, so the Azure co
 
 **4K HDR premium tier?** Higher ladder + DRM + device capability checks; bandwidth cost priced into plan.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: egress, hit ratio, encode queue
+
+Watching dominates. At $500$M daily viewers for one hour at $5\,\mathrm{Mbps}$, egress is about $1.1\,\mathrm{EB/day}$, $104\,\mathrm{Tbps}$ average and $250\,\mathrm{Tbps}$ peak. Triple viewing and those become $3.3\,\mathrm{EB/day}$, $312\,\mathrm{Tbps}$ average and $750\,\mathrm{Tbps}$ peak; tenfold viewing is $11\,\mathrm{EB/day}$, roughly $1.0\,\mathrm{Pbps}$ average and $2.5\,\mathrm{Pbps}$ peak:
+
+$$E_{\text{day}}=N_{\text{viewers}}\times3{,}600\,\mathrm{s}\times5\,\mathrm{Mbps}/8$$
+
+Uploads scale separately: $100$k videos/day at $500\,\mathrm{MB}$ is $50\,\mathrm{TB/day}$ of originals and perhaps $75\,\mathrm{TB/day}$ of derivatives, becoming $150$/$225\,\mathrm{TB/day}$ at $3\times$ and $500$/$750\,\mathrm{TB/day}$ at $10\times$, with transcoding rising from $1$M to $3$M and $10$M video-minutes/day. The first break is CDN economics. With a $95\%$ byte hit ratio, origin or shield still sees about $12.5\,\mathrm{Tbps}$ at baseline peak; if hit ratio slips to $90\%$, that doubles to $25\,\mathrm{Tbps}$ without a single extra viewer. At $3\times$ viewing, the same slip moves shield load from about $37.5$ to $75\,\mathrm{Tbps}$. Per-title ladders, AV1 only where popularity repays encode cost, cache admission for the long tail and not serving bitrates beyond screen size therefore matter more than origin instance count. Transcode backlog breaks second, and preview renditions must be protected when it does.
+
+### Drill: viral premiere, one CDN degrades
+
+Rehearse a premiere that concentrates viewing on one title while a major CDN region returns rising segment errors. Detection: playback-start p95 above $2$ seconds, rebuffer ratio above the $0.5\%$ target, segment error rate above $1\%$ on one CDN, origin-shield egress doubling within ten minutes, and manifest requests succeeding while segment fetches fail — the signature of a delivery rather than API fault. Playback on-call steers traffic to the alternate CDN, pre-warms the title's segments at edges, caps maximum rendition temporarily for affected networks, and rolls back the manifest version if a corrupt rendition is implicated. Upload processing degrades by shedding AV1 encodes and delaying full ladders while keeping $360$p previews flowing. Rollback restores normal steering only after rebuffer ratio stays below target for thirty minutes; abort the premiere's promotional push if start failures exceed $2\%$, because sending more viewers into a broken funnel harms creators and viewers alike.
+
+### Rollout and ownership
+
+Introduce a new codec or per-title ladder by catalogue slice: predicted-popular uploads first, then back-catalogue titles whose watch time justifies re-encode. Encoding owns ladder quality and compute cost, CDN platform owns steering and hit ratio, player teams own ABR behaviour across TV, mobile and web, and rights and safety own copyright and moderation gates before publish. Success means rebuffer ratio and start p95 no worse than control, bytes per watch-hour down, encode cost per viewed hour down, and no device class regressing. Abort if older TVs fall back to lower quality, if caption or DRM licence failures rise, or if savings appear only because viewers are silently receiving worse renditions.
+
+Short-form feeds rewrite the playback economics: prefetching the first segments of the next several vertical videos multiplies segment requests and cache churn, and most prefetched bytes are never watched, so prefetch depth should adapt to swipe velocity and network type. Captions and audio description are pipeline stages with their own queues — automatic speech recognition for $100$k uploads/day is a fleet of its own, and caption quality for low-resource languages needs human review sampling rather than blind trust in word-error averages. View counting is an integrity system, not a counter: segment fetches, autoplay impressions and bot playback must be filtered before creator analytics or ad revenue depend on the number, with the same stream-versus-batch reconciliation pattern used for billing elsewhere. Offline downloads add licence-expiry and device-limit enforcement to what looks like a file copy. Finally, thumbnail and title testing changes click-through without changing watch satisfaction; ranking experiments should guard on completion and return visits, or the home feed will optimise toward packaging that viewers regret opening.
+
+### Sources
+
+- [RFC 8216: HTTP Live Streaming](https://www.rfc-editor.org/rfc/rfc8216)
+- [DASH-IF Interoperability Guidelines v5](https://dashif.org/guidelines/iop-v5/)
+
 ## Rubric and closing
 
 Rubric: requirements/playback targets (15), egress/storage/transcode maths (25), chunked pipeline + per-title ladder (20), ABR/CDN strategy (25), moderation/copyright/discovery (10), failure handling (5).

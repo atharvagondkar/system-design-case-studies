@@ -115,6 +115,31 @@ Terraform modules per cloud share variables and policy; drift detection runs dai
 
 **BYOC customer refuses an upgrade.** Version skew policy: support N-2, security patches backported, control plane negotiates capability flags per data-plane version.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: tokens first, sandboxes second, control plane last
+
+At $3\times$ the platform runs $15$M agent runs/day and $432$B tokens/day, peaks near $900$ runs/s, and holds about $40{,}500$ concurrent runs at a $45$-second average duration. Trace storage reaches $900$ GB/day and $81$ TB over ninety days, while sandboxed tool execution averages roughly $1{,}380$ concurrent sandboxes before peaks. None of this stresses the control plane, whose writes remain deploys and policy changes; it stresses provider LLM quotas, GPU-backed self-hosted pools and sandbox cold-start capacity in each cloud separately. At $10\times$ — $50$M runs/day, $1.44$ trillion tokens/day, $3{,}000$ runs/s peak, $135{,}000$ concurrent runs and $270$ TB of retained traces — a single cloud's quota or a single model's rate limit becomes a product ceiling, and per-tenant budget enforcement must be local and immediate because billing aggregation lag would allow material overspend. Trace sampling also stops being optional: full $60$ KB traces for every run compete with checkpoint state for storage budget, so successful routine runs keep summaries while failures and sampled runs keep full detail, subject to tenant policy. The unit to defend is cost per successful run by cloud, since identical agents can differ twofold in price across placements.
+
+$$Tokens_{day} = Runs \times CallsPerRun \times (Tokens_{in}+Tokens_{out})$$
+
+With $5$M runs, six calls and $4{,}800$ tokens per call, the base case is $144$B tokens/day; every sensitivity is a multiplier on one of those three factors.
+
+### Failure drill: one cloud's flagship model quota exhausts at peak
+
+In a game day, cap the flagship model in one cloud at $50\%$ of forecast and watch the gateway. Detection thresholds: provider $429$ rate above $1\%$ of calls for five minutes, queueing delay pushing run p95 latency $25\%$ over baseline, or quota headroom forecast to zero within two hours at current burn. The data plane sheds in a pre-agreed order — batch and eval workloads pause, fast-tier routing absorbs eligible steps, self-hosted pools take pinned workloads, and only tenants whose residency policy permits cross-cloud movement fail over. Control-plane policy stays cached and signed, so the incident cannot widen tool permissions while engineers improvise. Rollback is routing-table restoration once quota is raised or demand falls, with eval spot-checks on any substitute model before it keeps production traffic. The drill passes if no tenant exceeds budget caps, no content crosses a residency boundary, and error rate for interactive runs stays under $1\%$. If shedding order has to be invented during the drill, it is written into policy before the next tenant launch in that cloud.
+
+### Rollout and ownership
+
+Bring clouds up one at a time with the same conformance suite: deploy the data plane, run eval gates against each logical model tier mapping, onboard a canary tenant, then expand by tenant cohort while comparing cost per run, latency and eval scores across clouds. Platform engineering owns control plane, gateway and deployment orchestration; cloud-specific owners own identity, KMS and quota relationships; tenant teams own agent definitions and budget caps; security owns residency policy and BYOC upgrade windows. Success requires identical agent definitions running unmodified, policy propagation verified by signed-version checks, and observability showing aggregates without raw content leaving a tenant cloud. Abort a cloud expansion if eval parity fails on any tier, quota headroom is under $30\%$ of forecast peak, or unit cost exceeds the published per-cloud rate by $20\%$ unexplained. Version skew is explicit: BYOC data planes may lag, capability flags negotiate features, and security patches backport to supported versions rather than forcing an upgrade window.
+
+Tenant concentration is the sensitivity averages hide. If the largest twenty tenants produce most runs, one tenant launch can exhaust a cloud region's quota while global utilisation looks calm, and one tenant's residency pin can strand capacity elsewhere. Forecasts, quota requests and budget alerts therefore break down by tenant cohort and cloud, with launch reviews required when a single tenant would consume more than a tenth of a pool.
+
+### Sources
+
+- [Kubernetes documentation](https://kubernetes.io/docs/)
+- [HashiCorp Terraform documentation](https://developer.hashicorp.com/terraform/docs)
+
 ## Rubric
 
 Control/data plane split 25; portability versus native tradeoff 20; residency and identity 20; capacity/cost maths 20; failure isolation 15.

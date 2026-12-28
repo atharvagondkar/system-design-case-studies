@@ -4,6 +4,9 @@
 <title>Design a CDN (Content Delivery Network) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-cdn-content-delivery-network">Design a CDN (Content Delivery Network)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a CDN (Content Delivery Network)</span></nav><div class='page-meta'>Core System Design · 1,698 words · ~8 min read</div><article><h1 id="design-a-cdn-content-delivery-network">Design a CDN (Content Delivery Network)</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Serve static and cacheable dynamic content (images, JS/CSS, video segments, API GETs) from edge locations near users: cache hit ratio &gt; 90% for static assets, time-to-first-byte p95 &lt; 50 ms for cache hits, instant purge (single URL &lt; 5 s globally), TLS everywhere with customer certificates, origin shielding so a viral asset does not stampede the origin, and per-customer traffic analytics. Support cache rules by path/header/cookie, signed URLs for private content, and HTTP/2+3.</p>
@@ -134,11 +137,52 @@ GET  /v1/analytics?distribution&amp;from&amp;to -&gt; bytes, requests, hit_ratio
 Config: distributions, origins, rules -- replicated to all PoPs, versioned
 Purge stream: pub/sub fan-out of invalidations with per-PoP acknowledgement</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>User -&gt; DNS/anycast -&gt; nearest PoP edge (hash by URL)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">User</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">DNS/anycast</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">nearest PoP edge (hash by URL)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">hit</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">serve RAM/NVMe</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="206" text-anchor="middle">miss</text>
+<line class="dg-arrow" x1="184" y1="202" x2="232" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="206" text-anchor="middle">request coalescing</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="206" text-anchor="middle">regional shield cache</text>
+<line class="dg-arrow" x1="628" y1="202" x2="676" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="206" text-anchor="middle">origin</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Origin reply cached per Cache-Control; stale-while-revalidate</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="374" text-anchor="middle">Control plane</text>
+<line class="dg-arrow" x1="258" y1="370" x2="306" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">config/certs/purge fan-out; logs</text>
+<line class="dg-arrow" x1="554" y1="370" x2="602" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="374" text-anchor="middle">analytics</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>User -&gt; DNS/anycast -&gt; nearest PoP edge (hash by URL)
   hit -&gt; serve RAM/NVMe
   miss -&gt; request coalescing -&gt; regional shield cache -&gt; origin
 Origin reply cached per Cache-Control; stale-while-revalidate
-Control plane -&gt; config/certs/purge fan-out;  logs -&gt; analytics</code></pre>
+Control plane -&gt; config/certs/purge fan-out;  logs -&gt; analytics</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>User --DNS/anycast--&gt; nearest PoP --&gt; edge server (hash by URL)
    hit  -&gt; serve from RAM/NVMe
@@ -182,11 +226,26 @@ Control plane: config + certs + purge fan-out to PoPs; logs --&gt; analytics pip
 <p><strong>Dynamic API caching?</strong> Short TTL (5–30 s) with stale-while-revalidate for read-heavy, non-personalised GETs; surrogate-key purge on writes. Personalised responses: pass through, but still gain TLS/connection optimisation and HTTP/3.</p>
 <p><strong>Video delivery specifics?</strong> Segmented formats (HLS/DASH): manifest short TTL, segments long TTL and immutable; byte-range caching; pre-positioning predicted-popular content in PoPs overnight.</p>
 <p><strong>Cost optimisation?</strong> Hit ratio is money: origin egress and request fees dominate. Tiered caching (shield), longer TTLs with purge, and compression (brotli) usually beat negotiating unit price.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-hit-ratio-is-a-multiplier-on-every-other-number">Sensitivity: hit ratio is a multiplier on every other number</h3>
+<p>The reference CDN peaks at \(10\) Tbps and \(2\) million requests/s. With a \(95\%\) byte hit ratio, origin egress is about \(0.5\) Tbps. Triple demand and edge egress becomes \(30\) Tbps with \(6\) million requests/s; origin traffic rises to roughly \(1.5\) Tbps if hit ratio holds. At \(10\times\), the edge must serve \(100\) Tbps and \(20\) million requests/s, while the origin still supplies about \(5\) Tbps. Those origin figures are optimistic because hit ratio often falls when growth comes from new regions, new content, or a viral long tail. If byte hit ratio drops from \(95\%\) to \(90\%\), origin share doubles at the same demand:</p>
+<div class="math-display">\[B_{\text{origin}} = B_{\text{edge}}(1-h), \qquad 100\ \text{Tbps} \times 0.10 = 10\ \text{Tbps}\]</div>
+<p>Storage has a subtler curve. A logical catalogue of \(100\) PB does not mean every PoP stores \(100\) PB; each large PoP needs its regional hot set, estimated at \(10\)–\(100\) TB of NVMe. Tripling users in existing regions mostly raises bandwidth and request rate, while entering new geographies adds PoPs whose caches start cold. Tenfold growth driven by video bitrate raises bytes without proportionally raising requests, stressing NICs and peering; growth driven by small API objects does the opposite, stressing request handling, TLS, and metadata lookups. What breaks first is therefore scenario-dependent: peering capacity for video, per-server request rate for small objects, and origin egress whenever admission policy lets one-hit wonders evict reusable content. Purge fan-out also grows with PoP count, so the five-second invalidation target needs acknowledgement tracking rather than hopeful broadcast.</p>
+<h3 id="drill-a-pop-withdrawal-creates-a-cold-cache-stampede">Drill: a PoP withdrawal creates a cold-cache stampede</h3>
+<p>Withdraw routes from a major PoP during peak and send its traffic to two neighbours whose caches lack the region's hot objects. Alarms trigger when neighbour hit ratio falls more than five percentage points in five minutes, origin egress exceeds \(150\%\) of forecast, shield request coalescing queues grow, or cache-hit TTFB p95 passes \(50\) ms. The network lead caps shifted traffic so neighbours do not collapse, while the CDN SRE lead enables stale-if-error and longer stale-while-revalidate windows for eligible content. Request coalescing is tightened so thousands of misses for one object still produce one shield fetch, and pre-warming pushes the top objects by regional popularity into receiving PoPs. Private or signed content is never served stale beyond its authorisation rules. If origin latency climbs, low-priority prefetch and analytics uploads are shed before customer traffic. Rollback re-announces the PoP gradually — \(10\%\), \(50\%\), then full weight — after its caches warm and error rates match peers. Success is measured by origin protection and user TTFB, not by how quickly the route returns.</p>
+<h3 id="opening-a-new-pop">Opening a new PoP</h3>
+<p>The CDN PM owns customer commitments, the network engineering lead owns peering and capacity, the SRE lead owns traffic steering, Security owns certificate and signed-URL validation, and Support owns customer notices. The PoP first serves synthetic and internal traffic, then \(1\%\) of nearby production requests, with cache pre-warming from regional popularity data. Promotion to \(10\%\), \(50\%\), and full weight requires hit ratio within three points of comparable PoPs, purge acknowledgement under five seconds, TTFB p95 below \(50\) ms for hits, and no increase in origin egress per delivered byte. Abort withdraws steering weight if TLS errors rise, signed URLs fail validation, or the new site pulls disproportionate origin traffic because its cache is cold. Rollback is a routing change; customer origins and DNS names stay unchanged. The PoP graduates only after surviving a peak period and a deliberate neighbour-failure exercise.</p>
+<p>Commercially, delivered-byte cost and origin-egress cost must be reviewed together, because a cheaper edge contract can be undone by poor hit ratio. I would forecast both under the \(3\times\) and \(10\times\) cases, including peering commitments, before promising customers a unit price that assumes today's cache behaviour.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html">Amazon CloudFront Developer Guide</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching">MDN: HTTP caching</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements incl. purge/hit-ratio targets (15), capacity and working-set maths (20), cache key/admission/eviction (25), coalescing, shield, stale semantics (20), TLS/signed URLs/security (10), failure behaviour (10).</p>
 <p>Closing: "Route users by anycast to a nearby PoP, hash objects to servers within the PoP so cache capacity multiplies, and protect the origin with request coalescing plus a shield tier. The design lives or dies on the cache key — strip tracking params, respect Vary and private directives absolutely — and on admission policy, so one-hit wonders never evict hot content. Purge fans out in seconds with generation checks, stale-while-revalidate covers origin blips, and signed URLs plus origin lockdown keep private content private.</p></article><nav class='pager'><a href='0006-design-an-api-gateway.html'>&larr; Design an API Gateway</a><a class='next' href='0008-design-photo-sharing-instagram-like-upload-feed-media.html'>Design Photo Sharing (Instagram-like Upload &amp; Feed Media) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-hit-ratio-is-a-multiplier-on-every-other-number'>Sensitivity: hit ratio is a multiplier on every other number</a><a class='toc-3' href='#drill-a-pop-withdrawal-creates-a-cold-cache-stampede'>Drill: a PoP withdrawal creates a cold-cache stampede</a><a class='toc-3' href='#opening-a-new-pop'>Opening a new PoP</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

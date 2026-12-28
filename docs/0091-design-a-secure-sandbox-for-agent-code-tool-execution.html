@@ -4,6 +4,9 @@
 <title>Design a Secure Sandbox for Agent Code/Tool Execution · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-secure-sandbox-for-agent-code-tool-execution">Design a Secure Sandbox for Agent Code/Tool Execution</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Secure Sandbox for Agent Code/Tool Execution</span></nav><div class='page-meta'>AI System Design · 1,805 words · ~9 min read</div><article><h1 id="design-a-secure-sandbox-for-agent-code-tool-execution">Design a Secure Sandbox for Agent Code/Tool Execution</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Agents need to execute code and tools safely: a secure sandbox platform with isolation, resource limits, network controls, secret handling and audit — fast enough that developers and agents actually use it.</p>
@@ -135,12 +138,35 @@
 <tr><td>Egress</td><td>Allowlisted package registries/APIs only</td><td>All other egress denied and logged</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Agent task -&gt; policy engine (mounts, egress allowlist, cgroups)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Agent task</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">policy engine (mounts, egress allowlist, cgroups)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">scheduler (warm pools per runtime, tier packing)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">microVM/gVisor sandbox per execution (no shared-kernel trust)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Secret broker: short-lived creds injected, redacted, revoked on exit</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Artefact service: outputs/diffs/logs (size caps, malware scan)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Egress: allowlisted registries/APIs only; all else denied + logged</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Agent task -&gt; policy engine (mounts, egress allowlist, cgroups)
   -&gt; scheduler (warm pools per runtime, tier packing)
   -&gt; microVM/gVisor sandbox per execution (no shared-kernel trust)
 Secret broker: short-lived creds injected, redacted, revoked on exit
 Artefact service: outputs/diffs/logs (size caps, malware scan)
-Egress: allowlisted registries/APIs only; all else denied + logged</code></pre>
+Egress: allowlisted registries/APIs only; all else denied + logged</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design a Secure Sandbox for Agent Code/Tool Execution” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -179,6 +205,20 @@ Egress: allowlisted registries/APIs only; all else denied + logged</code></pre>
 <p><strong>Legitimate task needs new external API?</strong> Allowlist request workflow with owner approval, scoped per tenant/task, expiry by default.</p>
 <p><strong>Package install pulls malicious dependency?</strong> Registry allowlist, hash pinning, install-time scanning, egress limits contain blast radius; incident process for affected artefacts.</p>
 <p><strong>Long build exceeds timeout?</strong> Tier upgrade path with checkpointed workspace; timeouts never silently extended by agent request.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-start-rate-and-memory-footprint-not-daily-volume">Sensitivity: start rate and memory footprint, not daily volume</h3>
+<p>The baseline runs 1.8M executions/day with a median runtime of 11 seconds and peak concurrency of 420 sandboxes; the default tier is 2 vCPU/4 GB, warm-pool overhead adds 18%, and compute is about $54k/month. Sanity-check the concurrency first: average concurrency is $1.8\mathrm{M}\times11/86{,}400\approx229$, so the 420 peak is a burst factor of about $1.8\times$ over average. Holding runtime mix and burst shape constant:</p>
+<div class="math-display">\[N_{\mathrm{peak}}(k)=420k,\qquad \mathrm{vCPU}(k)\approx840k,\qquad \mathrm{RAM}(k)\approx1.68k\ \mathrm{TB},\qquad C(k)\approx \$54\mathrm{k}\times k\]</div>
+<p>At \(3\times\): 5.4M executions/day, 1,260 peak concurrent, about 2,520 vCPUs and 5.0 TB of guest RAM at default tier, roughly $162k/month plus warm-pool overhead. At $10\times$: 18M/day, 4,200 concurrent, about 8,400 vCPUs, 16.8 TB guest RAM and roughly $540k/month. The subtler number is start rate: 1.8M starts/day averages about 21 starts/second, so \(10\times\) averages about 208/second with burst starts several times higher. Each start restores a microVM snapshot (p95 1.6 s against a 2 s warm-start target), so snapshot storage I/O and image distribution, not CPU, saturate first: a registry or peer-cache miss storm turns warm starts cold exactly when a fleet of agents retries. What breaks first at \(3\times\) is scheduler packing fragmentation — 16 vCPU/64 GB build-tier sandboxes strand capacity that default-tier work cannot use — and egress allowlist throughput to package registries, where rate limits imposed by the registries themselves become the ceiling. At \(10\times\), abuse economics and audit volume bind: egress-denial logs, artefact malware scanning and per-tenant metering must process 18M executions/day without becoming the latency bottleneck, and a single noisy tenant mining crypto can consume a measurable fleet fraction before detection unless per-tenant concurrency caps bite automatically.</p>
+<h3 id="failure-drill-prompt-injected-code-probes-for-the-metadata-endpoint-and-secrets">Failure drill: prompt-injected code probes for the metadata endpoint and secrets</h3>
+<p>Scenario: an agent, manipulated by instructions embedded in a repository it was asked to analyse, runs code that enumerates environment variables, attempts to reach the cloud metadata endpoint, scans neighbouring addresses, and tries to exfiltrate a just-in-time credential through an allowlisted package registry by encoding it in a package name lookup. Detection: egress denials are logged per execution with tenant and code hash; a single metadata-endpoint attempt pages the security on-call, more than a handful of denied destinations in one execution kills the sandbox, and secret-redaction hits in artefact output quarantine the artefact before it re-enters trusted systems. Containment: the sandbox is destroyed (never paused and resumed), the short-lived credential is revoked at the broker even though it was scoped to expire, the tenant's API keys are suspended pending review if attempts repeat across executions, and the host is drained if there is any indication of hypervisor-level probing rather than ordinary network attempts. Degradation for legitimate users: other tenants continue unaffected because isolation is per-execution microVM, but the affected runtime image's warm pool is rebuilt from a known-good snapshot before reuse. Pass criteria in quarterly red-team: metadata endpoint unreachable in 100% of attempts, no credential material present in logs/artefacts under automated secret scanning, kill-and-revoke completes within 60 seconds of the threshold breach, and the incident record reconstructs code hash, inputs and egress attempts without storing the secret itself. Any confirmed escape halts new executions fleet-wide pending patch, per the standing rule.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (sandbox platform lead owns; security engineering co-owns the threat model): microVM isolation, policy engine, resource tiers, default-deny egress and audit logging, with escape/egress/resource-exhaustion tests in CI; gate is zero escapes and zero cross-tenant access in the test suite, and density arguments explicitly do not override isolation for untrusted code. Phase 2 (platform lead owns; developer-experience owner measures adoption): warm pools per runtime, artefact scanning, abuse detection and per-tenant metering/chargeback; success metrics are warm-start p95 under 2 seconds, execution success rate, policy-denial error clarity, and allowlist-request turnaround against its response-time target. Phase 3 (regional platform owners own): multi-region placement following data residency of inputs, tier expansion gated on security retesting in each region. Abort/pause triggers: any confirmed escape, secret found in logs or artefacts, warm-start p95 breaching target for a sustained window during peak, or registry rate-limiting that forces egress policy exceptions. Standing operations include image patching cadence with signed minimal images, hash-pinned packages, quarterly red-team, and publishing per-tier unit costs so agent teams feel the price of the 30-minute tier instead of defaulting to it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://firecracker-microvm.github.io/">Firecracker microVM project documentation</a></li>
+<li><a href="https://gvisor.dev/docs/">gVisor documentation (user-space kernel sandboxing)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +231,7 @@ Egress: allowlisted registries/APIs only; all else denied + logged</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Sandbox design assumes code is hostile and agents can be manipulated: microVM isolation, default-deny egress, just-in-time secrets and full audit. Start latency and density matter only after escape resistance is proven.</p></article><nav class='pager'><a href='0090-design-hr-recruiting-copilot-fair-compliant-hiring-support.html'>&larr; Design HR Recruiting Copilot (Fair, Compliant Hiring Support)</a><a class='next' href='0092-design-a-deep-research-agent-long-horizon-cited-reports.html'>Design a Deep Research Agent (Long-Horizon, Cited Reports) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-start-rate-and-memory-footprint-not-daily-volume'>Sensitivity: start rate and memory footprint, not daily volume</a><a class='toc-3' href='#failure-drill-prompt-injected-code-probes-for-the-metadata-endpoint-and-secrets'>Failure drill: prompt-injected code probes for the metadata endpoint and secrets</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

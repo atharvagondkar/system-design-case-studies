@@ -98,6 +98,31 @@ AWS: OpenSearch + Bedrock, Step Functions checkout, payment tokenisation via pro
 
 **User wants full autonomy for groceries?** Scoped pre-approval: category, merchants, caps, expiry; every order still receipted with one-tap undo window where merchant allows.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: sessions scale, merchant goodwill does not
+
+Start from 900k sessions/day with 18% reaching cart, i.e. about 162k carts/day, and inference/search at \$0.045/session. The arithmetic is unforgivingly linear:
+
+$$C_{\mathrm{day}} = S_{\mathrm{sessions}} \times \$0.045, \qquad \mathrm{carts} = 0.18 \times S_{\mathrm{sessions}}$$
+
+At $3\times$ (2.7M sessions) that is \$121.5k/day of inference and roughly 486k carts; at $10\times$ (9M sessions) it is \$405k/day — about \$12.2M/month before payment and fraud tooling — and 1.62M carts/day. Note the exhibit already assumes $4\times$ sale-event peaks, so a $10\times$ business must survive a 36M-session-equivalent peak day, not merely a 9M average. The 14M-SKU catalogue, by contrast, barely grows with sessions; embedding index cost is nearly scale-invariant, which is why cost per session must fall through caching of comparison evidence and routing simple replenishment intents to small models, or inference eats the conversion lift.
+
+The first thing to break is not compute but the merchant edge: price/stock re-verification at cart and again at payment means roughly two authoritative calls per cart, so $10\times$ implies over 3.2M re-checks/day concentrated on whichever partners run the sale. Partner rate limits, stale-feed TTL violations and inventory contention on promoted SKUs will breach the 8-second checkout p95 long before the search tier saturates. Second is trust economics: on \$38M daily GMV, a one-point return-rate increase was already enough to erase inference savings; at $10\times$ GMV (\$380M/day on the same basket maths) that same point is a returns-logistics and support-contact flood — dispute handling, not model serving, becomes the staffing constraint. Spend caps also stop being a footnote: with a \$250 default daily cap and \$75 confirm threshold, the fraction of orders needing step-up authentication determines checkout completion, so cap policy is a capacity variable, not just a fraud control.
+
+### Failure drill: stale partner feed sells items that are not there
+
+Scenario: a partner's stock feed silently freezes for six hours during a sale; the agent keeps recommending and carting an out-of-stock hero SKU at yesterday's price. Detection: price/stock delta rate at re-verification spikes above 2% of carts for that merchant (baseline under 0.3%), checkout abandonment after re-confirmation jumps, and feed heartbeat age exceeds its TTL. Response: circuit-break that merchant to browse-only (no carting), surface honest unavailability rather than substituting silently, and honour the displayed price or offer penalty-free cancellation for orders already confirmed against the stale feed — the evidence bundle decides which. Degradation path for the wider agent: fall back to own-catalogue plus healthy partners, with comparison tables explicitly marking the missing merchant. Pass criteria: detection within 15 minutes of feed freeze in the drill, zero charges above the confirmed total, duplicate-charge rate stays at zero under forced checkout retries, and affected users receive proactive notification before they discover it via a cancelled delivery.
+
+### Rollout and operating plan
+
+Phase 1 (propose-and-confirm, own catalogue): product owner for commerce and the trust-and-safety lead jointly own the gate — at least 85% task completion on the 2,500-task eval set, injection tests via listings all failing safe, and return rate no worse than the non-agent baseline in a randomised holdout. Phase 2 (partner checkout): payments lead owns tokenisation, idempotency and dispute evidence; merchants onboard one at a time behind feed-freshness SLAs, and any merchant breaching delta-rate thresholds is automatically demoted to browse-only. Abort criteria: a single confirmed unauthorised purchase, or dispute rate above baseline for two consecutive weeks, halts expansion and disables auto-buy. Phase 3 (scoped auto-buy for replenishment): growth owner may expand categories only where return rates and overspend complaints stay at or below baseline for a full sale cycle. Standing operation: weekly review of constraint-violation samples, monthly merchant ranking-policy audit so sponsored placement never masquerades as best match.
+
+### Sources
+
+- [Stripe, Idempotent requests (safe checkout retries)](https://docs.stripe.com/api/idempotent_requests)
+- [PCI Security Standards Council, PCI DSS](https://www.pcisecuritystandards.org/standards/pci-dss/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

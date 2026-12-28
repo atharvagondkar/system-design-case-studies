@@ -117,6 +117,31 @@ Same Helm bundle everywhere; cloud differences confined to storage/identity adap
 
 **GPU budget cut: one GPU total.** Smaller quantised model plus stronger retrieval/reranking, queueing at peak, honest latency SLO renegotiation with eval evidence of quality impact.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: a small system until the GPU queue says otherwise
+
+Tripling usage gives $180{,}000$ queries/day, peak $60$/s and roughly $2{,}400$ output tokens/s sustained, which moves generation from one or two H100-class GPUs to perhaps three to six once latency headroom and $N+1$ sparing are honest. A $6$M-document corpus yields $36$M chunks, about $36$ GB of int8 vectors and $120$ GB of BM25 index, still a node-pair problem rather than a distributed-search programme. Trace retention grows to $3.6$ GB/day inside the VPC, and the $70$ GB release bundle still needs about $1.6$ hours over a $100$ Mbps allowlisted proxy, so update logistics do not scale with usage at all. At $10\times$ — $600{,}000$ queries/day, $200$/s peak, $8{,}000$ output tokens/s, $20$M documents, $120$M chunks, $120$ GB of vectors and roughly $400$ GB of lexical index — the first break is organisational before it is technical: GPU procurement inside a bank, connector ACL fidelity across more source systems, and security review for every added component. Queueing delay, not retrieval, sets answer latency, and honest degradation to a smaller model or queued answers must be negotiated with eval evidence rather than discovered by employees.
+
+$$T_{transfer} \approx \frac{Bundle_{GB} \times 8}{Link_{Mbps}} = \frac{70 \times 8}{0.1} \approx 5{,}600\ \mathrm{s}$$
+
+Delta bundles that ship changed layers and prompt/config separately from weights cut this window; the formula is why a weekly config change must never ride inside a monthly weights release.
+
+### Failure drill: a signed bundle fails eval after apply
+
+Stage a monthly release whose citation accuracy drops eight points on the pilot eval set while latency improves, the tempting trade. Detection must occur before broad exposure: the update agent verifies signature and hashes, applies to a canary node group, and runs the labelled eval bundle; citation correctness below the agreed floor, refusal rate moving more than three points, or ACL canary hits above zero block promotion automatically. Customer operators, not the vendor, approve or reject the apply window, working from aggregates and redacted examples under ticket approval. Rollback restores the previous signed release, including prompt and config versions, while ingestion continues against the existing index so document freshness is not held hostage to a model dispute. If the fault is prompt-level, a small config bundle ships through the same verification path; if weights are implicated, the release is withdrawn and the next bundle carries a root-cause note security can review. The drill passes when rollback completes inside the maintenance window with no egress exception requested and no standing vendor access used.
+
+### Rollout and ownership
+
+Expand department by department after the pilot, re-verifying ACLs at each stage because each new source system brings its own group semantics. The vendor forward-deployed team owns bundle quality, eval design and runbooks; customer platform owners control network policy, keys and apply windows; customer security owns egress allowlists and break-glass approvals; department data owners own source quality and stale-document cleanup. Success gates are answer accuracy and citation correctness on refreshed labelled questions, revocation reflected within the agreed window, p95 answer start inside the negotiated SLO, and metrics bundles released without content leakage. Abort expansion if a connector cannot represent source ACLs faithfully, if GPU headroom falls below the $N+1$ commitment at peak, or if support repeatedly needs traces the customer cannot approve sharing. Air-gapped operation is rehearsed, not assumed: media-delivered bundles, manual metrics export and offline signature verification are exercised before go-live and after any update-agent change.
+
+Supportability has a sensitivity of its own: every added connector, model variant and exception path multiplies what customer operators must run without vendor access. The bundle therefore ships with offline diagnostics that produce a reviewable summary, spare-part runbooks for GPU and index-node loss, and a strict cap on configuration surface. A feature that only vendor engineers can debug is, in this deployment model, a feature that cannot be supported.
+
+### Sources
+
+- [Sigstore Cosign signature verification](https://docs.sigstore.dev/cosign/verifying/verify/)
+- [Helm documentation](https://helm.sh/docs/)
+
 ## Rubric
 
 Trust boundary and egress design 30; update/rollback logistics 20; ACL-correct RAG inside VPC 20; observability without exfiltration 15; capacity realism 15.

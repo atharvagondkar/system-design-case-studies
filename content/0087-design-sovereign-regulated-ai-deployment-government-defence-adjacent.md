@@ -99,6 +99,29 @@ Sovereign options: AWS GovCloud / dedicated regions, Azure Government / sovereig
 
 **Allied interoperability request?** Cross-domain guard review per data type; share models/evals only under formal agreement.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: cleared people saturate before GPUs do
+
+The baseline is 96 GPUs, 8,000 cleared users across two data centres, and roughly $410k/month fully loaded, i.e. about $51 per cleared user per month before the 30–50% cleared-staffing premium is separated out. Holding workload mix (document analysis, translation, logistics support) and utilisation constant gives a deliberately naive linear bound:
+
+$$C(k)\approx k\times \$410\mathrm{k/month},\qquad G(k)=96k\ \mathrm{GPUs},\qquad U(k)=8{,}000k\ \mathrm{users}$$
+
+At $k=3$: 288 GPUs, 24,000 users and about $1.23M/month. At $k=10$: 960 GPUs, 80,000 users and about $4.1M/month. Neither figure is a forecast, because three costs refuse to scale linearly. First, power, cooling and physically separated space arrive in tranches: 960 GPUs cannot be absorbed by the original two halls merely by buying cards, so facilities lead time, not GPU purchase orders, sets the $10\times$ schedule. Second, quarterly access recertification is human work. If each recertification plus exception handling averages only 15 minutes of reviewer and manager time, the baseline consumes $8{,}000\times0.25=2{,}000$ hours per quarter; $3\times$ needs 6,000 hours and $10\times$ needs 20,000 hours, roughly 12 full-time equivalents doing nothing else. Third, 100% admin and model-access logging into the sovereign SIEM grows with users and with model calls, while cleared SOC analysts who can legally see the content do not grow at market speed. What breaks first at $3\times$ is therefore the authorising and review pipeline — provenance review of new model bundles, recertification queues, SOC triage — showing up as onboarding delay rather than inference latency. At $10\times$ the binding constraint becomes cleared labour supply itself: automation and train-the-trainer help, but two-person rules for sensitive operations impose a hard floor of cleared pairs per shift per site, and diluting that rule to save money would void the accreditation premise. The honest lever at $10\times$ is federation into additional accredited enclaves with cross-domain guards, accepting duplicated fixed costs per enclave in exchange for keeping each authorisation boundary reviewable.
+
+### Failure drill: quarterly bundle contains a poisoned model artefact
+
+Scenario: a quarterly accredited bundle passes malware scanning, but a translation model in it has subtly memorised canary strings planted in enclave evaluation data, indicating training-data contamination or a supply-chain substitution; simultaneously its SBOM hash matches the manifest, so the failure is provenance, not file corruption. Detection: pre-production canary-extraction red-team must show zero verbatim canary reproduction above a pre-set threshold (any exact canary at temperature 0 is a stop), weight-hash comparison against the independently rebuilt artefact, and behaviour diffing on the enclave eval set with a greater than 2-point accuracy swing on any language pair treated as suspect. Containment is to quarantine the bundle in the staging enclave, keep production on the previous accredited bundle, revoke the bundle-signing approval, and notify the authorising official within the incident-plan window rather than waiting for the quarterly review. Rollback is trivial technically — the prior bundle never left production — but the programme must also re-verify every artefact from the same supplier lot and re-run extraction tests on models already live. Pass criteria: drill completes with no production exposure, quarantine decision within four working hours of the canary hit, a written provenance finding the authorising official accepts, and a re-issued bundle only after independent rebuild reproduces the weights. If any canary reaches production, the drill is failed regardless of detection speed.
+
+### Rollout and operating plan
+
+Phase A (authorising official and chief security architect own): classification and data-flow design, provenance standards, and the accreditation evidence plan; gate is written authorisation to build, abort if connectivity assumptions (air-gap versus data diode) remain undecided. Phase B (enclave platform lead and sovereign SOC lead own): build one data centre, cleared operations rota, SIEM ingestion and the emergency-patch path; gates are penetration-test findings closed or formally risk-accepted, restore-from-backup demonstrated inside the enclave, and two-person-rule coverage for every shift. Phase C (use-case owners with cleared linguist/analyst leads own): onboard document analysis first, then translation, then logistics support, each per classification level; success metrics are task accuracy against the incumbent manual process on enclave eval sets, zero verified egress outside the boundary, and recertification completion above 98% on time. Abort or pause triggers: any unverified data flow, canary leakage, SOC alert backlog older than the agreed triage SLA for two consecutive weeks, or cleared-staff attrition that breaks shift pairing. Expansion to the second data centre and to $3\times$ user numbers requires a fresh capacity tranche decision, not a quiet over-subscription of the first enclave.
+
+### Sources
+
+- [NIST SP 800-53 Rev. 5, security and privacy controls catalogue](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

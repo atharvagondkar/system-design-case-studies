@@ -4,6 +4,9 @@
 <title>Design Agentic Commerce (AI Shopping Agent with Checkout) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-agentic-commerce-ai-shopping-agent-with-checkout">Design Agentic Commerce (AI Shopping Agent with Checkout)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Agentic Commerce (AI Shopping Agent with Checkout)</span></nav><div class='page-meta'>AI System Design · 1,709 words · ~9 min read</div><article><h1 id="design-agentic-commerce-ai-shopping-agent-with-checkout">Design Agentic Commerce (AI Shopping Agent with Checkout)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An agentic commerce assistant shops on behalf of users: understands intent, searches catalogues, compares options, builds carts and checks out — with consent, spending limits, fraud controls and clear accountability for purchases.</p>
@@ -135,12 +138,39 @@
 <tr><td>Spend controls</td><td>Per-user daily cap default $250, per-order confirm threshold $75</td><td>Adjustable with step-up auth</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>User intent -&gt; structured constraints (budget/size/deadline, editable)
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">User intent</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">structured constraints (budget/size/deadline,</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">editable)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">retrieval: semantic search + hard filters (price/stock/delivery)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">comparison evidence table (total price, returns, delivery date)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">checkout: tokenised payment, idempotency, price/stock re-check</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">explicit confirmation (total + returns)</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">order tracking</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Spend caps + step-up auth above confirm threshold</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>User intent -&gt; structured constraints (budget/size/deadline, editable)
   -&gt; retrieval: semantic search + hard filters (price/stock/delivery)
   -&gt; comparison evidence table (total price, returns, delivery date)
   -&gt; checkout: tokenised payment, idempotency, price/stock re-check
   -&gt; explicit confirmation (total + returns) -&gt; order tracking
-Spend caps + step-up auth above confirm threshold</code></pre>
+Spend caps + step-up auth above confirm threshold</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design Agentic Commerce (AI Shopping Agent with Checkout)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -155,7 +185,7 @@ Spend caps + step-up auth above confirm threshold</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: 2,500 shopping tasks with constraint-satisfaction scoring (budget, attributes, deadline) and total-cost accuracy. Safety: injection tests via product listings, overspend attempts, confirmation-bypass attempts — must fail. Online: completion rate, return rate vs non-agent baseline, dispute rate, average total cost vs user budget. Any confirmed unauthorised purchase halts auto-buy features pending review.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Inference/search ~$0.045/session x 900k = $40.5k/day; payment and fraud tooling per order. Revenue: conversion lift and basket size vs returns cost — a 1-point return-rate increase on $38M daily GMV wipes out inference savings many times over, so fit accuracy outranks session cost.</p>
+<p>Inference/search ~\(0.045/session x 900k =\)40.5k/day; payment and fraud tooling per order. Revenue: conversion lift and basket size vs returns cost — a 1-point return-rate increase on $38M daily GMV wipes out inference savings many times over, so fit accuracy outranks session cost.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Launch propose-and-confirm shopping on structured partner catalogues. Phase 1: intent/constraint state, hard-filter retrieval, evidence-table comparison, injection testing via listings. Phase 2: checkout with tokenised payment, price/stock re-verification and confirmation thresholds; dispute evidence bundle live. Phase 3: scoped auto-buy for pre-approved replenishment under caps. Gate expansion on task completion within budget and return rate versus baseline, not conversion alone.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +209,21 @@ Spend caps + step-up auth above confirm threshold</code></pre>
 <p><strong>Agent buys wrong size despite constraint?</strong> Constraint state was inspectable; dispute flow uses evidence bundle, return label issued, task added to eval set.</p>
 <p><strong>Merchant feed contains injection text?</strong> Sanitised as data, merchant flagged, listing quarantined until cleaned.</p>
 <p><strong>User wants full autonomy for groceries?</strong> Scoped pre-approval: category, merchants, caps, expiry; every order still receipted with one-tap undo window where merchant allows.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-sessions-scale-merchant-goodwill-does-not">Sensitivity: sessions scale, merchant goodwill does not</h3>
+<p>Start from 900k sessions/day with 18% reaching cart, i.e. about 162k carts/day, and inference/search at $0.045/session. The arithmetic is unforgivingly linear:</p>
+<div class="math-display">\[C_{\mathrm{day}} = S_{\mathrm{sessions}} \times \$0.045, \qquad \mathrm{carts} = 0.18 \times S_{\mathrm{sessions}}\]</div>
+<p>At \(3\times\) (2.7M sessions) that is $121.5k/day of inference and roughly 486k carts; at \(10\times\) (9M sessions) it is $405k/day — about $12.2M/month before payment and fraud tooling — and 1.62M carts/day. Note the exhibit already assumes \(4\times\) sale-event peaks, so a \(10\times\) business must survive a 36M-session-equivalent peak day, not merely a 9M average. The 14M-SKU catalogue, by contrast, barely grows with sessions; embedding index cost is nearly scale-invariant, which is why cost per session must fall through caching of comparison evidence and routing simple replenishment intents to small models, or inference eats the conversion lift.</p>
+<p>The first thing to break is not compute but the merchant edge: price/stock re-verification at cart and again at payment means roughly two authoritative calls per cart, so \(10\times\) implies over 3.2M re-checks/day concentrated on whichever partners run the sale. Partner rate limits, stale-feed TTL violations and inventory contention on promoted SKUs will breach the 8-second checkout p95 long before the search tier saturates. Second is trust economics: on $38M daily GMV, a one-point return-rate increase was already enough to erase inference savings; at \(10\times\) GMV ($380M/day on the same basket maths) that same point is a returns-logistics and support-contact flood — dispute handling, not model serving, becomes the staffing constraint. Spend caps also stop being a footnote: with a $250 default daily cap and $75 confirm threshold, the fraction of orders needing step-up authentication determines checkout completion, so cap policy is a capacity variable, not just a fraud control.</p>
+<h3 id="failure-drill-stale-partner-feed-sells-items-that-are-not-there">Failure drill: stale partner feed sells items that are not there</h3>
+<p>Scenario: a partner's stock feed silently freezes for six hours during a sale; the agent keeps recommending and carting an out-of-stock hero SKU at yesterday's price. Detection: price/stock delta rate at re-verification spikes above 2% of carts for that merchant (baseline under 0.3%), checkout abandonment after re-confirmation jumps, and feed heartbeat age exceeds its TTL. Response: circuit-break that merchant to browse-only (no carting), surface honest unavailability rather than substituting silently, and honour the displayed price or offer penalty-free cancellation for orders already confirmed against the stale feed — the evidence bundle decides which. Degradation path for the wider agent: fall back to own-catalogue plus healthy partners, with comparison tables explicitly marking the missing merchant. Pass criteria: detection within 15 minutes of feed freeze in the drill, zero charges above the confirmed total, duplicate-charge rate stays at zero under forced checkout retries, and affected users receive proactive notification before they discover it via a cancelled delivery.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (propose-and-confirm, own catalogue): product owner for commerce and the trust-and-safety lead jointly own the gate — at least 85% task completion on the 2,500-task eval set, injection tests via listings all failing safe, and return rate no worse than the non-agent baseline in a randomised holdout. Phase 2 (partner checkout): payments lead owns tokenisation, idempotency and dispute evidence; merchants onboard one at a time behind feed-freshness SLAs, and any merchant breaching delta-rate thresholds is automatically demoted to browse-only. Abort criteria: a single confirmed unauthorised purchase, or dispute rate above baseline for two consecutive weeks, halts expansion and disables auto-buy. Phase 3 (scoped auto-buy for replenishment): growth owner may expand categories only where return rates and overspend complaints stay at or below baseline for a full sale cycle. Standing operation: weekly review of constraint-violation samples, monthly merchant ranking-policy audit so sponsored placement never masquerades as best match.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.stripe.com/api/idempotent_requests">Stripe, Idempotent requests (safe checkout retries)</a></li>
+<li><a href="https://www.pcisecuritystandards.org/standards/pci-dss/">PCI Security Standards Council, PCI DSS</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +236,7 @@ Spend caps + step-up auth above confirm threshold</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Agentic commerce earns trust through inspectable constraints, hard filters, re-verified checkout and confirmation thresholds. Completion within budget and return rate — not conversion alone — prove the agent shops well.</p></article><nav class='pager'><a href='0080-design-edge-ai-for-robotics-warehouse-automation.html'>&larr; Design Edge AI for Robotics / Warehouse Automation</a><a class='next' href='0082-design-a-meeting-organisational-knowledge-agent.html'>Design a Meeting &amp; Organisational Knowledge Agent &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-sessions-scale-merchant-goodwill-does-not'>Sensitivity: sessions scale, merchant goodwill does not</a><a class='toc-3' href='#failure-drill-stale-partner-feed-sells-items-that-are-not-there'>Failure drill: stale partner feed sells items that are not there</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

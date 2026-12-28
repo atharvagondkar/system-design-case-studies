@@ -4,6 +4,9 @@
 <title>Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment">Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</span></nav><div class='page-meta'>AI System Design · 1,842 words · ~9 min read</div><article><h1 id="forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment">Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A forward-deployed team must take an enterprise AI deployment from discovery to rollout: stakeholder mapping, use-case selection, data access, pilot design, integration, change management and scale-up across business units.</p>
@@ -135,12 +138,36 @@
 <tr><td>Rollout</td><td>3 BUs, 2,400 users by month 6</td><td>Support model: champions per BU + vendor office hours</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Discovery (wks 1-3): observe workflows, baseline volume/error/cost
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Discovery (wks 1-3): observe workflows, baseline volume/error/cost</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="119" text-anchor="middle">score use cases (value x feasibility x data</text>
+<text class="dg-text" x="208" y="136" text-anchor="middle">readiness)</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="128" text-anchor="middle">pick 1</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Blueprint: customer-cloud architecture, data flows, eval + rollback</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">security review in week 3</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Pilot: thin slice, 120 users, real data, outcome+adoption metrics</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Scale factory: onboarding pack per BU (data, security, training)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Discovery (wks 1-3): observe workflows, baseline volume/error/cost
   -&gt; score use cases (value x feasibility x data readiness) -&gt; pick 1
 Blueprint: customer-cloud architecture, data flows, eval + rollback
   -&gt; security review in week 3
 Pilot: thin slice, 120 users, real data, outcome+adoption metrics
-Scale factory: onboarding pack per BU (data, security, training)</code></pre>
+Scale factory: onboarding pack per BU (data, security, training)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -179,6 +206,20 @@ Scale factory: onboarding pack per BU (data, security, training)</code></pre>
 <p><strong>Data access delayed 6 weeks?</strong> Masked/synthetic data keeps build moving; pilot clock and gates renegotiated transparently, not compressed silently.</p>
 <p><strong>Users route around the tool?</strong> Adoption telemetry plus champion interviews; usually workflow fit or trust — fix the step that adds work, publish override-rate improvements.</p>
 <p><strong>Pilot succeeds but BU2 process differs?</strong> Variant analysis in scale factory; configure, don't fork — forks kill upgrade path.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-adoption-not-infrastructure-is-the-scaling-variable">Sensitivity: adoption, not infrastructure, is the scaling variable</h3>
+<p>The pilot economics rest on one identity: 11 minutes saved across 9,000 tasks/month at $0.95/min is about $94k/month at full business-unit scale. Scaling rollout \(3\times\) to roughly 7,200 users across 9 BUs, or \(10\times\) to 24,000 users across 30 BUs, multiplies gross value to about $282k/month and $940k/month only if task volume per user and adoption hold. They usually do not: later BUs have process variants, weaker champions and less sponsor attention.</p>
+<div class="math-display">\[V = A \times T \times \Delta t \times r,\qquad A: 0.70 \rightarrow 0.40 \Rightarrow V \text{ falls } 43\%\]</div>
+<p>At 40% adoption instead of the 70% target, the \(10\times\) estate yields closer to $537k/month — still large, but the support model must be staffed for the users who do show up. Champions at 1 per 150 users means 16 champions for 2,400 users, 48 at $3\times$ and 160 at $10\times$; recruiting and enabling 160 champions is a change-management programme, not a staffing line. The FDE team cost of $210k per pilot quarter does not scale linearly if the scale factory works — onboarding pack, security pack and training should make BU 10 cheaper than BU 2 — but customer-side time does scale: sponsor 2 h/week and SMEs 4 h/week per BU becomes 60 SME-hours/week across 30 BUs, and data-access approvals per BU remain the critical path because each BU's data owners and classifications differ. What breaks first is therefore the security and data-access queue: 4 integrations (IdP, CRM, document store, warehouse) with ACL mirroring must be re-proven per BU, and a single central security reviewer becomes the bottleneck long before model throughput matters. Second, eval coverage: a golden set built from the pilot BU's cases silently stops representing BU 7's workflow mix, so outcome claims degrade even while dashboards stay green.</p>
+<h3 id="failure-drill-acl-mirroring-exposes-documents-across-bus">Failure drill: ACL mirroring exposes documents across BUs</h3>
+<p>Scenario: after a customer reorganisation, CRM group memberships change but the document-store ACL sync lags; the AI assistant starts retrieving documents for users who lost access, inside the pilot BU. Detection: permission-diff monitor comparing source ACLs against the index, canary documents planted per group that must never be retrieved by outsiders, and retrieval logs showing cross-group citations. Threshold: a single canary hit pages the FDE lead and customer security immediately — this is a zero-tolerance signal, not a rate. Response: kill switch disables retrieval (the assistant degrades to no-document mode with an honest message), the affected index segment is revoked and rebuilt from source ACLs, access logs for the exposure window are exported to customer security, and rollout to the next BU freezes. Rollback is to the pre-sync index snapshot only if its ACL state is provably older-but-correct; otherwise rebuild. Pass criteria: exposure window bounded and enumerated from logs, canary suite passes across all groups including reorganised ones, ACL sync lag alarm set below 15 minutes, and security signs the restart — the pilot outcome metric does not resume counting until then.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Weeks 1–3 (FDE lead + business sponsor): 25 stakeholder interviews, process mining on 6 candidate workflows, baseline volume/error/cost, use-case scoring by value, feasibility and data readiness; security engaged and data-access requests filed in week 1. Gate: success criteria, threshold, sample size and decision date signed before building. Weeks 4–10 (2 FDE engineers + PM/DS, customer SMEs): thin-slice pilot for 120 users on real data, adoption and outcome instrumentation from day one, feedback channel with 48 h response SLA, champion training. Gate: go/no-go with the sponsor on the agreed date; a missed gate means fix-or-stop, not silent extension. Months 4–6 (scale-factory owner + BU champions): onboarding waves to 3 BUs and 2,400 users, each wave gated on support-ticket rates, champion readiness and ACL canary tests. Success metrics: outcome metric versus baseline, adoption above 70% of target users, override rate falling. Abort triggers: adoption under 40% after enablement fixes, security review failure, or sponsor loss without a deputy re-confirming criteria — each pauses scale-up while the pilot continues to be supported.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST, AI Risk Management Framework (AI RMF)</a></li>
+<li><a href="https://sre.google/workbook/canarying-releases/">Google SRE Workbook, Canarying Releases</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +232,7 @@ Scale factory: onboarding pack per BU (data, security, training)</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Forward deployment is outcome engineering: baseline first, signed success criteria, security early, thin pilot on real data, then a repeatable scale pack. Adoption and outcome metric, not licences deployed, define rollout progress.</p></article><nav class='pager'><a href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>&larr; Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</a><a class='next' href='0077-design-pilot-to-production-scaling-for-ai-features.html'>Design Pilot-to-Production Scaling for AI Features &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-adoption-not-infrastructure-is-the-scaling-variable'>Sensitivity: adoption, not infrastructure, is the scaling variable</a><a class='toc-3' href='#failure-drill-acl-mirroring-exposes-documents-across-bus'>Failure drill: ACL mirroring exposes documents across BUs</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

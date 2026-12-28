@@ -4,6 +4,9 @@
 <title>Design Real-Time Fraud Detection (Payments) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,13 +118,13 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-real-time-fraud-detection-payments">Design Real-Time Fraud Detection (Payments)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Real-Time Fraud Detection (Payments)</span></nav><div class='page-meta'>Core System Design · 1,968 words · ~10 min read</div><article><h1 id="design-real-time-fraud-detection-payments">Design Real-Time Fraud Detection (Payments)</h1>
 <blockquote>Hypothetical teaching numbers for case 34; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design synchronous fraud scoring for card/UPI-style payments: every transaction gets allow, challenge (step-up auth), or block before authorisation completes. Objective: catch fraud at a false-positive rate the business can afford, inside a 100 ms p99 scoring budget, with auditable reasons for every decline. Constraints: labels arrive weeks later as chargebacks; attackers adapt within days; a blocked good customer costs more than the transaction; rules must be deployable in minutes during an attack.</p>
 <h2 id="clarifying-questions-with-assumed-answers">Clarifying questions, with assumed answers</h2>
 <ul>
-<li>Volume and value distribution? Assume 20M transactions/day, median value $25, 99th percentile $800.</li>
+<li>Volume and value distribution? Assume 20M transactions/day, median value \(25, 99th percentile\)800.</li>
 <li>Current fraud and decline rates? Assume fraud 8 bps of value, good-customer decline rate 0.4% today.</li>
 <li>Who bears fraud loss, issuer or merchant? Assume issuer; liability shift for authenticated transactions.</li>
 <li>Latency budget inside authorisation? 100 ms p99 for scoring, hard timeout means fail-open or fail-closed by segment.</li>
@@ -136,22 +139,76 @@ Feature lookups per txn: ~40 (velocity counters, device, account, merchant)
 Velocity windows: counts/sums for 1m/10m/1h/24h per card, device, IP, merchant</code></pre>
 <p>The economics set the threshold: block only when P(fraud) x amount exceeds insult cost plus review cost. For a $25 transaction with $6 insult cost, blocking needs P(fraud) above roughly 20%; for $800, above 1%. One global threshold is therefore wrong.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/score  {txn_id, account_id, amount, currency, merchant_id, device_id,
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/score {txn_id, account_id, amount, currency, merchant_id, device_id,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ip, channel, auth_method}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">{decision: allow|challenge|block, score, reason_codes[], model_version, latency_ms}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">POST /v1/outcomes {txn_id, label: fraud|good, label_source, ts} -- delayed labels</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">POST /v1/rules {rule_id, expression, action, expires_at} -- emergency rules</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/score  {txn_id, account_id, amount, currency, merchant_id, device_id,
                  ip, channel, auth_method} 
              -&gt; {decision: allow|challenge|block, score, reason_codes[], model_version, latency_ms}
 POST /v1/outcomes {txn_id, label: fraud|good, label_source, ts}   -- delayed labels
-POST /v1/rules    {rule_id, expression, action, expires_at}       -- emergency rules</code></pre>
+POST /v1/rules    {rule_id, expression, action, expires_at}       -- emergency rules</code></pre></details></figure>
 <pre><code>transactions(txn_id, account_id, amount_minor, merchant_id, device_id, ts, decision, score)
 features_snapshot(txn_id, feature_vector_hash, model_version)  -- replay/audit
 labels(txn_id, label, source, labelled_at)
 velocity(entity_type, entity_id, window, count, sum_minor, updated_at) -- in-memory store</code></pre>
 <p>Storing the feature snapshot hash plus model version makes every decline reproducible for disputes and regulator queries.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Payment -&gt; gateway -&gt; scoring svc (same region as authorisation)
+<figure class="diagram"><svg viewBox="0 0 860 424" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Payment</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">gateway</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">scoring svc (same region as</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">authorisation)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">rules (hard blocks)</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">ML score</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">policy (score x amount)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">allow / step-up challenge / block</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Feature store (in-memory velocity counters) &lt;- async txn stream</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="365" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="390" text-anchor="middle">Decisions</text>
+<line class="dg-arrow" x1="258" y1="385" x2="306" y2="385" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="365" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="390" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="385" x2="602" y2="385" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="360" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="381" text-anchor="middle">labels, case review, model</text>
+<text class="dg-text" x="726" y="398" text-anchor="middle">retraining</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Payment -&gt; gateway -&gt; scoring svc (same region as authorisation)
   -&gt; rules (hard blocks) -&gt; ML score -&gt; policy (score x amount)
   -&gt; allow / step-up challenge / block
 Feature store (in-memory velocity counters) &lt;- async txn stream
-Decisions -&gt; Kafka -&gt; labels, case review, model retraining</code></pre>
+Decisions -&gt; Kafka -&gt; labels, case review, model retraining</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Synchronous path: API gateway to scoring service in the same region as authorisation. Feature assembly reads precomputed velocity counters and entity profiles from an in-memory store (Redis-class), updated asynchronously from the transaction stream so reads never wait on writes. A rules engine runs first for hard blocks (sanctioned merchant, confirmed stolen card, impossible velocity) because rules are explainable and instantly deployable; the ML model (gradient-boosted trees or a small neural net over tabular plus embedding features) scores the remainder; a policy layer converts score plus amount plus segment into allow/challenge/block using the expected-value threshold above. Step-up challenge (OTP/biometric) is the pressure valve: it converts would-be false positives into authenticated good transactions and shifts liability.</p>
 <p>Asynchronous path: every transaction and decision is published to a stream; stream processors update velocity counters, device-account graphs, and merchant risk stats within seconds. Labels join later; training uses matured labels only (for example transactions at least 45 days old) with sample weights correcting for the fact that blocked transactions never reveal whether they were fraud — the selective-labels problem. Champion/challenger models shadow-score live traffic before promotion. Attack response: analysts push emergency rules through the rules API with expiry; rule hit rates are monitored so a bad rule auto-disables if it blocks above a set rate.</p>
@@ -185,12 +242,28 @@ Decisions -&gt; Kafka -&gt; labels, case review, model retraining</code></pre>
 <p><strong>How do you measure model quality with 45-day label delay?</strong> Proxy labels (challenge failure, analyst-confirmed, issuer alerts) for daily monitoring, matured chargebacks for final judgement; track score distribution drift and approval rate as leading indicators.</p>
 <p><strong>A merchant complains declines spiked.</strong> Pull reason codes and feature snapshots for their transactions, compare score distribution before/after, check for a bad rule or a merchant-category change; offer challenge instead of block for their segment while investigating.</p>
 <p><strong>Attackers test cards with $1 transactions.</strong> Velocity rules on device/IP/card across merchants, amount-pattern features, and challenge on card-testing signatures; the $1 probes are cheap labels if you log them.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="economics-first-then-throughput">Economics first, then throughput</h3>
+<p>At \(20\text{M}\) transactions/day and an average value of USD 40, daily value is about USD 800M. Fraud at 8 basis points costs roughly USD 640k/day. Blocking 0.1% of good transactions insults 20k customers a day; at an assumed USD 6 margin-weighted cost each, that is about USD 120k/day, already comparable to a large share of fraud caught. Triple volume to 60M/day and the same rates imply USD 2.4B value, USD 1.92M/day fraud, and 60k false blocks costing about USD 360k/day. At ten times, 200M transactions/day carry USD 8B value, USD 6.4M/day fraud at unchanged basis points, and 200k false blocks costing about USD 1.2M/day. Throughput rises from a 5,000/s design point to 15,000/s at 3x and 50,000/s at 10x; with about 40 feature lookups per transaction, feature reads grow from 200k/s to 600k/s and then 2M/s.</p>
+<p>The decision rule explains why threshold policy matters more than raw model size:</p>
+<div class="math-display">\[\text{block if } P(\text{fraud}) \times \text{amount} &gt; \text{insult cost} + \text{review cost}.\]</div>
+<p>With a USD 6 insult cost, a USD 25 transaction needs fraud probability above roughly 24% before blocking beats allowing, while an USD 800 transaction crosses near 0.75%. What breaks first at 3x is not the scoring service, which is stateless, but hot velocity entities during card-testing attacks and the human review queue behind challenges. At 10x, label joining, feature backfills, and analyst capacity become the constraint; a model retrained on immature or selectively labelled data can look better while approving more fraud. Attackers also adapt to volume: more traffic gives them more cover, so fraud basis points should be treated as an outcome to defend, not a constant.</p>
+<h3 id="drill-velocity-counters-go-stale-during-a-card-testing-wave">Drill: velocity counters go stale during a card-testing wave</h3>
+<p>Freeze velocity-counter updates for ten minutes while replaying USD 1 probes across many merchants, devices, and IP addresses. Detection combines feature-store freshness age, scoring p99 against the 100 ms budget, timeout rate, challenge rate, approval-rate movement by merchant and BIN range, score-distribution drift, and emergency-rule hit rate. The response is segmented: low-value trusted accounts may fail open within strict caps, new or high-value accounts fail to challenge, and analysts push a narrow rule on the probe signature with an expiry time. If the rule blocks above its pre-set rate, it auto-disables and pages its owner. Rollback means restoring the previous model and policy bundle and removing emergency rules whose attack window has passed. Degradation must be alarmed, never silent: dashboards should show that decisions are being made without fresh velocity features. The drill passes if probe detection recovers, good-customer decline rate stays within its guardrail, and no segment is failed closed merely because scoring is unhealthy.</p>
+<h3 id="rollout-of-a-new-model-or-policy">Rollout of a new model or policy</h3>
+<p>Shadow-score live traffic first, compare score distributions and would-be decisions, then enable challenge-only mode for a small merchant or BIN segment before any new blocking. Fraud data science owns model quality and label maturity, payments engineering owns latency and timeout policy, risk operations owns rules and review capacity, and compliance owns reason codes and audit replay. Promote when approval rate, challenge pass rate, proxy fraud signals, and p99 latency stay inside pre-agreed bands for a full peak cycle. Abort if good-customer declines rise more than the approved tolerance, a rule's hit rate spikes without matching attack evidence, feature freshness breaches its SLO, or reason codes cannot reproduce sampled decisions. Final judgement waits for matured chargebacks; daily promotion decisions use proxies, but they should be labelled as proxies in the launch review.</p>
+<p>Challenge capacity deserves the same arithmetic as blocking. If step-up challenges rise from 2% to 6% of transactions during an attack, that is 1.2M challenges a day at baseline volume and 12M at 10x, with OTP cost, abandonment, and support contacts attached. Monitor challenge pass rate by segment so the pressure valve does not quietly become a decline path for legitimate customers.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.stripe.com/radar">Stripe Radar documentation</a></li>
+<li><a href="https://docs.stripe.com/radar/rules">Stripe, Fraud prevention rules</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Expected-value thresholding 25; latency and feature architecture 25; label delay and selective labels 20; rules/ML/policy separation 15; failure policy by segment 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Score synchronously inside authorisation: hard rules first for instant attack response, an ML model over in-memory velocity and graph features, then a policy layer that blocks only when probability times amount beats the cost of insulting a good customer — so thresholds vary by amount, and step-up challenge absorbs the uncertain middle. At a hypothetical 5,000 transactions per second peak, features must be precomputed and in-region to hold 100 ms p99. Training respects 45-day label maturity and selective labels, or the model quietly learns to agree with itself."</p></article><nav class='pager'><a href='0033-design-a-recommendation-system-for-you-feed.html'>&larr; Design a Recommendation System (For-You Feed)</a><a class='next' href='0035-design-an-ai-inference-platform-llm-serving.html'>Design an AI Inference Platform (LLM Serving) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#economics-first-then-throughput'>Economics first, then throughput</a><a class='toc-3' href='#drill-velocity-counters-go-stale-during-a-card-testing-wave'>Drill: velocity counters go stale during a card-testing wave</a><a class='toc-3' href='#rollout-of-a-new-model-or-policy'>Rollout of a new model or policy</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

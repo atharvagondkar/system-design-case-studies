@@ -132,6 +132,31 @@ Library check: S2 cells come from Google's S2 geometry library for spatial index
 
 **EV fleet constraints?** Battery/range as driver state in matching; charging station routing between trips.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: cells get hot before stores get big
+
+The baseline carries $20$M trips/day, $2{,}000$ requests/s at peak, $2$M online drivers pinging every four seconds ($500$k location updates/s), $200$k tracking pushes/s and a naive $100$k routing queries/s if fifty candidates were scored exactly per request. At $3\times$: $60$M trips/day, $6{,}000$ requests/s, $6$M drivers, $1.5$M location updates/s, $600$k pushes/s and $300$k naive routing queries/s. At $10\times$: $200$M trips/day, $20{,}000$ requests/s, $20$M drivers, $5$M updates/s, $2$M pushes/s and a million routing queries/s:
+
+$$R_{\text{naive}}=\lambda_{\text{request}}\times 50,\qquad L=\frac{N_{\text{drivers}}}{4\,\mathrm{s}}$$
+
+Latest-location memory is almost a rounding error by comparison — $200\,\mathrm{MB}$ becoming $600\,\mathrm{MB}$ and $2\,\mathrm{GB}$ before replication. What breaks first is locality: a stadium cell holding $5{,}000$ drivers turns candidate retrieval and batch assignment into a hotspot, while surge zones that are too small oscillate as demand and supply chase each other. Trip records grow from $40\,\mathrm{GB/day}$ to $120$ and $400\,\mathrm{GB/day}$, manageable with city sharding. The design responses are approximate road-ETA from cell graphs with exact routing only for the chosen driver, batch matching windows in dense zones, adaptive ping frequency, and surge smoothing with hysteresis. Adding database capacity does none of that.
+
+### Drill: stadium exit plus a city-shard fault
+
+Rehearse $30{,}000$ requests leaving one venue in fifteen minutes while one matching shard restarts. Detection: match p95 beyond the $10$-second target, offer acceptance falling below $60\%$, driver location freshness worse than $5$ seconds for on-trip drivers, double-assignment attempts rejected by compare-and-swap spiking, and surge multiplier changing more than twice in five minutes in adjacent zones. City operations opens designated pickup zones, pre-positions incentives and applies any regulatory or emergency fare cap. Engineering widens candidate radius, falls back from batch optimisation to greedy assignment for the affected cells, sheds idle-driver ping frequency from four to ten seconds while protecting on-trip tracking, and keeps assignment atomic even if that means queueing requests honestly. Rollback re-enables batch matching cell by cell after match p95 and acceptance recover for thirty minutes; abort and hold new requests with clear messaging if trip state cannot be persisted, because a matched ride that vanishes is a safety failure, not a latency event.
+
+### Rollout and ownership
+
+Roll matching changes out by zone type: airport queues, downtown grid and suburbs behave differently and should not share one launch verdict. Marketplace engineering owns matching and geo-index cells, pricing owns surge smoothing and caps, safety owns share-trip and SOS paths, city operations owns pickup zones and driver communication, and payments owns fare finalisation. Use geographic holdouts for at least two weekend peaks. Success means pickup ETA improves or holds, match p95 stays under $10$ seconds in dense areas, driver earnings dispersion does not widen materially, and upfront fares are honoured. Abort if cancellations after assignment rise by a percentage point, if destination-filter abuse concentrates long trips on a few drivers, or if surge oscillation complaints cluster in newly sized zones.
+
+Shared rides and airport queues each bend the matching maths in opposite directions. Pooling turns assignment into route-insertion optimisation — every candidate rider adds detour checks against passengers already aboard — so compute per request rises sharply and only dense corridors justify it. Airports are the reverse: demand is predictable, supply queues for hours, and fairness (first-in-first-out with rematch priority after a rider cancellation) matters more than shaving seconds off pickup ETA. Electric fleets add state that decays: a driver at $15\%$ charge is not equivalent supply for a $40\,\mathrm{km}$ trip, so battery and charger proximity belong in matching features before low-charge drivers are offered trips they must decline. Fare disputes scale with trip volume even at a constant dispute rate; keeping the quote snapshot, route trace and surge inputs per trip turns most disputes into a lookup rather than an investigation. Safety tooling has a similar quiet scaling law — trip-share links and SOS events are rare per trip, but at $20$M trips/day even a $0.01\%$ rate is $2{,}000$ events/day needing staffed response paths.
+
+### Sources
+
+- [S2 geometry library](https://s2geometry.io/)
+- [H3 geospatial indexing overview](https://h3geo.org/docs/core-library/overview/)
+
 ## Rubric and closing
 
 Rubric: requirements/trip lifecycle (15), location/matching capacity maths (25), geo index + matching optimisation (25), surge/ETA/fare integrity (20), safety/fraud (10), failure isolation (5).

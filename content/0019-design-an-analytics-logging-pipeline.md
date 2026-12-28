@@ -119,6 +119,31 @@ Ingestion scales statelessly; Kafka partitions by user for ordering/session stat
 
 **Backfill after a bug?** Replay raw archive through fixed processor into versioned tables; swap views atomically.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Where the arithmetic bends
+
+The baseline is $10^{10}$ events/day at $500\,\mathrm{B}$, i.e. $5\,\mathrm{TB/day}$, $58\,\mathrm{MB/s}$ average and roughly $300\,\mathrm{MB/s}$ at peak, compressing to $0.5$–$1\,\mathrm{TB/day}$ in Parquet. Tripling traffic gives $30$B events, $15\,\mathrm{TB/day}$ raw, $174\,\mathrm{MB/s}$ average and about $900\,\mathrm{MB/s}$ peak; columnar growth becomes $1.5$–$3\,\mathrm{TB/day}$, so thirteen months is nearer $750\,\mathrm{TB}$ than the stated $250\,\mathrm{TB}$. At $10\times$ the figures are $100$B events, $50\,\mathrm{TB/day}$ raw, $580\,\mathrm{MB/s}$ average, $3\,\mathrm{GB/s}$ peak and $5$–$10\,\mathrm{TB/day}$ stored, or roughly $2.5\,\mathrm{PB}$ over the retention window:
+
+$$V_{13\mathrm{mo}}\approx 395\ \mathrm{days}\times \frac{5\ \mathrm{TB/day}\times k}{5\text{--}10},\qquad k\in\{3,10\}$$
+
+Ingestion bandwidth is purchasable; state is not so forgiving. A 24-hour exact dedupe window must remember $30$B identifiers at $3\times$ and $100$B at $10\times$ before Bloom-filter false positives are even considered, while sessionisation state grows with distinct users rather than events. Those two operators therefore break before Kafka disk does, especially if a new property such as full URL joins user, event and country in a rollup key. Query cost breaks next: $10$k dashboard queries/day is harmless against cubes, but if ad-hoc scans scale with data, each unpruned month scan reads ten times the bytes. Logs are the quiet multiplier — $50\,\mathrm{TB/day}$ before filtering becomes $150$ or $500\,\mathrm{TB/day}$ if service count and verbosity grow in step, dwarfing product events unless WARN-plus filtering and INFO sampling are enforced at the agent. The first corrective levers are shorter exact-dedupe windows backed by warehouse merge dedupe, sketch-only uniques, partition pruning budgets per query, and per-team ingestion quotas with chargeback.
+
+### Drill: a bad checkout schema at peak
+
+Rehearse a mobile release that emits `amount` as a localised string for `checkout_completed`, doubling quarantine volume during a sale. Detection is specific: quarantine rate above $0.5\%$ of accepted events for five minutes, schema-violation alerts naming one `schema_version`, stream watermark lag beyond $120$ seconds, and dashboard freshness breaching the one-minute target while raw Kafka lag stays flat — that combination separates a validation fault from a capacity fault. The data-platform on-call freezes promotion of that schema version, routes the offending version to quarantine without rejecting the whole batch, and keeps serving rollups from the last good version with a visible freshness banner. Rollback is a processor-version revert, not a data edit; once the client fix or a tolerant parser ships, quarantined and raw events replay into versioned rollup tables, late-window restatement covers seven days, and views swap atomically. Abort replay if reconciliation against warehouse recomputation differs by more than $0.1\%$ for checkout counts, because a fast but wrong funnel is worse than a labelled stale one.
+
+### Rollout and ownership
+
+Migrate event families one at a time, starting with low-volume internal events, then checkout. The tracking-plan owner in product analytics approves names and properties; data platform owns registry, ingestion and replay tooling; privacy engineering signs consent and PII blocklists; SRE owns lag and quarantine alerts; client teams own SDK buffering behaviour. Dual-write old and new schemas for fourteen days, compare counts daily, and only then retire the old version. Success means quarantine below $0.1\%$, duplicate rate after dedupe below $0.01\%$, dashboard p95 under $10$ seconds and cost per GB flat within $10\%$. Abort and return to the prior schema if PII appears in properties, consent-dropped events are stored, or count divergence exceeds $0.5\%$ for two consecutive days.
+
+A subtler sensitivity is property cardinality rather than event count. Adding one high-cardinality dimension — say a campaign identifier with $2$M values — to a minute rollup can multiply cube cells even while raw volume is unchanged, turning a dashboard query that pruned to one date partition into a scan across hundreds of small Parquet files. Guard this with a pre-launch cardinality estimate from sampled events: if projected distinct dimension tuples exceed the cube budget, the property stays in the raw overflow column until a typed, aggregated design is reviewed. Deletion work scales similarly awkwardly. A single user erasure touching thirteen months of partitions is a row-delete and compaction job, but a regulatory request covering a whole country cohort becomes a rewrite of much of the $250\,\mathrm{TB}$ hot set; crypto-shredding per-user keys bounds that cost only if keys were separated from the start. Late mobile flushes after a holiday weekend are old by timestamp but new by arrival, so watermarks report event-time completeness and arrival backlog separately.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Apache Iceberg documentation](https://iceberg.apache.org/docs/latest/)
+
 ## Rubric and closing
 
 Rubric: requirements/privacy (15), volume/compression/state maths (20), ingestion/schema/dedupe (25), stream rollups + lakehouse query design (20), identity/sessionisation (10), cost/failure handling (10).

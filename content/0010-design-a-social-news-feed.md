@@ -117,6 +117,39 @@ Ranking service timeout → serve pre-rank order; feature store degradation → 
 
 **Ads in feed?** Reserved slots in re-rank with auction candidates scored on value + revenue; frequency caps and separation rules; organic ranking unchanged.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### What triples, what breaks
+
+Take the stated peak as the unit: $400{,}000$ feed requests/s, $100$ heavy-model candidates after pre-ranking, $20$ KB of metadata per page, and roughly $1.16$ million inbox writes/s from ordinary authors. Heavy scoring therefore starts at $40$ million scores/s and metadata egress at $8$ GB/s. A $3\times$ session surge — a major live event, not $3$ billion new users — implies $1.2$ million requests/s, $120$ million heavy scores/s, $24$ GB/s before media, and, if posting rises in proportion, about $3.5$ million inbox writes/s. The first wall is inference queueing inside the $80$ ms ranking slice: batching efficiency improves briefly, then p95 latency climbs because every request still waits for its slowest feature shard. Feature-store hot keys for a few viral posts are second; the wide-column inbox, being partitionable by recipient, is comparatively comfortable.
+
+At $10\times$, the arithmetic stops being a capacity purchase and becomes a product change:
+
+$$
+R_{10}=4.0\times10^{6}\ \mathrm{req/s},\qquad
+H_{10}=R_{10}\times100=4.0\times10^{8}\ \mathrm{heavy\ scores/s},\qquad
+E_{10}=80\ \mathrm{GB/s}
+$$
+
+Even cutting heavy candidates from $100$ to $30$ leaves $120$ million scores/s. User embeddings would not grow if sessions rather than people multiplied, which is the useful distinction: storage stays near $512$ GB, while compute, seen-state writes and impression logging grow tenfold. Impression logging is the quiet casualty — $4$ million pages/s $\times 20$ posts is $80$ million impression records/s before likes are counted, so training-data ingestion and the recent-seen store need sampling or aggregation long before the inbox does. The planned degradation ladder is therefore candidate count first ($1{,}000\to300\to200$), then heavy-model depth, then recommended-source quota, preserving followed-account freshness and privacy filtering throughout.
+
+### Drill: a ranking deploy that learns to love outrage
+
+Quarterly, inject a shadow model whose hide/report weight is accidentally ten times too small into $1\%$ of traffic in one region during a simulated celebrity-post spike. Detection is not engagement rising — that is expected and misleading — but hide rate per $1{,}000$ impressions exceeding its seven-day same-hour baseline by $25\%$ for ten minutes, report rate doubling, and author-concentration (share of impressions from the top $0.1\%$ of authors) crossing its guardrail while p95 stays deceptively healthy. The ranking on-call freezes model promotion, the feed SRE shifts the canary cohort back to the previous model snapshot, and candidate quotas temporarily favour followed accounts over recommendations. Rollback is complete only when hide rate returns within $5\%$ of baseline and the snapshot cursor proves no user received a mixed-model page sequence. Any post whose safety label changed during the drill is rechecked at hydration rather than trusted from cache.
+
+### Rollout and ownership
+
+A new ranker ships as: offline replay owned by the ranking lead; shadow scoring with no user-visible effect, owned by ML platform; $0.1\%$, $1\%$ and $10\%$ canaries gated jointly by ranking, trust-and-safety and feed SRE; then regional expansion. Success requires p95 below $300$ ms, no privacy-filter regressions in sampled audits, hide/report rates no worse than control, and meaningful-interaction gains that survive position-bias correction. Abort on any confirmed privacy leak, a sustained $10\%$ relative hide-rate increase, fan-out lag above $60$ s for ordinary authors, or inference cost per $1{,}000$ pages rising $20\%$ without quality gain. Product owns the value weights; nobody tunes them during an incident to make a graph look better.
+
+### A note on candidate quotas under stress
+
+Quota policy is where capacity and editorial judgement collide. If recommended candidates are cut first during a surge, the feed becomes safer and cheaper but also narrower, and new authors lose the exploration impressions that keep the graph from fossilising. Reserve a small exploration slice even in degraded mode, funded by trimming heavy candidates for users with abundant followed content. Conversely, a user who follows twelve accounts needs recommendations to fill a page at all. Measure degraded-mode quality separately by follow-graph density; a global average will hide the cold-start users whom load shedding hurt most.
+
+### Sources
+
+- [Meta Engineering, News Feed ranking powered by machine learning](https://engineering.fb.com/2021/01/26/core-infra/news-feed-ranking/)
+- [Meta Engineering, client-side ranking for feed stories](https://engineering.fb.com/2016/10/20/networking-traffic/client-side-ranking-to-more-efficiently-show-people-stories-in-feed/)
+
 ## Rubric and closing
 
 Rubric: requirements/degradation (15), capacity incl. scoring funnel maths (25), candidate generation + hybrid fan-out (20), ranking stages and feedback loops (20), pagination/seen/privacy (10), failure fallbacks (10).

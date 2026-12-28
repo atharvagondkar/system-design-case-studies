@@ -4,6 +4,9 @@
 <title>Design a Customer Support Copilot (Agent Assist + Auto-Resolve) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-customer-support-copilot-agent-assist-auto-resolve">Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</span></nav><div class='page-meta'>AI System Design · 1,812 words · ~9 min read</div><article><h1 id="design-a-customer-support-copilot-agent-assist-auto-resolve">Design a Customer Support Copilot (Agent Assist + Auto-Resolve)</h1>
 <blockquote>Hypothetical teaching numbers for case 58; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design support AI with two modes: copilot assisting human agents (suggested replies, summaries, next actions) and auto-resolve bot handling routine tickets end to end. Objective: average handle time down 30% on assisted tickets, auto-resolve 40% of routine volume at CSAT parity, no wrong refunds/cancellations. Constraints: knowledge base is messy and partly outdated; agents distrust tools that waste their time; some intents are regulated or high-emotion; every automated action must be auditable and reversible where possible.</p>
@@ -138,12 +141,38 @@ Knowledge: 50k articles/SOPs -&gt; 400k chunks; retrieval top-8 per turn
 Review: QA sample 2% auto-resolved + all low-confidence = ~3k reviews/day</code></pre>
 <p>Suggestion latency and acceptance rate decide copilot value; a brilliant suggestion after the agent already typed the reply is worth zero.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/copilot/suggest {ticket_id, conversation, agent_id}
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/copilot/suggest {ticket_id, conversation, agent_id}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">{draft_reply, citations[], suggested_actions[], confidence}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">POST /v1/copilot/summarise {ticket_id}</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">summary, intent, sentiment, entities</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">POST /v1/autoresolve/sessions {customer_id, channel}</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">bot conversation</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">POST /v1/actions/execute {action, ticket_id, actor: bot|agent, idempotency_key}</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">POST /v1/feedback {suggestion_id, accepted|edited|rejected, edit_diff_ref}</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/copilot/suggest {ticket_id, conversation, agent_id}
   -&gt; {draft_reply, citations[], suggested_actions[], confidence}
 POST /v1/copilot/summarise {ticket_id} -&gt; summary, intent, sentiment, entities
 POST /v1/autoresolve/sessions {customer_id, channel} -&gt; bot conversation
 POST /v1/actions/execute {action, ticket_id, actor: bot|agent, idempotency_key}
-POST /v1/feedback {suggestion_id, accepted|edited|rejected, edit_diff_ref}</code></pre>
+POST /v1/feedback {suggestion_id, accepted|edited|rejected, edit_diff_ref}</code></pre></details></figure>
 <pre><code>tickets(ticket_id, customer_id, channel, intent, status, assignee, csat, created_at)
 suggestions(suggestion_id, ticket_id, draft_ref, citations JSONB, confidence, outcome)
 actions(action_id, ticket_id, type, payload JSONB, actor, state, reversible_until)
@@ -155,7 +184,51 @@ qa_reviews(ticket_id, reviewer, verdict, failure_category, ts)</code></pre>
 <p>Auto-resolve surface: bot handles allowlisted intents with confidence thresholds per intent; deterministic flows for identity verification and money actions with confirmation; LLM for understanding and phrasing. Handoff to human on low confidence, negative sentiment, regulated topic, or customer request — with summary, intent, actions already taken, and suggested next step so the customer never repeats. Routing decides bot versus human at ticket creation by intent, customer tier, and predicted complexity; VIP/complex go straight to humans with copilot.</p>
 <p>Quality system: QA sampling of auto-resolved and assisted tickets, CSAT by mode/intent, containment with resolution verification (ticket reopened within 7 days counts as failure), suggestion acceptance and edit-distance tracking. Knowledge gaps mined from low-confidence and rejected suggestions into content backlog. Model/prompt releases canary by ticket percentage with AHT/CSAT/accuracy gates.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Customer chat/email/voice] -&gt; [Router: intent, tier, complexity]
+<figure class="diagram"><svg viewBox="0 0 860 824" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Customer chat/email/voice]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Router: intent, tier, complexity]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">routine+confident complex/VIP/regulated</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Auto-resolve bot] [Human agent desktop]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">allowlisted intents [Copilot: cited drafts,</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">confirm money actions summaries, 1-click actions]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">warm handoff</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">summary + actions taken</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="626" text-anchor="middle">[Knowledge: help/SOPs, versioned]</text>
+<line class="dg-arrow" x1="406" y1="622" x2="454" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="626" text-anchor="middle">[Hybrid retrieval + citations]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="710" text-anchor="middle">[Scoped tools: orders, refunds]</text>
+<line class="dg-arrow" x1="406" y1="706" x2="454" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="710" text-anchor="middle">[Action API: audited, reversible]</text>
+<line class="dg-arrow" x1="430" y1="730" x2="430" y2="764" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="794" text-anchor="middle">[QA: reopen&lt;=7d, CSAT, edit diffs]</text>
+<line class="dg-arrow" x1="406" y1="790" x2="454" y2="790" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="770" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="794" text-anchor="middle">[Content/model fix backlog]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Customer chat/email/voice] -&gt; [Router: intent, tier, complexity]
                                    |                     |
                     routine+confident               complex/VIP/regulated
                                    v                     v
@@ -167,7 +240,7 @@ qa_reviews(ticket_id, reviewer, verdict, failure_category, ts)</code></pre>
                                        summary + actions taken
 [Knowledge: help/SOPs, versioned] -&gt; [Hybrid retrieval + citations]
 [Scoped tools: orders, refunds]  -&gt; [Action API: audited, reversible]
-[QA: reopen&lt;=7d, CSAT, edit diffs] -&gt; [Content/model fix backlog]</code></pre>
+[QA: reopen&lt;=7d, CSAT, edit diffs] -&gt; [Content/model fix backlog]</code></pre></details></figure>
 <h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
 <div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Shared brain, copilot + auto-resolve (recommended)</td><td>Scale, mixed complexity</td><td>Tiny volume: help centre search enough</td></tr>
@@ -198,12 +271,26 @@ qa_reviews(ticket_id, reviewer, verdict, failure_category, ts)</code></pre>
 <p><strong>Auto-resolve CSAT drops on one intent.</strong> Lower that intent's confidence threshold or remove from allowlist, QA-review failures, check knowledge freshness for that topic.</p>
 <p><strong>Wrong refund issued by bot.</strong> Action audit shows policy check and confirmation; reverse if possible, tighten refund cap/confirmation for bot, add eval cases from the incident.</p>
 <p><strong>Knowledge base contradicts itself.</strong> Source-rank and freshness in retrieval, conflict flagging to owners, copilot cites the authoritative SOP; content governance is part of the system.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-agent-hours-and-qa-sampling-break-before-inference">Sensitivity: agent hours and QA sampling break before inference</h3>
+<p>At \(3\times\) volume — 600k tickets/day — auto-resolve at the same mix handles about 156k tickets/day and humans still take 444k. Assisted handle time is \(444\mathrm{k}\times 8\) minutes \(\approx\) 59.1k agent-hours/day; a 30% AHT cut saves roughly 17.7k hours/day, about $212k/day at the hypothetical $12/hour loaded. Copilot traffic becomes 2.7M suggestion/summary calls/day and auto-resolve 780k calls/day. At \(10\times\) (2M tickets/day) the same ratios give 520k auto-resolved, 1.48M human tickets and 197k agent-hours/day before any AHT saving:</p>
+<div class="math-display">\[H_{10\times}=1.48\mathrm{M}\times\frac{8}{60}\approx197\mathrm{k\ agent\!-\!hours/day},\quad \text{30\% saving}\approx \$710\mathrm{k/day}\]</div>
+<p>Inference scales horizontally; people do not. The 3,000-agent baseline implies roughly 49 assisted tickets per agent per day already, so \(3\times\) demand with flat headcount silently converts into queue wait, overtime and attrition unless auto-resolve share rises or intent mix shifts — and raising auto-resolve share by loosening confidence thresholds is precisely how wrong refunds happen. Second break is quality assurance: 2% sampling plus low-confidence review is about 9k reviews/day at \(3\times\) and 30k/day at \(10\times\), a QA organisation larger than many support teams. Sampling must become risk-stratified (all money actions above a value, all regulated intents, random tail for unbiased CSAT/reopen estimates) rather than uniform. Third, the 400k-chunk knowledge base does not grow with tickets, but its error blast radius does: one stale refund SOP retrieved into 2.7M daily suggestions manufactures consistent, cited, wrong answers at a rate no agent workforce can out-edit. Knowledge freshness SLAs therefore tighten with scale, and suggestion latency under 2 s gets harder as retrieval and LLM pools contend during sale-day surges that correlate exactly with ticket spikes.</p>
+<h3 id="failure-drill-stale-sop-auto-refunds-a-discontinued-plan">Failure drill: stale SOP auto-refunds a discontinued plan</h3>
+<p>Scenario: a pricing change retires a plan, but the old SOP still authorises full refunds; the bot, correctly citing the retrieved passage, refunds customers who should receive pro-rated amounts, and agents accept the same cited draft. Detection: refund-action rate for that intent up more than 50% week over week, average refund value drifting from finance's expected distribution, QA sample flagging citation-to-policy-version mismatch, and reopen/complaint tags mentioning the plan name. Thresholds are per intent, because blended metrics hide a single broken intent inside 200k daily tickets. Containment: Support Operations kills that intent from the auto-resolve allowlist within the hour (bot hands off with summary), Knowledge Management marks the SOP superseded so retrieval stops serving it, and the copilot switches to a banner warning agents on affected tickets. Rollback here is content rollback — restore the prior knowledge version and prompt/policy bundle together, since they were released together — followed by a lookback query over the action audit log to list every affected refund for finance-approved remediation; customers are not clawed back silently. Pass criteria: time from first anomalous refund to allowlist kill under 4 hours in the drill, 100% of affected actions enumerated from audit records, zero further auto-refunds on the intent after the kill, and a regression eval case added so the retired-plan scenario is tested on every knowledge release.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (copilot only, two queues, 300 agents): Agent Experience owns desktop integration and latency, Knowledge team owns citation quality; gate is suggestion acceptance above 50% with edit distance falling, because a copilot agents ignore cannot later be trusted to auto-resolve. Phase 2 (auto-resolve three highest-volume routine intents, confidence-gated): Support Operations owns allowlist and thresholds, Finance owns refund caps; abort an intent if 7-day reopen rate exceeds the human baseline or CSAT trails by more than 3 points. Phase 3 (expand intents and languages, incident-mode macros): Quality team owns stratified QA and the content-gap backlog mined from rejections. Phase 4 (voice transcripts, proactive status answers during outages): only with sentiment-based handoff proven, since high-emotion contacts are where automation does reputational damage. Weekly operating review tracks AHT, acceptance, reopen, CSAT by mode and intent, and knowledge-staleness age; the explicit anti-goal, stated in the review charter, is containment without resolution.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+<li><a href="https://www.w3.org/WAI/standards-guidelines/wcag/">W3C Web Accessibility Initiative, WCAG standards and guidelines</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Two-mode architecture 25; AHT/deflection economics 20; grounding/citations/knowledge quality 20; handoff and action safety 20; quality measurement 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"One grounded brain, two surfaces: copilot drafts with citations inside the agent desktop, nothing auto-sent, acceptance and edit diffs measured; auto-resolve bot only for allowlisted intents above per-intent confidence thresholds, with deterministic confirmation for money actions and warm handoff carrying summary and actions taken. At a hypothetical 200k tickets a day, a 30% AHT cut plus 52k auto-resolved routine tickets is the prize, guarded by reopen rate and CSAT so containment never masquerades as resolution."</p></article><nav class='pager'><a href='0057-design-a-payments-ai-assistant-merchant-consumer.html'>&larr; Design a Payments AI Assistant (Merchant &amp; Consumer)</a><a class='next' href='0059-design-a-sales-crm-copilot.html'>Design a Sales / CRM Copilot &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-agent-hours-and-qa-sampling-break-before-inference'>Sensitivity: agent hours and QA sampling break before inference</a><a class='toc-3' href='#failure-drill-stale-sop-auto-refunds-a-discontinued-plan'>Failure drill: stale SOP auto-refunds a discontinued plan</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

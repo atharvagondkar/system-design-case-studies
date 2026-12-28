@@ -4,6 +4,9 @@
 <title>Design LLM Chat at Scale (ChatGPT-like Product) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-llm-chat-at-scale-chatgpt-like-product">Design LLM Chat at Scale (ChatGPT-like Product)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design LLM Chat at Scale (ChatGPT-like Product)</span></nav><div class='page-meta'>Core System Design · 1,923 words · ~10 min read</div><article><h1 id="design-llm-chat-at-scale-chatgpt-like-product">Design LLM Chat at Scale (ChatGPT-like Product)</h1>
 <blockquote>Hypothetical teaching numbers for case 36; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a consumer LLM chat product: streaming answers, conversation history, file uploads, tools (search, code execution), free and paid tiers, abuse controls. Objective: p95 time-to-first-token under 1 s, answers stream smoothly, history syncs across devices, unit cost per free user stays inside a set budget. Constraints: viral demand spikes 10x in a day; jailbreaks and spam are constant; long conversations grow context and cost quadratically if handled naively; safety filtering must not add seconds.</p>
@@ -137,11 +140,34 @@ History storage: 400M msgs x 2 KB = 800 GB/day; 1 year hot-ish = ~300 TB
 Uploads: 2% of messages carry a file, avg 2 MB -&gt; 16 TB/day ingest</code></pre>
 <p>Cost control is a routing problem: if 70% of free-tier prompts are simple (rewrite, summarise short text, factual), a classifier sending them to the smallest model cuts free-tier GPU cost roughly in half at equal measured quality.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/conversations                 -&gt; {conversation_id}
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">POST /v1/conversations</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">{conversation_id}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">POST /v1/conversations/{id}/messages {content, attachments[], client_msg_id}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">SSE: token | tool_call | citation | done {usage, message_id}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">GET /v1/conversations?cursor= POST /v1/messages/{id}/feedback {rating}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">POST /v1/uploads</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">presigned URL, then virus/OCR pipeline</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/conversations                 -&gt; {conversation_id}
 POST /v1/conversations/{id}/messages   {content, attachments[], client_msg_id}
      -&gt; SSE: token | tool_call | citation | done {usage, message_id}
 GET  /v1/conversations?cursor=         POST /v1/messages/{id}/feedback {rating}
-POST /v1/uploads                       -&gt; presigned URL, then virus/OCR pipeline</code></pre>
+POST /v1/uploads                       -&gt; presigned URL, then virus/OCR pipeline</code></pre></details></figure>
 <pre><code>users(user_id, tier, quota_state, region, training_opt_out)
 conversations(conversation_id, user_id, title, created_at, updated_at, deleted_at)
 messages(message_id, conversation_id, role, content_ref, token_count, model, ts)
@@ -149,12 +175,50 @@ attachments(attachment_id, message_id, object_key, mime, extracted_text_ref, sca
 usage_ledger(user_id, day, in_tokens, out_tokens, tool_calls, cost_units)</code></pre>
 <p>Message content in object storage with metadata in a sharded relational store; conversation list reads are the hot query, so index (user_id, updated_at) and cache first page.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client -&gt; edge (TLS, SSE/WS) -&gt; session svc (auth, tier quota)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">edge (TLS, SSE/WS)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">session svc (auth, tier quota)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">append user msg</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">context assembly (summary + recent turns</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">attachment chunks + tool results)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="290" text-anchor="middle">complexity router</text>
+<line class="dg-arrow" x1="258" y1="286" x2="306" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="266" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">flagship / fast model pool</text>
+<line class="dg-arrow" x1="554" y1="286" x2="602" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="266" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="290" text-anchor="middle">token stream</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Safety classifiers: input in parallel, output streaming (can cut)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">History/uploads</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">sharded store + object storage</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client -&gt; edge (TLS, SSE/WS) -&gt; session svc (auth, tier quota)
   -&gt; append user msg -&gt; context assembly (summary + recent turns
      + attachment chunks + tool results)
   -&gt; complexity router -&gt; flagship / fast model pool -&gt; token stream
 Safety classifiers: input in parallel, output streaming (can cut)
-History/uploads -&gt; sharded store + object storage</code></pre>
+History/uploads -&gt; sharded store + object storage</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Edge terminates TLS and SSE/WebSocket; a session service authenticates, checks tier quota (messages/day and tokens/day, token-bucket with daily reset), and appends the user message before generation starts so a disconnect never loses the prompt. Context assembly builds the prompt: system instructions, conversation summary of older turns, recent turns verbatim, retrieved attachment chunks, tool results. Summarisation triggers when history exceeds a token budget (for example 6k tokens for free, 32k paid), replacing old turns with a structured summary; this bounds cost and latency as conversations lengthen.</p>
 <p>Generation goes through the inference platform (case 35) with model routing: complexity classifier plus tier picks flagship or fast model; safety input classifier runs in parallel with prefill, output classifier streams alongside tokens and can cut the stream. Tool calls pause generation, execute in isolated sandboxes (code: no network, CPU/memory/time caps; search: allowlisted fetch with citation capture), then resume with results injected. Streaming uses SSE with heartbeat and resume token; partial assistant message is persisted incrementally every ~50 tokens so reconnect shows the same text.</p>
@@ -188,12 +252,28 @@ History/uploads -&gt; sharded store + object storage</code></pre>
 <p><strong>Users complain answers got worse after a router change.</strong> Compare quality by routed segment on eval set plus thumbs rate; router thresholds are versioned config with instant rollback; check whether simple-prompt classifier drifted.</p>
 <p><strong>How do you stop one user scripting 100k free messages?</strong> Token and message quotas, device/IP/account graph signals, proof-of-work or phone verification at thresholds, and cost anomaly alerts per account cohort.</p>
 <p><strong>Long conversation must remember turn 3 exactly.</strong> Summary plus verbatim recent turns loses detail; add retrieval over the conversation's own messages so exact recall is a search, not a hope.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="what-a-viral-product-does-to-the-unit-economics">What a viral product does to the unit economics</h3>
+<p>The baseline assumes \(50\text{M}\) DAU, 400M messages/day, about 660B tokens/day, 25k message starts/s at peak, and roughly 560k output tokens/s while streams are in flight. Free-tier serving needs about 48 GPUs at peak and paid flagship serving about 34, before headroom, redundancy, and safety classifiers. History adds about 800 GB/day and uploads about 16 TB/day. Tripling messages gives 1.2B/day, roughly 1.98 trillion tokens/day, 75k peak starts/s, about 1.68M output tokens/s, and GPU needs near 144 free plus 102 paid on unchanged routing. At ten times, the product handles 4B messages/day, about 6.6 trillion tokens/day, 250k peak starts/s, roughly 5.6M output tokens/s, about 480 free and 340 paid GPUs before headroom, 8 TB/day of history, and 160 TB/day of uploads.</p>
+<p>The router is the economic shock absorber. If 70% of free prompts are simple and can use the smallest model at equal measured quality, free-tier GPU cost can fall by roughly half; if router accuracy degrades and complex prompts are sent small, thumbs-down and regenerations rise, creating more messages and erasing the saving. Context policy has a similar multiplier. Without summarisation, a long conversation resends growing history every turn, so cost per turn rises with conversation length and total cost grows faster than message count. A compact way to state the guardrail is</p>
+<div class="math-display">\[\text{cost/user/day} \approx \text{messages} \times (\text{input tokens}+\text{output tokens}) \times \text{blended token cost},\]</div>
+<p>with tool calls and uploads added explicitly rather than hidden inside messages. At 3x, GPU supply and safety-classifier throughput break before the conversation store. At 10x, abuse farming, upload scanning, and history-list reads become first-order systems, not side pipelines.</p>
+<h3 id="drill-launch-spike-flagship-degradation-and-a-poisoned-upload">Drill: launch spike, flagship degradation and a poisoned upload</h3>
+<p>Simulate traffic tripling in an hour while flagship TTFT doubles and a set of uploaded files contains indirect prompt-injection text. Detection watches TTFT p95 against the 1-second target by tier, queue wait, router segment quality, thumbs and regeneration rate, safety cut rate, tool-call error rate, upload scan backlog, and cost per free user. Load shedding follows the promised order: queue free users with honest wait estimates, downgrade free traffic to the fast model, limit tool calls and uploads, and protect paid latency with its reserved pool. Uploaded content remains data, never instructions; tool execution stays sandboxed with no network for code and allowlisted fetch for search. Rollback targets the router threshold or model version that changed quality, while keeping the user prompt and partial assistant message persisted so reconnects do not lose work. The drill fails if paid TTFT breaches target to subsidise free traffic, injected file text triggers a tool action, or partial answers vanish on disconnect.</p>
+<h3 id="rollout-by-tier-router-segment-and-safety-policy">Rollout by tier, router segment and safety policy</h3>
+<p>Release model or router changes to internal users, then a small free cohort, then paid users only after quality is proven where expectations are highest; keep thresholds as versioned config with instant rollback. Product owns tier promises, inference owns pools and queues, safety owns classifiers and cut policy, abuse owns device and account-graph signals, and privacy owns retention, deletion, and training opt-out enforcement. Promote when TTFT, answer quality by routed segment, safety precision, and cost per user stay inside budget through a peak window. Abort if simple-prompt classification drift sends hard questions to the small model, free-tier cost per user exceeds its cap, upload scanning falls behind, or deletion and opt-out checks fail. Growth that depends on silently worsening answers is churn with better marketing.</p>
+<p>Conversation-list and search behaviour also change with scale. Users with thousands of chats expect instant title search, while deleted conversations must disappear from indexes as reliably as from primary storage. Maintain a per-user index with deletion tombstones, cache only the first page, and test restore and export paths under the same load as generation; trust features fail loudly when they are needed most.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html">OWASP, LLM Prompt Injection Prevention Cheat Sheet</a></li>
+<li><a href="https://gvisor.dev/">gVisor project</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Capacity and cost-per-user maths 25; context management 20; streaming/persistence design 20; routing and tier economics 15; abuse and safety 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Persist the prompt first, assemble context with summarisation so cost stays bounded, route by tier and complexity between a fast model and the flagship, and stream tokens with incremental persistence so disconnects are harmless. At a hypothetical 400M messages a day, free-tier economics are decided by the router and by token-based quotas, not by the model alone. Safety runs parallel to generation, tools run sandboxed with their output treated as data, and load shedding protects paid latency by degrading free tier first, openly."</p></article><nav class='pager'><a href='0035-design-an-ai-inference-platform-llm-serving.html'>&larr; Design an AI Inference Platform (LLM Serving)</a><a class='next' href='0037-design-vector-search-rag-platform.html'>Design Vector Search / RAG Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#what-a-viral-product-does-to-the-unit-economics'>What a viral product does to the unit economics</a><a class='toc-3' href='#drill-launch-spike-flagship-degradation-and-a-poisoned-upload'>Drill: launch spike, flagship degradation and a poisoned upload</a><a class='toc-3' href='#rollout-by-tier-router-segment-and-safety-policy'>Rollout by tier, router segment and safety policy</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

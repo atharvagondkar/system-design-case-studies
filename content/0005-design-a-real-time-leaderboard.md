@@ -116,6 +116,35 @@ Kafka partitioning by player keeps one player's events ordered; the writer is id
 
 **Memory cost concern at 50M members?** ~6.5 GB per board in Redis; prune inactive players (no event in 30 days) to a cold store and re-add on return — their rank is recomputed from stored score.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: memory grows with players, pain grows with finals
+
+A $50$-million-player board occupies about $6.5$ GB in a Redis sorted set at roughly $130$ bytes per member. Triple the player base to $150$ million and one global board needs about $19.5$ GB; at $500$ million players it needs roughly $65$ GB, before replicas, regional boards, fragmentation, or fork overhead during persistence. Score writes tell a different story. Normal peak is $10{,}000$/s and a tournament final may reach $100{,}000$/s. If events per player stay constant, $3\times$ growth means $30{,}000$/s normally and $300{,}000$/s in a final; $10\times$ means $100{,}000$/s normally and about $1$ million/s during the spike. Rank reads rise from $5{,}000$/s peak to $15{,}000$/s and $50{,}000$/s, although cached top-100 responses should not reach Redis at that rate.
+
+Each event may update several boards — global, regional, weekly, and mode-specific. With four boards, write operations are
+
+$$
+W = E \times B, \qquad W_{10\times,\text{final}} = 1{,}000{,}000 \times 4 = 4{,}000{,}000\ \text{ZINCRBY/s}
+$$
+
+That is the number that forces sharding, not the headline player count alone. Exact rank across $S$ shards requires summing counts above the player's score on every shard, so read cost grows with shard count even though each partial query is logarithmic. At $3\times$, a larger primary plus replicas may survive if finals are brief and friend boards are shed. At $10\times$, the first break is single-threaded sorted-set write throughput and memory bandwidth on the global board, followed by Postgres event-log insert rate if dedupe checks are not partitioned. Approximate percentile boards would relieve pressure, but they change the product promise and must not be smuggled in as an optimisation.
+
+### Drill: the primary dies ninety seconds before prizes
+
+During a simulated final, kill the Redis primary while score events arrive at $100{,}000$/s and Kafka lag is rising. Detection thresholds are explicit: writer lag above ten seconds, `ZINCRBY` p99 above $20$ ms, replica offset gap above $100{,}000$ events, or rank-read errors above $0.5\%$. The live-ops lead freezes prize awarding immediately, while the SRE lead promotes the healthiest replica and stops friend-board computation to preserve capacity for score writes and personal rank. Writers replay Kafka from the last durably acknowledged offset; event-id dedupe in Postgres makes replay safe, and any score whose event is absent from the log is not invented to fill the gap. Clients see a brief updating state rather than a false final table. Rollback here means returning to the old primary only if it rejoins as a replica and its data is discarded in favour of the replayed log. The season snapshot is taken after lag reaches zero and a checksum over sampled player scores matches the event log.
+
+### Migrating to sharded boards between seasons
+
+The game PM owns player communication, the backend lead owns dual-write correctness, the SRE lead owns cutover, anti-cheat owns score validation, and live ops owns the season calendar. Migration starts in shadow: every event writes to the existing board and to player-hash shards, while a comparator samples ranks and top-100 lists without serving shard results. Next, $1\%$ of rank reads use shards, then $10\%$ and $50\%$, with automatic fallback if mismatch exceeds $0.01\%$ or p99 rank latency passes $50$ ms. Writes switch only during a season boundary or a scheduled maintenance window, because changing rank semantics mid-prize-period invites disputes. Success requires exact agreement on sampled ranks, replay rebuilding a shard from the event log, and final-spike load tests at twice forecast. Abort returns reads to the unsharded board; dual writes continue until engineers understand the discrepancy, so no score history is lost.
+
+Memory is the visible bill, but replica count and snapshot retention decide whether the board is affordable across many regions and modes. I would report cost per active player per season for each board, and retire secondary boards whose prize or engagement value cannot justify another replicated sorted set.
+
+### Sources
+
+- [Redis sorted sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
+- [Redis ZINCRBY](https://redis.io/docs/latest/commands/zincrby/)
+
 ## Rubric and closing
 
 Rubric: requirements incl. tie-breaks/seasons (15), capacity and memory maths (20), sorted-set operations mapping (25), sharding and exact-rank cost (15), durability/replay and anti-cheat (15), caching/freshness (10).

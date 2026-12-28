@@ -4,6 +4,9 @@
 <title>Design Edge AI for Robotics / Warehouse Automation · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-edge-ai-for-robotics-warehouse-automation">Design Edge AI for Robotics / Warehouse Automation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Edge AI for Robotics / Warehouse Automation</span></nav><div class='page-meta'>AI System Design · 1,842 words · ~9 min read</div><article><h1 id="design-edge-ai-for-robotics-warehouse-automation">Design Edge AI for Robotics / Warehouse Automation</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Warehouse robots (AMRs, robotic arms) need edge AI for perception and task planning: low-latency inference on device, fleet coordination in cloud, safety stops independent of ML, and OTA model updates across sites.</p>
@@ -135,12 +138,48 @@
 <tr><td>OTA update</td><td>Model bundle 1.8 GB, staged 5% to 100% over 2 weeks</td><td>Delta updates where possible</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Robot: sensors -&gt; edge perception (INT8 detection, sensor fusion)
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Robot: sensors</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">edge perception (INT8 detection, sensor fusion)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">grasp/task execution locally (cached maps, uncertainty gates)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Safety layer (independent of ML): lidar zones, bumpers, e-stop</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Fleet manager (site/cloud): task assignment, routes, charging</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="166" height="50" rx="10"/>
+<text class="dg-text" x="97" y="371" text-anchor="middle">Failure/low-confidence</text>
+<text class="dg-text" x="97" y="388" text-anchor="middle">frames</text>
+<line class="dg-arrow" x1="184" y1="375" x2="232" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="355" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="380" text-anchor="middle">labelled</text>
+<line class="dg-arrow" x1="406" y1="375" x2="454" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="355" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="380" text-anchor="middle">training</text>
+<line class="dg-arrow" x1="628" y1="375" x2="676" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="355" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="380" text-anchor="middle">OTA bundle</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="468" text-anchor="middle">OTA: signed, staged 5%</text>
+<line class="dg-arrow" x1="406" y1="464" x2="454" y2="464" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="444" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="468" text-anchor="middle">100% with health gates + rollback</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Robot: sensors -&gt; edge perception (INT8 detection, sensor fusion)
   -&gt; grasp/task execution locally (cached maps, uncertainty gates)
 Safety layer (independent of ML): lidar zones, bumpers, e-stop
 Fleet manager (site/cloud): task assignment, routes, charging
 Failure/low-confidence frames -&gt; labelled -&gt; training -&gt; OTA bundle
-OTA: signed, staged 5%-&gt;100% with health gates + rollback</code></pre>
+OTA: signed, staged 5%-&gt;100% with health gates + rollback</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design Edge AI for Robotics / Warehouse Automation” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -179,6 +218,21 @@ OTA: signed, staged 5%-&gt;100% with health gates + rollback</code></pre>
 <p><strong>Site Wi-Fi fails mid-shift?</strong> Robots finish tasks, park safely, site server continues local coordination; cloud sync resumes with store-and-forward.</p>
 <p><strong>Model update improves picks but raises false stops?</strong> Joint gate on success and stop rate; throughput maths decides, not single-metric wins.</p>
 <p><strong>How are humans in the loop?</strong> Remote intervention console for stuck robots, with intervention reasons labelled into training data.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-telemetry-is-cheap-interventions-are-not">Sensitivity: telemetry is cheap, interventions are not</h3>
+<p>Hold pick quality and the 2.4 GB/robot/day telemetry rate fixed, and scale the fleet from 640 robots. Telemetry volume is simply</p>
+<div class="math-display">\[V_{\mathrm{day}} = N_{\mathrm{robots}} \times 2.4\ \mathrm{GB/day}\]</div>
+<p>so the baseline \(640 \times 2.4 = 1.54\) TB/day becomes 4.61 TB/day at \(3\times\) (1,920 robots) and 15.36 TB/day at \(10\times\) (6,400 robots). That is a bandwidth and object-storage line item, not an architecture change: store-and-forward from the site server already absorbs it, and adaptive sampling of low-confidence frames can cut it further. The same linearity holds for the 1.8 GB OTA bundle — 1.15 TB of total egress per full-fleet update at baseline, 3.46 TB at \(3\times\), 11.52 TB at \(10\times\) — provided delta updates and per-site caching stop every robot pulling across the WAN. Edge capex at $1,450/robot moves from $0.93M to $2.78M to $9.28M, and the $38k/month cloud bill extrapolates to roughly $114k and $380k if training-set size grows in proportion, though in practice labelling, not GPU time, dominates that growth.</p>
+<p>What breaks first is human intervention capacity, because it scales with picks, not with robots' compute. At 1.9M picks/day, each 1% of pick failures is already 19k interventions; at \(3\times\) throughput that is 57k/day and at \(10\times\) it is 190k/day for the same failure rate. Even at the 98.5% success target, the residual 1.5% implies about 28.5k, 85.5k and 285k failed picks/day across the three scales — far beyond any remote-intervention console staffed by the shift. So the binding sensitivity is not fleet size but the failure-rate exponent: a model that is 0.5 points worse on pick success costs roughly 9.5k extra interventions/day at baseline and 95k/day at \(10\times\), swamping every cloud saving. The second break is physical, not digital: if \(3\times\) robots are packed into the same six sites rather than spread over new ones, aisle congestion, charging queues and lidar false-stop interactions grow superlinearly, and the 38 ms p99 inference budget is irrelevant next to traffic deadlock. Scale-out therefore has to be quoted per site — robots per aisle and interventions per operator-hour — before it is quoted per fleet.</p>
+<h3 id="failure-drill-new-shrink-wrap-defeats-grasp-perception-at-one-site">Failure drill: new shrink-wrap defeats grasp perception at one site</h3>
+<p>Scenario: a supplier changes to high-gloss shrink-wrap; within one shift, the site's pick success on wrapped cases falls from 98.5% to 94%, false safety stops rise 40%, but human-detection recall is unchanged. Detection: per-SKU-class success and stop-rate dashboards alert when a class drops more than 1.5 points against its 7-day baseline for 30 minutes, and the low-confidence frame rate for that class triples. Response: freeze OTA promotion beyond the current ring, route wrapped-case picks to slower two-view grasp verification (accepting lower throughput on that class), and pull the new packaging into the labelling queue as a named scenario class. If success does not recover above 97% within the shift under two-view mode, roll that site back to the previous signed bundle — which handled matte wrap adequately — and quarantine the SKU class to human-assisted stations. Pass criteria: alert fires within 30 minutes of injection in the drill, no safety-layer behaviour changes at any point, rollback completes within one shift, and the regression class is present in the simulation suite before the next bundle ships.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (shadow, one site, two weeks): perception runs without actuation; owner is the robotics ML lead, with the safety engineer owning the recall gate. Exit when human-detection recall meets the 99.9% test-condition gate and shadow pick-success estimates track the rule-based baseline within 0.5 points. Phase 1 (supervised live, one site): site operations manager owns throughput and intervention staffing; abort if interventions exceed the staffed console capacity for two consecutive shifts or near-miss reports rise above baseline. Phase 2 (multi-site, OTA rings 5% → 25% → 100%): fleet platform owner runs rings with automatic rollback on joint success/stop-rate regression; each new site repeats a one-week shadow period with its own adaptation pack. Standing operation: weekly review of intervention reasons by class, monthly scenario-suite refresh from failure logs, and a hard rule that no bundle promotes on pick success alone — the joint gate with false-stop rate decides, because throughput maths, not model pride, pays for the fleet.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.nvidia.com/deeplearning/tensorrt/latest/index.html">NVIDIA, TensorRT documentation (INT8 inference optimisation)</a></li>
+<li><a href="https://docs.aws.amazon.com/greengrass/v2/developerguide/what-is-iot-greengrass.html">AWS, IoT Greengrass V2 developer guide (edge deployment)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -191,7 +245,7 @@ OTA: signed, staged 5%-&gt;100% with health gates + rollback</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Edge AI here is a safety and reliability system: certified non-ML safety path, quantised on-device perception, cloud fleet learning, staged OTA. Intervention rate and validated human-detection recall are the numbers that earn deployment.</p></article><nav class='pager'><a href='0079-design-an-ai-analytics-bi-copilot-text-to-sql-with-trust.html'>&larr; Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)</a><a class='next' href='0081-design-agentic-commerce-ai-shopping-agent-with-checkout.html'>Design Agentic Commerce (AI Shopping Agent with Checkout) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-telemetry-is-cheap-interventions-are-not'>Sensitivity: telemetry is cheap, interventions are not</a><a class='toc-3' href='#failure-drill-new-shrink-wrap-defeats-grasp-perception-at-one-site'>Failure drill: new shrink-wrap defeats grasp perception at one site</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

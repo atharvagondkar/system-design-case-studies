@@ -98,6 +98,31 @@ AWS: Connect for calls, Rekognition/custom vision on SageMaker, Step Functions f
 
 **How are vulnerable claimants handled?** Vulnerability signals switch to human-led path, longer deadlines, no automated chasing messages.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: leakage and adjuster hours dwarf inference at any scale
+
+Hold the mix constant — 62% motor, 6.2 photos per claim, 38% auto-approved under the \$1,500 threshold, \$0.95 inference per claim — and scale intake. At $3\times$ the insurer sees 42,000 claims/day, about 261,000 photos/day, 15,960 straight-through approvals and 26,040 claims/day entering the adjuster queue. At $10\times$: 140,000 claims/day, roughly 870,000 photos/day, 53,200 auto-approvals and 86,800 queued claims. Inference grows politely, to about \$39.9k/day and \$133k/day. The adjuster queue does not: at the copilot-assisted 24 minutes per queued claim,
+
+$$\text{adjuster-hours/day}=\frac{\text{queued claims}\times24}{60}$$
+
+which is already about 3,472 hours/day at baseline, roughly 10,416 at $3\times$ and 34,720 at $10\times$. No hiring plan closes that gap; the only levers are raising the auto-approve threshold or share, deflecting missing-information chasing, or accepting cycle-time blowout — and each lever trades directly against leakage.
+
+Leakage is the real sensitivity. Daily claim payments of \$18M at baseline imply about \$54M at $3\times$ and \$180M at $10\times$ if average severity holds, so each 1% of leakage costs roughly \$540k/day and \$1.8M/day respectively, versus inference bills an order of magnitude smaller. A threshold increase that lifts auto-approval from 38% to, say, 50% relieves the queue but puts more payment volume beyond pre-payment human eyes, so the 3% leakage audit sample must grow in absolute terms and stay stratified by repairer, region and claim type. Fraud referral capacity breaks in parallel: precision $\ge 0.60$ at referral capacity is meaningless if SIU can only work a fixed number of referrals while scored volume rises tenfold, because either the referral threshold rises (missing fraud) or the queue ages (paying first, investigating later). Vision throughput, by contrast, is a purchasable commodity: 870,000 images/day at a 4-second budget is about 967 image-seconds per second of wall time, an autoscaling problem, not a staffing one. Storm surge compounds everything, since the $5\times$ regional spike now lands on a much larger base.
+
+### Failure drill: recycled photos pass during a storm surge
+
+Scenario: during a declared storm event, an organised group resubmits damage photos from prior claims with cropped borders and stripped EXIF, timed to coincide with the surge when thresholds are frozen and adjusters are triaging by habitability. Detection signals: perceptual-hash near-duplicates against the prior-claims corpus, damage-geometry inconsistency with the claimed vehicle panel, velocity clustering by bank account, device and repairer, and a sudden rise in auto-approval rate within the affected postcodes relative to the event baseline. The drill seeds recycled-photo claims into a simulated surge and measures time-to-flag. Response: auto-approval is suspended for the implicated segment only (postcode cluster plus repairer network), those claims route to SIU with the hash evidence attached, claimants receive a neutral request for additional photos rather than an accusation, and payments already released enter post-payment recovery review. The rest of the storm queue keeps flowing so genuine claimants are not punished for the attack. Pass criteria: at least 95% of seeded recycled sets flagged before payment, false-flag rate on genuine storm claims under 2%, segment suspension executed within one hour of confirmation, and no automated denial issued at any point.
+
+### Operating plan: threshold changes are capital decisions
+
+The claims director owns auto-approve thresholds and cycle-time targets; the chief actuary owns reserving and leakage measurement; SIU owns fraud referral capacity and precision; the ML platform lead owns damage/fraud model versions; compliance owns denial wording and vulnerable-claimant handling. Sequence expansion by line and threshold step, never both at once: motor first, then home contents, then threshold increases in small increments, each held for a full quarter including a storm event before the next step. Gates: leakage audit at or below baseline, damage MAPE under 18% on settled claims, fraud precision at least $0.60$ at actual SIU capacity, complaint and overturn rates not worse than the human-only baseline, fairness slices by region, age band and channel within tolerance. Abort and roll back the last threshold step if leakage exceeds baseline for two consecutive audit cycles, if reserve strengthening traces to copilot recommendations, or if complaint rates rise in any vulnerability segment. Weekly operations review reports cycle time and leakage together; reporting speed without leakage is treated as a reporting defect.
+
+### Sources
+
+- [National Association of Insurance Commissioners, Artificial Intelligence topic page](https://content.naic.org/insurance-topics/artificial-intelligence)
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

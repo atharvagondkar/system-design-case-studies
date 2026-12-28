@@ -4,6 +4,9 @@
 <title>Design a Payments Ledger (Double-Entry) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-payments-ledger-double-entry">Design a Payments Ledger (Double-Entry)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Payments Ledger (Double-Entry)</span></nav><div class='page-meta'>Core System Design · 1,811 words · ~9 min read</div><article><h1 id="design-a-payments-ledger-double-entry">Design a Payments Ledger (Double-Entry)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Core ledger for a payments platform: accounts (user wallets, merchant, fees, tax, settlement), transfers between accounts, holds/authorisations, captures, refunds, payouts — every movement as balanced double-entry journal entries, immutable history, balances derivable and auditable, multi-currency, idempotent APIs, reconciliation with banks/payment processors. This is the system of record for money; correctness outranks latency and availability.</p>
@@ -146,7 +149,55 @@ Reconciliation service: bank/processor files vs ledger settlement accounts
 Verification jobs: recompute balances from lines, trial balance debits=credits</code></pre>
 <p>Single strongly-consistent store (sharded by account with cross-shard transfer protocol if needed) — start with one primary cluster (Aurora/Spanner-class) because 5,000 entries/s is within a well-tuned relational primary; shard only when proven necessary, since cross-shard atomicity is where ledger bugs breed.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Payment services] --POST /transfers (idempotency key)--&gt; [Ledger API]
+<figure class="diagram"><svg viewBox="0 0 860 834" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">[Payment services] --POST /transfers (idempotency</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">key)</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">[Ledger API]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">validate: legs&gt;=2, debits=credits</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">[Posting engine]</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">one DB transaction: lock accounts in id order,</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">check available = balance - holds, insert</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">entry+lines, update balances, write outbox</text>
+<line class="dg-arrow" x1="430" y1="488" x2="430" y2="522" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="528" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="552" text-anchor="middle">[Materialised balances] [Outbox</text>
+<line class="dg-arrow" x1="406" y1="548" x2="454" y2="548" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="528" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="552" text-anchor="middle">Kafka events] [Immutable journal]</text>
+<line class="dg-arrow" x1="430" y1="572" x2="430" y2="606" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="612" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="636" text-anchor="middle">[fee acct shards 0..63] notifications/risk corrections=reversals</text>
+<line class="dg-arrow" x1="430" y1="656" x2="430" y2="690" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="696" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="720" text-anchor="middle">[Bank/processor files]</text>
+<line class="dg-arrow" x1="258" y1="716" x2="306" y2="716" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="696" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="720" text-anchor="middle">[Reconciliation]</text>
+<line class="dg-arrow" x1="554" y1="716" x2="602" y2="716" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="696" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="720" text-anchor="middle">breaks/suspense queue</text>
+<line class="dg-arrow" x1="430" y1="740" x2="430" y2="774" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="780" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="804" text-anchor="middle">[Trial-balance job]</text>
+<line class="dg-arrow" x1="406" y1="800" x2="454" y2="800" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="780" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="804" text-anchor="middle">&gt; proves sum(debits)=sum(credits) per currency</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Payment services] --POST /transfers (idempotency key)--&gt; [Ledger API]
                                                               |
                                           validate: legs&gt;=2, debits=credits
                                                               v
@@ -161,7 +212,7 @@ Verification jobs: recompute balances from lines, trial balance debits=credits</
      [Materialised balances]  [Outbox -&gt; Kafka events]  [Immutable journal]
      [fee acct shards 0..63]   notifications/risk        corrections=reversals
 [Bank/processor files] -&gt; [Reconciliation] -&gt; breaks/suspense queue
-[Trial-balance job] ----&gt; proves sum(debits)=sum(credits) per currency</code></pre>
+[Trial-balance job] ----&gt; proves sum(debits)=sum(credits) per currency</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Posting invariants.</strong> Validate: legs ≥ 2, debits = credits per currency, accounts exist/active/currency match, amount &gt; 0, idempotency key unseen (return original result if seen with same payload; error if same key different payload). Available balance = balance − active holds; debit that would overdraw non-negative accounts rejected inside transaction after locking balance row. Version column on balances for optimistic checks in read paths.</p>
 <p><strong>Holds/captures/refunds.</strong> Hold reduces available, not balance; capture posts journal entry moving funds and closes hold (partial capture releases remainder); expiry releases automatically. Refund = new entry reversing original legs (possibly partial, to original source account even if closed → suspense account workflow). Chargeback = forced reversal entry + fee legs, account may go negative per policy with collections workflow.</p>
@@ -201,11 +252,26 @@ Verification jobs: recompute balances from lines, trial balance debits=credits</
 <p><strong>Ledger for crypto assets?</strong> Same double-entry with asset units and precision per asset; custody reconciliation against on-chain balances.</p>
 <p><strong>High-throughput micropayments (100k/s)?</strong> Batch netting: aggregate micro-transfers off-ledger with periodic net settlement entries, accepting intraday exposure limits.</p>
 <p><strong>Regulatory reporting?</strong> Derived read models from journal; report definitions versioned; auditors get read replica + reconstruction tooling.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-hot-row-returns">Sensitivity: the hot row returns</h3>
+<p>Baseline posting is \(50\)M transactions/day, about \(580\)/s average and \(5{,}000\) journal entries/s at peak, with roughly \(200\)M lines/day, \(40\,\mathrm{GB/day}\) and \(15\,\mathrm{TB/year}\) including indexes. Triple volume and the ledger sees \(150\)M transactions/day, \(1{,}740\)/s average, \(15{,}000\) entries/s peak, \(600\)M lines/day, \(120\,\mathrm{GB/day}\) and \(45\,\mathrm{TB/year}\). At \(10\times\) it is \(500\)M/day, \(5{,}800\)/s average, \(50{,}000\) entries/s peak, \(2\)B lines/day, \(400\,\mathrm{GB/day}\) and \(150\,\mathrm{TB/year}\). Balance reads rise from \(100\)M/day to \(300\)M and then \(1\)B/day, which replicas and materialised balances can absorb. The serial term is the system fee account:</p>
+<div class="math-display">\[\lambda_{\text{shard}}=\frac{\lambda_{\text{peak}}}{64}\approx 78/\mathrm{s}\ \text{baseline},\quad 234/\mathrm{s}\ \text{at }3\times,\quad 781/\mathrm{s}\ \text{at }10\times\]</div>
+<p>Sixty-four fee sub-accounts keep each shard's update rate plausible, but write-ahead log throughput, index maintenance on journal lines and lock waits on popular merchant accounts become the ceiling on a single primary. What breaks first is therefore not storage — archive tiers handle that — but transaction latency under hot-account contention. Sharding accounts with cross-shard two-phase posting is the eventual answer, and it should be adopted only when measured lock wait and WAL saturation demand it, because cross-shard atomicity is exactly where duplicate or half-posted money bugs breed.</p>
+<h3 id="drill-failover-with-client-retries-and-a-reconciliation-break">Drill: failover with client retries and a reconciliation break</h3>
+<p>Rehearse primary failure mid-peak while payment services retry transfers and the morning bank file disagrees with a settlement account. Detection is unforgiving: any trial-balance difference other than zero per currency, idempotency-key conflicts with different payloads, replication lag above five seconds before failover, suspense-account items ageing beyond their clearance SLA, and posting p95 breaching the balance-query budget's companion target. Ledger on-call pauses posting rather than risking divergence, promotes the synchronous replica, and lets idempotency keys make retries safe — same key and payload returns the original journal, same key with different payload is an error, never a second posting. Finance operations quarantines the reconciliation break in suspense with an owner and deadline; corrections are reversal entries, never edits to history. Rollback means resuming posting on the verified primary and draining queues in order. Abort resumption if recomputed balances disagree with materialised balances for any sampled account, however small the amount.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Migrate to sharded system accounts or a new account type in shadow first: dual-post to a non-authoritative ledger, compare balances and trial balance daily, then cut over low-value internal accounts before merchant settlement. Ledger engineering owns posting invariants and failover, finance operations owns reconciliation and suspense clearance, risk owns negative-balance policy by account type, and compliance owns audit access and retention. Success requires zero unexplained balance differences, reconciliation breaks cleared inside SLA, posting throughput headroom of at least \(2\times\) peak, and statement reconstruction matching snapshots. Abort cutover on a single unexplained minor-unit difference; in a ledger, "almost balanced" is a failed state, not a rounding note.</p>
+<p>Holds create a time-based workload the posting rate hides. Every authorisation needs an expiry sweep, and a mass expiry — a travel platform releasing thousands of hotel holds at checkout hour — must release available balance promptly without contending with live postings on the same accounts. Foreign-exchange legs add rounding discipline: converting at a snapshotted rate rarely lands on whole minor units in both currencies, so the residual belongs in an explicit rounding account whose balance is itself reconciled, never silently absorbed into a customer leg. Statement generation is a read pattern with audit weight: running balances over years of lines for an active merchant account need daily snapshots plus replay, or every statement becomes a scan that competes with posting. Micropayments are the pressure valve to design before they arrive — netting thousands of sub-cent transfers off-ledger into periodic settlement entries caps throughput needs, but only with explicit intraday exposure limits per participant, because netting converts a throughput problem into a credit-risk decision that finance, not engineering, must own.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL transaction isolation</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html">Amazon S3 Object Lock</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/invariants (25), throughput/hot-account maths (15), posting transaction design (25), holds/refunds/reconciliation (20), audit/multi-currency (10), failure stance (5).</p>
 <p>Closing: "Every movement is a balanced, immutable journal entry in integer minor units, posted in one transaction that locks accounts in order, checks available balance including holds, updates materialised balances and writes an outbox event. Corrections are reversals, system accounts are sharded to avoid hot rows, and reconciliation against banks with a trial-balance proof keeps the ledger honest. Throughput is modest; the design spends its complexity on never losing or duplicating money and being able to reconstruct any balance at any time."</p></article><nav class='pager'><a href='0026-design-video-streaming-youtube-netflix-like-vod.html'>&larr; Design Video Streaming (YouTube / Netflix-like VOD)</a><a class='next' href='0028-design-a-wallet-upi-style-instant-payments.html'>Design a Wallet / UPI-Style Instant Payments &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-hot-row-returns'>Sensitivity: the hot row returns</a><a class='toc-3' href='#drill-failover-with-client-retries-and-a-reconciliation-break'>Drill: failover with client retries and a reconciliation break</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

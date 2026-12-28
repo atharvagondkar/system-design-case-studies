@@ -4,6 +4,9 @@
 <title>Design Human-in-the-Loop Review Operations for AI Decisions · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-human-in-the-loop-review-operations-for-ai-decisions">Design Human-in-the-Loop Review Operations for AI Decisions</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Human-in-the-Loop Review Operations for AI Decisions</span></nav><div class='page-meta'>AI System Design · 1,817 words · ~9 min read</div><article><h1 id="design-human-in-the-loop-review-operations-for-ai-decisions">Design Human-in-the-Loop Review Operations for AI Decisions</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>AI decisions need human review operations: queue design, prioritisation by risk, reviewer tooling, calibration, staffing and feedback into models. Volumes grow faster than reviewer headcount, so the system must spend human attention where it changes outcomes.</p>
@@ -135,12 +138,44 @@
 <tr><td>Audit sample</td><td>2% of auto-decisions = 38k/day</td><td>Included above; sized for prevalence estimation</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>AI decision -&gt; queue router (risk = impact x uncertainty, language,
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">AI decision</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">queue router (risk = impact x uncertainty, language,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">certification; priority ages to prevent starvation)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">reviewer console (evidence, rationale, precedents, policy)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">structured decision + reason codes</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">downstream action</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Gold items injected blind (5%)</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">reviewer calibration/coaching</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Active-learning sampler + workforce forecast</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">vendor capacity plan</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>AI decision -&gt; queue router (risk = impact x uncertainty, language,
   certification; priority ages to prevent starvation)
   -&gt; reviewer console (evidence, rationale, precedents, policy)
   -&gt; structured decision + reason codes -&gt; downstream action
 Gold items injected blind (5%) -&gt; reviewer calibration/coaching
-Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></pre>
+Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design Human-in-the-Loop Review Operations for AI Decisions” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -155,7 +190,7 @@ Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Quality: gold-item accuracy per reviewer/queue, inter-rater kappa, appeal overturn rate, audit-estimated error rate of auto-decisions. Operations: SLA attainment by queue, handling time distribution, queue age percentiles. Model feedback: label yield — fraction of reviewed items entering training and measured model improvement per 10k labels.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Reviewer loaded cost $19/h blended vendor/in-house; 4,083 h/day = $77.6k/day. Tooling cutting handling 70 s to 55 s saves ~$16.6k/day. Auto-decision threshold expansion must price marginal risk: each 1% volume shifted from review saves ~$780/day but adds expected error cost — computed per queue from audit error rates, not assumed zero.</p>
+<p>Reviewer loaded cost \(19/h blended vendor/in-house; 4,083 h/day =\)77.6k/day. Tooling cutting handling 70 s to 55 s saves ~$16.6k/day. Auto-decision threshold expansion must price marginal risk: each 1% volume shifted from review saves ~$780/day but adds expected error cost — computed per queue from audit error rates, not assumed zero.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Rebuild review as risk-routed queues with gold-item calibration and active-learning sampling. Phase 1: queue taxonomy, priority by expected harm, reviewer console with evidence bundles; baseline SLA and agreement. Phase 2: calibration system, workforce forecasting and vendor surge contracts. Phase 3: threshold expansion for auto-decisions priced against audited error cost per queue. Gate expansion on appeal overturn and audit error rates. Reviewer tooling investment precedes headcount requests because handling time is the cheapest capacity.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +214,20 @@ Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></
 <p><strong>How do you staff for a product launch spike?</strong> Forecast from launch plan, pre-book vendor surge, temporary threshold/SLA policy agreed with risk owners in advance.</p>
 <p><strong>Reviewer burnout in graphic queues?</strong> Exposure caps, blurring/grey-scale defaults, rotation to benign queues, counselling access; monitor attrition as an ops metric.</p>
 <p><strong>Prove review improves the model?</strong> Track label yield and run periodic training ablations excluding review labels to quantify lift.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-reviewers-do-not-shard-like-servers">Sensitivity: reviewers do not shard like servers</h3>
+<p>The staffing identity is unforgiving. At 210k items/day and 70 s median handling, the operation burns 4,083 reviewer-hours/day, or 628 reviewers at 6.5 productive hours before shrinkage. At \(3\times\) volume (630k items/day) that becomes 12,250 hours and about 1,885 reviewers, costing roughly \(233k/day at\)19/h loaded; at \(10\times\) (2.1M items/day) it is 40,833 hours, about 6,282 reviewers and $776k/day. Adding a realistic 15% shrinkage for breaks, training and absence lifts the $10\times$ roster toward 7,400 people.</p>
+<div class="math-display">\[R=\frac{N \times t_h}{3600 \times 6.5 \times (1-s)}\]</div>
+<p>Tooling is the only lever that bends this curve without touching risk: cutting handling from 70 s to 55 s saves about \(16.6k/day today, but\)166k/day at \(10\times\), which reframes console investment as the cheapest capacity. Conversely, the audit sample (2% of auto-decisions, 38k/day today) does not need to scale linearly — prevalence estimation needs absolute sample size per queue, so at \(10\times\) a 0.5% sample gives the same precision per queue while freeing roughly 300k reviews/day; keeping 2% out of habit would waste about $110k/day. What breaks first is not aggregate headcount but scarce slices: certified reviewers for sensitive queues and low-resource languages cannot be hired at $10\times$ speed, so those queues breach SLA while the global average looks fine. Second, calibration: gold items at 5% of volume grow from 10.5k/day to 105k/day at $10\times$, and authoring fresh gold at that rate becomes a content operation of its own; kappa $\geq 0.7$ must be maintained per queue, not pooled. Third, queueing delay: at utilisation near 100%, waiting time explodes nonlinearly, so the 2.2$\times$ incident peak (462k items/day today, 4.62M at $10\times$ scale) must be absorbed by surge contracts and threshold policy, not by hoping reviewers type faster.</p>
+<h3 id="failure-drill-viral-incident-meets-a-vendor-outage">Failure drill: viral incident meets a vendor outage</h3>
+<p>Scenario: a viral harmful-content event drives one queue to \(2.2\times\) volume while the vendor supplying 40% of that queue's reviewers suffers an outage; high-risk SLA (95% within 4 h) is forecast to breach within two hours. Detection: queue-age p95 and projected SLA attainment per queue, reviewer login counts versus roster, and gold-item accuracy to confirm remaining reviewers are not rushing. Response, pre-authorised by the risk owner: raise auto-action thresholds only for low-severity classes in the affected queue, extend SLAs transparently for low-risk queues, pull surge capacity from the second vendor, and pause active-learning sampling (audit sampling continues, since it measures the error being risked). Rollback: thresholds return to baseline once queue age recovers for four consecutive hours, and every auto-actioned item above the old threshold is retrospectively sampled at 10% to price the error incurred. Pass criteria for the drill, run quarterly as a live-fire exercise on one queue: high-risk SLA held, no queue starves beyond max wait, kappa stays \(\geq 0.7\), and the retrospective audit estimates added error cost within the pre-agreed incident budget.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (review-operations lead + policy owner): queue taxonomy across the 9 queues, risk-based routing with priority ageing, evidence-bundle console; baseline SLA, handling time and agreement before any threshold changes. Phase 2 (workforce planner + vendor manager): gold-item calibration at 5%, forecasting by queue with seasonality and launch calendars, surge contracts with SLA penalties and bonuses. Phase 3 (model lead + risk owner): auto-decision threshold expansion per queue, each 1% of volume shifted priced against audited error cost (about $780/day saved per point today) rather than assumed free. Success gates: 95% of high-risk items inside 4 h, kappa $\geq 0.7$ per queue, reviewer cost per decision down 30% via tooling and sampling efficiency, appeal overturn rate stable. Abort triggers: kappa below 0.6 in any queue freezes threshold expansion there; attrition in graphic-content queues above the agreed ceiling triggers exposure-cap review before further volume is routed. Wellbeing limits are treated as capacity constraints in the roster model, not as discretionary benefits.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST, AI Risk Management Framework (AI RMF)</a></li>
+<li><a href="https://eur-lex.europa.eu/eli/reg/2024/1689/oj">Regulation (EU) 2024/1689 (EU AI Act), including Article 14 on human oversight</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -191,7 +240,7 @@ Active-learning sampler + workforce forecast -&gt; vendor capacity plan</code></
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Human review is a scarce, expensive, high-signal resource: route by expected harm, tool for speed, calibrate with gold items, and price every auto-decision expansion against audited error cost. Staffing maths and label yield belong on the same dashboard.</p></article><nav class='pager'><a href='0073-design-latency-semantic-caching-for-llm-applications.html'>&larr; Design Latency &amp; Semantic Caching for LLM Applications</a><a class='next' href='0075-design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready.html'>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-reviewers-do-not-shard-like-servers'>Sensitivity: reviewers do not shard like servers</a><a class='toc-3' href='#failure-drill-viral-incident-meets-a-vendor-outage'>Failure drill: viral incident meets a vendor outage</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

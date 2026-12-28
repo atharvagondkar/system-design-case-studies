@@ -4,6 +4,9 @@
 <title>Design Churn Prediction &amp; Retention AI · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-churn-prediction-retention-ai">Design Churn Prediction &amp; Retention AI</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Churn Prediction &amp; Retention AI</span></nav><div class='page-meta'>AI System Design · 1,739 words · ~9 min read</div><article><h1 id="design-churn-prediction-retention-ai">Design Churn Prediction &amp; Retention AI</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A subscription business wants churn prediction and retention AI: identify at-risk customers early, choose interventions by uplift (who can be saved), allocate a limited retention budget, and prove incremental saves with experiments.</p>
@@ -135,12 +138,35 @@
 <tr><td>Experiment</td><td>10% holdout of eligible at-risk cohort</td><td>Powered to detect 1.5-point save-rate lift</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Features (usage, support, billing; leakage-audited, point-in-time)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Features (usage, support, billing; leakage-audited, point-in-time)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">churn propensity model (triage) + uplift model (incremental save)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">decision engine: allocate by uplift x LTV - offer cost</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">(contact caps, eligibility, channel capacity respected)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">interventions (email/push/in-app/care, one offer state)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Randomised holdouts per intervention</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">uplift retraining</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Features (usage, support, billing; leakage-audited, point-in-time)
   -&gt; churn propensity model (triage) + uplift model (incremental save)
   -&gt; decision engine: allocate by uplift x LTV - offer cost
      (contact caps, eligibility, channel capacity respected)
   -&gt; interventions (email/push/in-app/care, one offer state)
-Randomised holdouts per intervention -&gt; uplift retraining</code></pre>
+Randomised holdouts per intervention -&gt; uplift retraining</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design Churn Prediction &amp; Retention AI” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -155,7 +181,7 @@ Randomised holdouts per intervention -&gt; uplift retraining</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: propensity AUC/PR by cohort, uplift Qini curves on randomised data. Online: holdout-measured incremental saves, ROI per intervention, contact fatigue (unsubscribe/complaint rates), fairness slices. Model refresh monthly with drift checks on usage-feature distributions after product changes.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Platform/model run ~$31k/month; offer budget $1.2M/month is the real spend. At 3x ROI target, interventions must return $3.6M incremental margin — requiring ~11,600 incremental saves at $310. Targeting by propensity alone typically wastes 40-60% of offers on would-stay-anyway or unsaveable customers; uplift allocation is where the money is.</p>
+<p>Platform/model run ~\(31k/month; offer budget\)1.2M/month is the real spend. At 3x ROI target, interventions must return $3.6M incremental margin — requiring ~11,600 incremental saves at $310. Targeting by propensity alone typically wastes 40-60% of offers on would-stay-anyway or unsaveable customers; uplift allocation is where the money is.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Fund interventions by uplift, proven by holdout. Phase 1: leakage-audited features, propensity model, randomised treatment data collection for the intervention menu. Phase 2: uplift models and budget allocation by expected incremental margin with contact caps. Phase 3: scale winning interventions, retire losers, quarterly fairness review. Report incremental saves and ROI per intervention from holdouts; propensity AUC is a diagnostic, not the result. Exploration allocation of roughly 5% of budget keeps testing new interventions and segments so the uplift model does not freeze around last quarter's winners while customer behaviour shifts underneath it. Finance reviews holdout-measured ROI monthly with the same rigour as marketing spend.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +205,21 @@ Randomised holdouts per intervention -&gt; uplift retraining</code></pre>
 <p><strong>Churn spikes after price rise?</strong> Cohort analysis by tenure/plan, intervention menu shifts to plan-change/value messaging; models recalibrated on new regime.</p>
 <p><strong>Fairness concern in targeting?</strong> Slice save rates and offer values by available demographic proxies; adjust constraints and document review.</p>
 <p><strong>How do you stop save-offer gaming?</strong> Eligibility cooldowns, offer value tied to tenure/value, monitor repeat-threat patterns.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-budget-and-care-capacity-bind-before-compute">Sensitivity: budget and care capacity bind before compute</h3>
+<p>Baseline: 4.8M subscribers churning at 2.1%/month is about 101k churners/month, against a $1.2M/month retention budget and 25k proactive care contacts/month. With average save value $310 of LTV margin and discount cost $48, an intervention only pays when its incremental save probability \(\tau(x)\) clears</p>
+<div class="math-display">\[\tau(x) \times \$310 - \$48 &gt; 0 \quad\Longleftrightarrow\quad \tau(x) &gt; 15.5\%\]</div>
+<p>and hitting the \(3\times\) ROI target means returning $3.6M of incremental margin, roughly 11,600 incremental saves. Now scale the base. At \(3\times\) (14.4M subscribers) monthly churners reach about 302k; at \(10\times\) (48M) about 1.01M. Scoring cost is trivial at every scale — the $31k/month platform extrapolates to $93k and $310k — but if budget and care capacity scale in proportion they must reach $3.6M/month with 75k contacts, and $12M/month with 250k contacts respectively. If they do not scale, coverage collapses: a fixed $1.2M budget spread over a \(10\times\) base funds one-tenth the treatment intensity per at-risk customer.</p>
+<p>The subtler break is diminishing uplift. The pool of genuinely saveable customers — high \(\tau(x)\), not merely high churn propensity — does not grow in proportion to spend: the first dollars buy the most persuadable segment, and each expansion of eligibility reaches customers who would have stayed anyway or cannot be saved at any reasonable offer. So marginal ROI falls as budget grows, and a \(10\times\) programme that naively multiplies the baseline playbook will report rising gross saves while incremental ROI quietly drops below 1. Experimentation, conversely, gets easier with scale: the 10% holdout powered to detect a 1.5-point save-rate lift becomes overpowered at \(10\times\), allowing smaller holdouts or faster reads per intervention — provided contact-frequency caps and fairness slices are still enforced per segment rather than in aggregate, where harm to a small group can hide inside a healthy average.</p>
+<h3 id="failure-drill-the-model-learns-to-reward-cancellation-threats">Failure drill: the model learns to reward cancellation threats</h3>
+<p>Scenario: after a price rise, the uplift model — retrained on data where save offers were disproportionately given to customers who visited the cancel page — starts concentrating discounts on repeat threateners; treated retention looks excellent, but the randomised holdout shows incremental saves near zero and full-price renewals among the untreated fall as word spreads. Detection: holdout-measured ROI per intervention drops below 1 for two consecutive monthly reads while propensity AUC stays healthy (the classic leakage signature); repeat-threat rate and discount share of renewals breach control limits; complaint and unsubscribe rates rise in treated cohorts. Response: freeze discount allocation from the suspect model version, revert to the previous allocation policy with eligibility cooldowns enforced, and shift spend toward non-price interventions (plan change, onboarding help) whose uplift is holdout-verified. Degradation keeps care contacts running on human judgement for the highest-value accounts. Pass criteria: the drill's injected leakage is caught by the holdout read rather than by finance at quarter-end, no customer receives a second save discount inside the cooldown window, and retraining data is rebuilt with cancel-page features timestamp-audited before the model returns to allocation duty.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (leakage-audited features, propensity triage, randomised treatment collection): data-science owner accountable for point-in-time correctness, lifecycle-marketing owner for the intervention menu and contact caps. Gate: randomised data exists for every intervention before any uplift claim is made. Phase 2 (uplift allocation by expected incremental margin): retention GM owns budget allocation, finance owns holdout-measured ROI reporting monthly with marketing-spend rigour. Abort: ROI below 1 on holdout for two reads, or fairness slices showing systematically worse offer value for a protected-proxy group, pauses scaled spend. Phase 3 (scale winners, retire losers, about 5% exploration allocation): care-operations owner rations the 25k monthly contacts by expected margin; quarterly fairness review and gaming-pattern audit are standing items. Success is incremental retained revenue against randomised controls — a rising save rate among the treated, on its own, is treated as a warning sign, not a result.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/py-why/EconML">Microsoft Research, EconML (heterogeneous treatment-effect estimation)</a></li>
+<li><a href="https://arxiv.org/abs/1510.04342">Wager &amp; Athey, Estimation and Inference of Heterogeneous Treatment Effects using Random Forests</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +232,7 @@ Randomised holdouts per intervention -&gt; uplift retraining</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Retention AI is a causal allocation problem: propensity finds risk, uplift finds saveability, holdouts prove incrementality. ROI per intervention, measured against randomised controls, decides budget — not model AUC.</p></article><nav class='pager'><a href='0084-design-ai-supply-chain-forecasting-planning-copilot.html'>&larr; Design AI Supply-Chain Forecasting &amp; Planning Copilot</a><a class='next' href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>Design Permission-Aware Enterprise Search (Beyond RAG) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-budget-and-care-capacity-bind-before-compute'>Sensitivity: budget and care capacity bind before compute</a><a class='toc-3' href='#failure-drill-the-model-learns-to-reward-cancellation-threats'>Failure drill: the model learns to reward cancellation threats</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

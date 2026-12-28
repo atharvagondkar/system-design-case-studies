@@ -4,6 +4,9 @@
 <title>Design a Vendor / Model Selection Bake-Off System · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-vendor-model-selection-bake-off-system">Design a Vendor / Model Selection Bake-Off System</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Vendor / Model Selection Bake-Off System</span></nav><div class='page-meta'>AI System Design · 1,770 words · ~9 min read</div><article><h1 id="design-a-vendor-model-selection-bake-off-system">Design a Vendor / Model Selection Bake-Off System</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Procurement and product must choose among vendor AI models/platforms with a defensible bake-off: representative evals, blind scoring, total cost, latency, data terms, exit risk — producing a decision executives and engineers both trust.</p>
@@ -135,12 +138,38 @@
 <tr><td>Load test</td><td>Each candidate at projected peak 900 req/s</td><td>Latency/error under sustained load, not single calls</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Constraint screen -&gt; 5 candidate vendors/models
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Constraint screen</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">5 candidate vendors/models</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Eval harness: identical prompts via adapters</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">deterministic checks</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">calibrated judges + blinded human raters (agreement reported)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">TCO model: usage at projected volume + integration + egress + exit</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Reliability probe (sustained load, error injection) + terms review</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Decision pack: weighted scorecard + sensitivity (when winner flips)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Constraint screen -&gt; 5 candidate vendors/models
 Eval harness: identical prompts via adapters -&gt; deterministic checks
   + calibrated judges + blinded human raters (agreement reported)
 TCO model: usage at projected volume + integration + egress + exit
 Reliability probe (sustained load, error injection) + terms review
-Decision pack: weighted scorecard + sensitivity (when winner flips)</code></pre>
+Decision pack: weighted scorecard + sensitivity (when winner flips)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design a Vendor / Model Selection Bake-Off System” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -179,6 +208,20 @@ Decision pack: weighted scorecard + sensitivity (when winner flips)</code></pre>
 <p><strong>Vendor offers steep discount for 3-year lock-in?</strong> Price the option value of exit; require price caps, model-change rights and termination for convenience thresholds.</p>
 <p><strong>Eval winner fails security review late?</strong> Constraint screen runs first precisely to prevent this; finalist backup kept warm until contract signature.</p>
 <p><strong>How often re-run?</strong> Quarterly challenger checks on refreshed samples; full bake-off at renewal or after major model releases.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-volume-flips-winners-raters-cap-rigour">Sensitivity: volume flips winners, raters cap rigour</h3>
+<p>Two different things can scale. First, production volume: the load test is 900 req/s peak per candidate, so \(3\times\) growth means proving 2,700 req/s and \(10\times\) means 9,000 req/s sustained, where rate-limit behaviour and provisioned-throughput pricing — not per-token list price — decide cost per completed task. The case already states the winner flips if volume grows \(3\times\) or quality weight drops below 25%; at \(10\times\) volume the 3-year TCO spread, $4.8M between best and worst finalist today, widens roughly in proportion to the usage component, dwarfing the $85k bake-off cost and justifying a re-run rather than a renewal signature.</p>
+<div class="math-display">\[\text{SE}_{\Delta} \approx \sqrt{\frac{2\,p(1-p)}{n}} = \sqrt{\frac{2(0.8)(0.2)}{3200}} \approx 1.0\%\]</div>
+<p>Second, evaluation rigour: with 3,200 tasks, a quality gap under about 2 percentage points between finalists is within noise at 95% confidence, which is why the held-out 20% slice and blinded human scoring exist. Scaling the eval set \(3\times\) to 9,600 tasks halves that uncertainty band only by \(\sqrt{3}\), while human scoring grows linearly: 800 outputs \(\times\) 3 raters is 2,400 judgements today, 7,200 at \(3\times\) and 24,000 at \(10\times\), at which point rater calibration and kappa maintenance — not vendor usage fees — dominate cost and schedule. Candidates scale worst of all: 15 vendors instead of 5 triples adapter work, load-test windows and terms review, for diminishing decision value after the constraint screen. What breaks first is therefore the human layer and the calendar: a 6-week decision with 24,000 blinded judgements needs a standing rater pool, and any vendor whose rate limits cannot sustain the load test must be eliminated on reliability evidence rather than given a gentler test.</p>
+<h3 id="failure-drill-a-vendor-silently-updates-its-model-mid-bake-off">Failure drill: a vendor silently updates its model mid-bake-off</h3>
+<p>Scenario: in week 4, one candidate's scores on deterministic checks jump 4 points overnight with no version announcement; output formatting also shifts, threatening blind scoring. Detection: daily canary tasks with known expected outputs run against every candidate, score-drift alarms per candidate, and response-metadata fingerprinting (model identifier, tokeniser behaviour on probe strings, latency profile). Threshold: canary deviation beyond the pre-registered noise band freezes that candidate's results. Response: the bake-off lead invokes the model-change clause being negotiated, demands version pinning or a changelog, and re-runs the candidate on the held-out 20% slice plus a refreshed production sample; if the vendor cannot pin versions, that fact is scored under terms/exit risk and the decision pack states the evaluated artefact no longer exists. Rollback path: revert to the prior frozen results only if the old version is restored and re-verified; otherwise the candidate restarts evaluation or is eliminated, with the runner-up kept warm. Pass criteria: drift detected within one day, no decision taken on mixed-version data, and the final contract contains model-change notification, re-eval rights and price caps as a direct consequence.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Weeks 1–2 (procurement + legal + security): constraint screen on residency, retention/training terms and certifications; decision weights (quality 40%, TCO 25%, latency/reliability 15%, terms/exit 20%) signed before results exist; eval set of 3,200 tasks plus 400 adversarial cases frozen and hashed. Weeks 3–5 (ML platform + product): identical prompts through vendor adapters, deterministic checks, calibrated judges, blinded human scoring on 800 outputs with kappa reported, sustained load tests at 900 req/s, TCO modelled at p50/p90 volumes including integration, egress and exit. Week 6 (decision owner + finance): weighted scorecard with sensitivity analysis showing when the winner flips, reference calls with two customers per finalist, negotiation using measured gaps. Post-selection (platform + procurement): 90-day production scorecard comparing promised versus actual quality, cost and latency; quarterly challenger evals on refreshed samples. Abort triggers: eval-set leakage, kappa below the agreed floor, or a finalist failing security review late — each pauses the decision rather than forcing a choice on compromised evidence, because a defensible delay beats an indefensible $4.8M commitment.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2211.09110">Liang et al., Holistic Evaluation of Language Models (HELM), arXiv:2211.09110</a></li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST, AI Risk Management Framework (AI RMF)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +234,7 @@ Decision pack: weighted scorecard + sensitivity (when winner flips)</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>A bake-off is an evidence machine: frozen representative evals, blind scoring, cost per completed task, terms and exit priced in. Sensitivity analysis shows whether the decision is robust or a coin flip — executives deserve to know which.</p></article><nav class='pager'><a href='0077-design-pilot-to-production-scaling-for-ai-features.html'>&larr; Design Pilot-to-Production Scaling for AI Features</a><a class='next' href='0079-design-an-ai-analytics-bi-copilot-text-to-sql-with-trust.html'>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-volume-flips-winners-raters-cap-rigour'>Sensitivity: volume flips winners, raters cap rigour</a><a class='toc-3' href='#failure-drill-a-vendor-silently-updates-its-model-mid-bake-off'>Failure drill: a vendor silently updates its model mid-bake-off</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

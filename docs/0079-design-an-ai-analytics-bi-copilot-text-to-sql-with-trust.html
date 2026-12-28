@@ -4,6 +4,9 @@
 <title>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-ai-analytics-bi-copilot-text-to-sql-with-trust">Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)</span></nav><div class='page-meta'>AI System Design · 1,794 words · ~9 min read</div><article><h1 id="design-an-ai-analytics-bi-copilot-text-to-sql-with-trust">Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Business users want a text-to-SQL analytics copilot over the warehouse: natural-language questions, trustworthy SQL, charts and explanations — without wrong numbers reaching decisions or row-level security being bypassed.</p>
@@ -135,12 +138,35 @@
 <tr><td>Query cost</td><td>Guardrail: estimated scan cap 2 TB/question</td><td>Result cache for repeated dashboard-style asks</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Question -&gt; schema linking (semantic models + glossary synonyms)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Question</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">schema linking (semantic models + glossary synonyms)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ambiguous metric? clarifying question with options</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">LLM writes SQL vs certified semantic layer (not raw tables)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">validator: read-only, allowed tables, dry-run cost (scan cap)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">execute under user's warehouse identity (RBAC/RLS native)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Answer: chart + SQL + definitions + freshness; feedback triaged</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Question -&gt; schema linking (semantic models + glossary synonyms)
   -&gt; ambiguous metric? clarifying question with options
   -&gt; LLM writes SQL vs certified semantic layer (not raw tables)
   -&gt; validator: read-only, allowed tables, dry-run cost (scan cap)
   -&gt; execute under user's warehouse identity (RBAC/RLS native)
-Answer: chart + SQL + definitions + freshness; feedback triaged</code></pre>
+Answer: chart + SQL + definitions + freshness; feedback triaged</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design an AI Analytics / BI Copilot (Text-to-SQL with Trust)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -155,7 +181,7 @@ Answer: chart + SQL + definitions + freshness; feedback triaged</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: execution accuracy and result-match on golden set by domain; gate 80% overall, 90% for finance-adjacent. Safety tests: prompt-injection attempts to bypass RLS or exfiltrate, must fail 100%. Online: answer acceptance rate, clarification rate, analyst override rate, warehouse cost per question. Wrong-answer incident review like a data-quality incident, with definition fixes tracked.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>LLM generation ~$0.02/question x 42k = $840/day; warehouse compute dominates at ~$0.11/question average after caching and scan caps = $4.6k/day. Analyst time released: 50% of 900 ad-hoc requests/week x 2.5 h = 1,125 h/week. Scan-cap and cache discipline decide whether the copilot is cheaper than the analysts it assists.</p>
+<p>LLM generation ~\(0.02/question x 42k =\)840/day; warehouse compute dominates at ~$0.11/question average after caching and scan caps = $4.6k/day. Analyst time released: 50% of 900 ad-hoc requests/week x 2.5 h = 1,125 h/week. Scan-cap and cache discipline decide whether the copilot is cheaper than the analysts it assists.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Build on the semantic layer with identity passthrough; raw-table generation is out of scope. Phase 1: certify sales and product-usage semantic models, golden set of 1,200 questions, SQL validator and scan caps. Phase 2: pilot with 300 users, acceptance and analyst-override telemetry, weekly failure triage into semantic gaps versus generation errors. Phase 3: expand domains only as their semantic models certify and execution accuracy gates pass. Every answer shows SQL, definitions and freshness.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +205,20 @@ Answer: chart + SQL + definitions + freshness; feedback triaged</code></pre>
 <p><strong>Metric definition changes mid-quarter?</strong> Versioned semantic model, cached answers invalidated, answers cite definition version and effective date.</p>
 <p><strong>Injection via question text to dump tables?</strong> Validator allowlists, read-only user identity, RLS enforcement in warehouse; adversarial suite gates releases.</p>
 <p><strong>How do you expand domains safely?</strong> Certify semantic models with owners and golden questions per domain; domain launches gated on execution accuracy.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-wrong-answers-scale-faster-than-query-bills">Sensitivity: wrong answers scale faster than query bills</h3>
+<p>At \(3\times\) the copilot serves about 11,400 users and 126k questions/day; at \(10\times\), roughly 38,000 users and 420k questions/day. Generation cost scales linearly from $840/day to $2,520 and $8,400; warehouse compute, the dominant line at $4.6k/day, reaches about $13.8k and $46k/day if the $0.11/question average holds — a total near $54k/day at \(10\times\). Whether it holds depends on cache and scan-cap discipline: the 2 TB/question cap is a guardrail, not a budget, since 42k questions at the cap would be an absurd 84 PB/day of scans.</p>
+<div class="math-display">\[Q_{\text{concurrent}} \approx \lambda_{\text{peak}} \times W,\qquad W \approx 20\text{ s at p95}\]</div>
+<p>Monday reporting peaks make concurrency the real capacity question: if a tenth of daily questions land in the peak hour, arrival rate is about 1.2 questions/s today and 11.7/s at \(10\times\), implying roughly 23 versus 234 concurrent warehouse queries at p95 duration — workload management and result caching for head questions decide whether p95 stays under 20 s. What breaks first, though, is trust arithmetic. At the 80% first-try correctness target, 20% of 42k questions is 8,400 wrong or unhelpful answers/day today; at \(10\times\) it is 84,000/day, and analyst triage of feedback cannot scale to meet it — sampling, clustering of failed questions and semantic-model fixes must replace per-question review. Second, certification throughput: 140 certified semantic models and a 1,200-question golden set grow by domain, each needing an owner, definitions and reconciliation tests; user growth does not certify models faster, so domain expansion becomes the queue. Third, definition drift: more users means more cached answers invalidated per metric redefinition, and every stale cached number is a potential screenshot in a board pack.</p>
+<h3 id="failure-drill-a-join-fan-out-doubles-reported-revenue">Failure drill: a join fan-out doubles reported revenue</h3>
+<p>Scenario: a semantic-model update introduces a join path that fans out order lines, and 'revenue by region' answers double overnight; the SQL is valid, RLS is intact, and the chart looks plausible. Detection: result sanity checks comparing period-over-period movement (a near-\(2\times\) jump flags), golden-set regression on the 1,200 questions before the model version promotes, analyst override rate and thumbs-down clustering on revenue questions, and warehouse row-count anomalies. Threshold: golden execution accuracy for the sales domain dropping below its gate, or sanity-check flags on more than 1% of answers in an hour, pages the analytics-engineering on-call. Response: roll the semantic model back to the prior version, invalidate cached answers citing the bad version, and attach a correction banner to answers served in the window where they are retrievable; the copilot degrades to clarifying-question mode for revenue metrics until fixed. Pass criteria: bad version never reaches finance-adjacent domains (90% gate), affected answers enumerated from logs with definition versions, a fan-out test (row-count preservation per join) added to certification, and the golden set gains the exact failing questions before re-promotion.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (analytics engineering + domain owners): certify sales and product-usage semantic models with definitions, owners and freshness; build the 1,200-question golden set; SQL validator with read-only checks, allowlists and 2 TB scan cap; execution under each user's warehouse identity so RBAC/RLS enforce natively. Gate: 80% execution accuracy overall, 90% finance-adjacent, injection suite failing 100% of bypass attempts. Phase 2 (product + BI enablement): pilot with 300 users, acceptance and analyst-override telemetry, weekly triage splitting failures into semantic gaps versus generation errors. Phase 3 (data platform + security): expand domains only as models certify, Monday-peak load management and result caching tuned, cost per question reported beside acceptance rate. Success gates: analyst ad-hoc queue down 50% from 900 requests/week, zero RLS bypasses, every answer showing SQL, definitions and freshness. Abort triggers: any confirmed RLS bypass disables the copilot pending security review; warehouse cost per question doubling for a week freezes new-domain launches. Expansion is earned per domain, never granted by user demand alone.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.cloud.google.com/bigquery/docs/row-level-security-intro">Google Cloud documentation, Introduction to BigQuery row-level security</a></li>
+<li><a href="https://arxiv.org/abs/1809.08887">Yu et al., Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL Task, arXiv:1809.08887</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +231,7 @@ Answer: chart + SQL + definitions + freshness; feedback triaged</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Trust comes from the semantic layer, identity passthrough and visible SQL — the LLM is the interface, not the source of truth. Execution accuracy on golden questions and cost per answered question decide whether expansion is earned.</p></article><nav class='pager'><a href='0078-design-a-vendor-model-selection-bake-off-system.html'>&larr; Design a Vendor / Model Selection Bake-Off System</a><a class='next' href='0080-design-edge-ai-for-robotics-warehouse-automation.html'>Design Edge AI for Robotics / Warehouse Automation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-wrong-answers-scale-faster-than-query-bills'>Sensitivity: wrong answers scale faster than query bills</a><a class='toc-3' href='#failure-drill-a-join-fan-out-doubles-reported-revenue'>Failure drill: a join fan-out doubles reported revenue</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

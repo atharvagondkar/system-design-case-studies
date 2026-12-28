@@ -110,6 +110,35 @@ Keep scoring in-region with authorisation; a cross-cloud hop spends the whole 10
 
 **Attackers test cards with $1 transactions.** Velocity rules on device/IP/card across merchants, amount-pattern features, and challenge on card-testing signatures; the $1 probes are cheap labels if you log them.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Economics first, then throughput
+
+At $20\text{M}$ transactions/day and an average value of USD 40, daily value is about USD 800M. Fraud at 8 basis points costs roughly USD 640k/day. Blocking 0.1% of good transactions insults 20k customers a day; at an assumed USD 6 margin-weighted cost each, that is about USD 120k/day, already comparable to a large share of fraud caught. Triple volume to 60M/day and the same rates imply USD 2.4B value, USD 1.92M/day fraud, and 60k false blocks costing about USD 360k/day. At ten times, 200M transactions/day carry USD 8B value, USD 6.4M/day fraud at unchanged basis points, and 200k false blocks costing about USD 1.2M/day. Throughput rises from a 5,000/s design point to 15,000/s at 3x and 50,000/s at 10x; with about 40 feature lookups per transaction, feature reads grow from 200k/s to 600k/s and then 2M/s.
+
+The decision rule explains why threshold policy matters more than raw model size:
+
+$$
+\text{block if } P(\text{fraud}) \times \text{amount} > \text{insult cost} + \text{review cost}.
+$$
+
+With a USD 6 insult cost, a USD 25 transaction needs fraud probability above roughly 24% before blocking beats allowing, while an USD 800 transaction crosses near 0.75%. What breaks first at 3x is not the scoring service, which is stateless, but hot velocity entities during card-testing attacks and the human review queue behind challenges. At 10x, label joining, feature backfills, and analyst capacity become the constraint; a model retrained on immature or selectively labelled data can look better while approving more fraud. Attackers also adapt to volume: more traffic gives them more cover, so fraud basis points should be treated as an outcome to defend, not a constant.
+
+### Drill: velocity counters go stale during a card-testing wave
+
+Freeze velocity-counter updates for ten minutes while replaying USD 1 probes across many merchants, devices, and IP addresses. Detection combines feature-store freshness age, scoring p99 against the 100 ms budget, timeout rate, challenge rate, approval-rate movement by merchant and BIN range, score-distribution drift, and emergency-rule hit rate. The response is segmented: low-value trusted accounts may fail open within strict caps, new or high-value accounts fail to challenge, and analysts push a narrow rule on the probe signature with an expiry time. If the rule blocks above its pre-set rate, it auto-disables and pages its owner. Rollback means restoring the previous model and policy bundle and removing emergency rules whose attack window has passed. Degradation must be alarmed, never silent: dashboards should show that decisions are being made without fresh velocity features. The drill passes if probe detection recovers, good-customer decline rate stays within its guardrail, and no segment is failed closed merely because scoring is unhealthy.
+
+### Rollout of a new model or policy
+
+Shadow-score live traffic first, compare score distributions and would-be decisions, then enable challenge-only mode for a small merchant or BIN segment before any new blocking. Fraud data science owns model quality and label maturity, payments engineering owns latency and timeout policy, risk operations owns rules and review capacity, and compliance owns reason codes and audit replay. Promote when approval rate, challenge pass rate, proxy fraud signals, and p99 latency stay inside pre-agreed bands for a full peak cycle. Abort if good-customer declines rise more than the approved tolerance, a rule's hit rate spikes without matching attack evidence, feature freshness breaches its SLO, or reason codes cannot reproduce sampled decisions. Final judgement waits for matured chargebacks; daily promotion decisions use proxies, but they should be labelled as proxies in the launch review.
+
+Challenge capacity deserves the same arithmetic as blocking. If step-up challenges rise from 2% to 6% of transactions during an attack, that is 1.2M challenges a day at baseline volume and 12M at 10x, with OTP cost, abandonment, and support contacts attached. Monitor challenge pass rate by segment so the pressure valve does not quietly become a decline path for legitimate customers.
+
+### Sources
+
+- [Stripe Radar documentation](https://docs.stripe.com/radar)
+- [Stripe, Fraud prevention rules](https://docs.stripe.com/radar/rules)
+
 ## Rubric
 
 Expected-value thresholding 25; latency and feature architecture 25; label delay and selective labels 20; rules/ML/policy separation 15; failure policy by segment 15.

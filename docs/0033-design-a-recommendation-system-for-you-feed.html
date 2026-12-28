@@ -4,6 +4,9 @@
 <title>Design a Recommendation System (For-You Feed) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-recommendation-system-for-you-feed">Design a Recommendation System (For-You Feed)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Recommendation System (For-You Feed)</span></nav><div class='page-meta'>Core System Design · 1,961 words · ~10 min read</div><article><h1 id="design-a-recommendation-system-for-you-feed">Design a Recommendation System (For-You Feed)</h1>
 <blockquote>Hypothetical teaching numbers for case 33; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design the ranked feed for a short-video app: each open returns a personalised sequence, refreshed as the user watches, skips, likes, and follows. Objective: maximise satisfied watch time per session subject to guardrails on reports, repetitive content, and creator diversity. Constraints: first video must start in under 1 second; ranking decision budget 150 ms p95; new users and new videos (cold start) are a large share; the system must not amplify borderline content even if it retains.</p>
@@ -135,20 +138,77 @@ Embedding index: 500M videos x 128 dims x 1 byte (quantised) = 64 GB per replica
 Feature reads: 50k req/s x 500 candidates = 25M feature-vector reads/s (must be in-memory)</code></pre>
 <p>The 25M reads/s figure kills any design that fetches features per candidate from a remote store at request time; candidate features must be precomputed into the retrieval index or a co-located cache.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>GET  /v1/feed?cursor=&amp;session_id=   -&gt; {items:[{video_id, play_url, reason_codes}], next_cursor}
+<figure class="diagram"><svg viewBox="0 0 860 246" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">GET /v1/feed?cursor=&amp;session_id=</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">{items:[{video_id, play_url, reason_codes}],</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">next_cursor}</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">POST /v1/events {event_id, user_id, video_id, type, watch_ms, ts, position}</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">POST /v1/feed/feedback {video_id, action: not_interested|report|hide_creator}</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>GET  /v1/feed?cursor=&amp;session_id=   -&gt; {items:[{video_id, play_url, reason_codes}], next_cursor}
 POST /v1/events                     {event_id, user_id, video_id, type, watch_ms, ts, position}
-POST /v1/feed/feedback              {video_id, action: not_interested|report|hide_creator}</code></pre>
+POST /v1/feed/feedback              {video_id, action: not_interested|report|hide_creator}</code></pre></details></figure>
 <pre><code>videos(video_id, creator_id, created_at, duration_ms, language, safety_tier, embedding_ref)
 user_state(user_id, interest_vector, recent_video_ids, blocked_creators, updated_at)
 interactions(user_id, video_id, type, watch_ratio, ts)  -- append-only event log
 item_stats(video_id, impressions, completions, shares, reports, window) -- streaming aggregates</code></pre>
 <p>Event ingestion is idempotent on event_id; late events (offline mobile) accepted up to 24 h with event-time, not arrival-time, ordering for training.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Events -&gt; feature/embedding pipelines -&gt; quantised ANN index
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Events</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">feature/embedding pipelines</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">quantised ANN index</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="128" text-anchor="middle">Feed req</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="119" text-anchor="middle">retrieval (2,000: two-tower, followed, trending,</text>
+<text class="dg-text" x="652" y="136" text-anchor="middle">fresh)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="216" text-anchor="middle">safety filter</text>
+<line class="dg-arrow" x1="258" y1="212" x2="306" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">light rank (500)</text>
+<line class="dg-arrow" x1="554" y1="212" x2="602" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="216" text-anchor="middle">heavy rank (100)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">value model</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">diversity re-rank</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">slate of 30</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">Watch/like/share/report events</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">training + online features</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Events -&gt; feature/embedding pipelines -&gt; quantised ANN index
 Feed req -&gt; retrieval (2,000: two-tower, followed, trending, fresh)
   -&gt; safety filter -&gt; light rank (500) -&gt; heavy rank (100)
   -&gt; value model -&gt; diversity re-rank -&gt; slate of 30
-Watch/like/share/report events -&gt; training + online features</code></pre>
+Watch/like/share/report events -&gt; training + online features</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Three-stage funnel. Retrieval (candidate generation) merges several sources: two-tower embedding nearest neighbours over the quantised index, followed-creator recent uploads, trending by region/language, fresh-upload exploration pool, and similar-to-last-liked. Each source returns a few hundred; union is deduplicated and safety-filtered. Light ranking, a small gradient-boosted or shallow model with cheap features, cuts 2,000 to 500. Heavy ranking, a multi-task neural model, predicts P(complete), P(like), P(share), P(follow), P(report), expected watch ratio; a value model combines them:</p>
 <pre><code>score = 1.0*E[watch_ratio] + 2.0*P(share) + 1.5*P(follow) + 0.5*P(like)
@@ -184,12 +244,28 @@ Watch/like/share/report events -&gt; training + online features</code></pre>
 <p><strong>A harmful video is going viral before moderation.</strong> Safety tier gates retrieval, not just ranking: borderline items are capped in exploration until reviewed; a kill switch removes a video_id from all indexes within minutes via tombstone propagation.</p>
 <p><strong>Latency p95 creeps to 300 ms.</strong> Profile by stage; usual culprits are feature fetching and oversized heavy-rank candidate set. Cut candidates 500 to 300, cache user features at the ranker, quantise the model; measure quality loss per millisecond saved.</p>
 <p><strong>Users say the feed feels repetitive.</strong> Repetition penalty in re-ranking, topic-level fatigue from recent slate, and a diversity metric in the experiment guardrails; check whether exploration slots were silently squeezed by a score change.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="scaling-the-funnel-without-lying-to-yourself">Scaling the funnel without lying to yourself</h3>
+<p>The baseline peaks at \(50{,}000\) feed requests/s, retrieves 2,000 candidates, light-ranks to 500, heavy-ranks 100, and returns a slate of 30. That implies about 25M candidate feature-vector reads/s if features were fetched per candidate, 6B interaction events/day, and a 64 GB quantised embedding index for 500M videos at 128 dimensions. Tripling requests gives 150k/s, roughly 75M feature reads/s in the naive design, and 18B events/day. At ten times, requests reach 500k/s, naive feature reads 250M/s, and events 60B/day. If the catalogue also grows tenfold to 5B videos, the quantised index alone is about 640 GB per replica set before graph links, metadata, and safety tiers.</p>
+<p>The heavy ranker is where candidate policy becomes money. Scoring cost per request scales roughly as</p>
+<div class="math-display">\[\text{cost/request} \propto N_{\text{heavy}} \times d_{\text{features}},\]</div>
+<p>so cutting heavy candidates from 100 to 60 saves about 40% of that stage, while raising features from 200 to 300 adds about 50% before any quality gain is proven. At 3x traffic, co-located features and batched inference break first; at 10x, event ingestion and feature freshness become equally binding because a ranker fed stale interest vectors personalises to yesterday. Exploration has its own sensitivity: giving each of 5M daily uploads 300 test impressions consumes 1.5B impressions/day. Triple uploads and the same promise consumes 4.5B impressions, squeezing exploitation unless test audiences shrink or promotion decisions get faster. Cold-start generosity is therefore a budget allocation, not a free fairness feature.</p>
+<h3 id="drill-deploy-a-ranker-whose-index-and-features-disagree">Drill: deploy a ranker whose index and features disagree</h3>
+<p>In a shadow environment, pair a new heavy ranker with the previous embedding index and delay user-interest features by 30 minutes. Detection should compare shadow and production on predicted completion, report probability, slate diversity, creator concentration, p95 latency against the 150 ms budget, feature staleness, and the share of exploration slots actually served. In production, the same failure appears as watch time rising briefly while reports, hides, and repetitive-topic complaints climb. Rollback must move ranker, index, and feature schema as one versioned bundle; rolling back only the model recreates the mismatch. Degrade by serving light-ranker order, then trending-by-locale cache, while preserving safety filtering and feedback controls. A harmful viral item is handled at retrieval: tombstone the video ID across indexes, cap its exploration, and verify removal from cached slates. The drill passes if the feed never empties, latency stays inside budget, and guardrail metrics trigger rollback before the primary watch metric can declare victory.</p>
+<h3 id="experiment-and-rollout-gates">Experiment and rollout gates</h3>
+<p>Ship ranking changes through offline replay for sanity, shadow scoring for latency and distribution shift, then user-level A/B at 1%, 5%, and 25% with pre-registered minimum detectable effects. Retrieval engineering owns index versioning, ranking owns the value model, data engineering owns point-in-time features, policy owns report and borderline-content guardrails, and experimentation owns holdouts. Promote only when satisfied watch time improves without breaching reports per session, 7-day retention, creator-exposure concentration, or p95 latency. Abort if reports rise beyond the guardrail, exploration share falls silently, new-creator promotion collapses, or feature staleness exceeds its SLO. Because feedback loops compound, a change that wins a day by narrowing the catalogue can lose the quarter; the holdout, not the launch dashboard, is the arbiter.</p>
+<p>Language and region mix can break the average-case design even when global traffic is flat. A new market may have sparse creator supply, weaker embeddings, and different report norms, so retrieval returns fewer relevant candidates and exploration impressions teach the model the wrong baseline. Track candidate counts, completion, reports, and creator concentration by locale and language, and reserve exploration budget per market rather than letting large markets consume the global pool. Similarly, a format change such as longer videos alters watch-ratio distributions; recalibrate the value model before interpreting the shift as a ranking win or loss.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.tensorflow.org/recommenders/api_docs/python/tfrs/tasks/Retrieval">TensorFlow Recommenders, Retrieval task</a></li>
+<li><a href="https://research.google/blog/soar-new-algorithms-for-even-faster-vector-search-with-scann/">Google Research, SOAR and ScaNN vector search</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Funnel architecture and latency budget 25; capacity maths 20; value model and guardrails 20; cold start and exploration 15; training bias/leakage handling 10; failure degradation 10.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"A three-stage funnel: multi-source retrieval over a quantised embedding index, a light ranker, then a multi-task heavy ranker whose predictions feed an explicit value model with report and repetition penalties. At a hypothetical 50k requests per second peak, candidate features must be precomputed and co-located, or the 150 ms budget is fiction. Cold start is handled by guaranteed exploration impressions for new videos and fast-moving interest vectors for new users. The metric is satisfied watch time under guardrails, proven by holdout experiments, not by offline AUC alone."</p></article><nav class='pager'><a href='0032-design-live-streaming-twitch-youtube-live.html'>&larr; Design Live Streaming (Twitch / YouTube Live)</a><a class='next' href='0034-design-real-time-fraud-detection-payments.html'>Design Real-Time Fraud Detection (Payments) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#scaling-the-funnel-without-lying-to-yourself'>Scaling the funnel without lying to yourself</a><a class='toc-3' href='#drill-deploy-a-ranker-whose-index-and-features-disagree'>Drill: deploy a ranker whose index and features disagree</a><a class='toc-3' href='#experiment-and-rollout-gates'>Experiment and rollout gates</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

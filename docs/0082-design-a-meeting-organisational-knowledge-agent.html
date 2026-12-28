@@ -4,6 +4,9 @@
 <title>Design a Meeting &amp; Organisational Knowledge Agent · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-meeting-organisational-knowledge-agent">Design a Meeting &amp; Organisational Knowledge Agent</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Meeting &amp; Organisational Knowledge Agent</span></nav><div class='page-meta'>AI System Design · 1,706 words · ~9 min read</div><article><h1 id="design-a-meeting-organisational-knowledge-agent">Design a Meeting &amp; Organisational Knowledge Agent</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A meeting and organisational-knowledge agent records/transcribes meetings, extracts decisions and action items, and answers questions across docs, chats and meetings — respecting permissions, retention and employee trust.</p>
@@ -135,12 +138,58 @@
 <tr><td>Retention</td><td>Transcripts 180 days default, configurable</td><td>Legal hold overrides deletion</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Calendar -&gt; capture joins meeting (consent recorded) -&gt; diarise
+<figure class="diagram"><svg viewBox="0 0 860 508" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Calendar</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">capture joins meeting (consent</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">recorded)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">diarise</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">transcribe</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">extract decisions/actions/risks (timestamp-linked)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="216" text-anchor="middle">Docs/chats/transcripts</text>
+<line class="dg-arrow" x1="258" y1="212" x2="306" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">chunk + ACL tags</text>
+<line class="dg-arrow" x1="554" y1="212" x2="602" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="216" text-anchor="middle">knowledge index</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="281" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="306" text-anchor="middle">Question</text>
+<line class="dg-arrow" x1="258" y1="301" x2="306" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="297" text-anchor="middle">permission trimming BEFORE</text>
+<text class="dg-text" x="430" y="314" text-anchor="middle">ranking</text>
+<line class="dg-arrow" x1="554" y1="301" x2="602" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="281" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="306" text-anchor="middle">cited answer</text>
+<line class="dg-arrow" x1="430" y1="330" x2="430" y2="364" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="394" text-anchor="middle">(conflicts surfaced; weak retrieval</text>
+<line class="dg-arrow" x1="406" y1="390" x2="454" y2="390" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="394" text-anchor="middle">'no source found')</text>
+<line class="dg-arrow" x1="430" y1="414" x2="430" y2="448" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="454" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="478" text-anchor="middle">Admin: retention, legal hold, access audit</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Calendar -&gt; capture joins meeting (consent recorded) -&gt; diarise
   -&gt; transcribe -&gt; extract decisions/actions/risks (timestamp-linked)
 Docs/chats/transcripts -&gt; chunk + ACL tags -&gt; knowledge index
 Question -&gt; permission trimming BEFORE ranking -&gt; cited answer
   (conflicts surfaced; weak retrieval -&gt; 'no source found')
-Admin: retention, legal hold, access audit</code></pre>
+Admin: retention, legal hold, access audit</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design a Meeting &amp; Organisational Knowledge Agent” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -155,7 +204,7 @@ Admin: retention, legal hold, access audit</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: transcription WER by accent/language slice; action-item precision/recall on 600 annotated meetings; QA citation accuracy and permission tests (adversarial queries for restricted docs must return nothing). Online: answer acceptance, action-item completion rate, access-audit anomalies. Quarterly permission-penetration test with canary documents in restricted groups.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Transcription+extraction ~$0.55/meeting x 38k = $20.9k/day; indexing/QA inference $6.8k/day. Value: 38k meetings x 6 attendees x 8 min saved on notes/follow-up = 30k hours/day theoretical — claim only measured adoption cohort savings in the business case, typically a fraction.</p>
+<p>Transcription+extraction ~\(0.55/meeting x 38k =\)20.9k/day; indexing/QA inference $6.8k/day. Value: 38k meetings x 6 attendees x 8 min saved on notes/follow-up = 30k hours/day theoretical — claim only measured adoption cohort savings in the business case, typically a fraction.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Ship meeting capture plus permission-trimmed knowledge QA as one trust system. Phase 1: consent flows, transcription/diarisation, action-item extraction with owner confirmation in two departments. Phase 2: knowledge index with ACL bitmaps and canary permission tests; cited answers with conflict surfacing. Phase 3: org-wide rollout gated on citation accuracy, ACL test pass and retention/legal-hold drills. Individual performance scoring is excluded in product and policy, stated to employees plainly. Adoption is sequenced by department champions who validate action-item quality on their own meetings before wider invitations, because one visibly wrong assignment shared company-wide costs more trust than a month of quiet accuracy earns.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +228,21 @@ Admin: retention, legal hold, access audit</code></pre>
 <p><strong>Action item assigned to wrong person?</strong> Confidence-gated confirmation, easy reassignment, error feeds extraction eval set.</p>
 <p><strong>Legal hold vs deletion request conflict?</strong> Hold wins for scoped data, deletion proceeds elsewhere, both audited.</p>
 <p><strong>How do you prove time saved?</strong> Cohort comparison of meeting follow-up time and action-item completion, not vendor calculators.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-hour-boundary-is-the-real-peak">Sensitivity: the hour boundary is the real peak</h3>
+<p>The exhibit's 38k recorded meetings/day at 42 minutes average is 26.6k audio-hours/day, costing about $20.9k/day for transcription and extraction plus $6.8k/day for indexing and QA. Scaling the organisation linearly:</p>
+<div class="math-display">\[H_{\mathrm{day}} = M_{\mathrm{meetings}} \times 0.7\ \mathrm{h}, \qquad C_{\mathrm{day}} \approx M \times \$0.55 + C_{\mathrm{QA}}\]</div>
+<p>At \(3\times\) that is 114k meetings, 79.8k audio-hours and roughly $83k/day all-in; at \(10\times\), 380k meetings, 266k audio-hours and about $277k/day, with questions rising from 210k/day to 630k and then 2.1M/day. Storage follows retention: 180 days of transcripts at \(10\times\) means the corpus churns through the equivalent of the entire 9.5M-document index many times over, so deletion and legal-hold machinery, not disk, is the cost centre.</p>
+<p>Averages hide the break point. Meetings start on the hour and half-hour, so capture-join and diarisation demand arrives as a synchronised spike several times the daily mean; at \(3\times\) the transcription fleet can autoscale, but calendar-bot join capacity per tenant and per-region media quotas throttle first, and summaries miss the 10-minute SLA precisely when executives are watching. The deeper break is permission freshness. ACL synchronisation within 15 minutes is a promise that gets harder as group churn grows: at \(10\times\) headcount, reorganisations move thousands of people between groups in a day, and every minute of propagation lag is a window where a departed project member can still retrieve restricted summaries. Corpus growth compounds it — 28.5M documents at \(3\times\), 95M at \(10\times\) if sources scale with headcount — and near-duplicate versions of the same policy multiply, so citation quality degrades unless version/effective-date deduplication keeps pace. In short: compute scales, consent and ACL correctness are what actually ration growth.</p>
+<h3 id="failure-drill-a-reorganised-team-keeps-access-it-should-have-lost">Failure drill: a reorganised team keeps access it should have lost</h3>
+<p>Scenario: a confidential project team is dissolved on Friday; group removal propagates to chat but not to the meeting-transcript index, and on Monday an ex-member asks the agent for the project's decision summary and gets a cited answer. Detection: canary documents planted in restricted groups are queried every 15 minutes by synthetic users who must receive nothing; ACL propagation lag p99 alerts above 15 minutes; access-audit anomaly detection flags retrievals by users whose group membership changed within 24 hours. Response: immediately disable QA over the affected collection (transcription and action items for current meetings continue), purge and re-index the collection's chunks with corrected ACL tags, and audit every answer served from it since the reorganisation. Degradation is deliberately asymmetric — losing cited answers for a day is acceptable, leaking one restricted summary is not. Pass criteria: canary or lag alert fires before any real user query in the drill, collection QA is dark within 30 minutes, the audit enumerates every exposed answer with recipients, and re-enablement requires a clean canary run plus sign-off from the data-protection owner.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (two departments, capture plus extraction): workplace-technology owner runs consent flows and diarisation; department champions validate action-item quality on their own meetings. Gate: action-item recall at or above 90% on the annotated set, WER within tolerance on every accent/language slice, zero recording without visible consent state. Phase 2 (knowledge QA with ACL bitmaps): identity-platform owner is accountable for propagation lag, security owner for canary penetration tests; gate is zero leakage across adversarial permission queries and citation acceptance at or above 85%. Abort: any confirmed permission leak, or works-council/regional consent non-compliance, pauses expansion regardless of adoption numbers. Phase 3 (org-wide, region by region): each region repeats retention and legal-hold drills before launch; the people team co-owns the standing commitment that meeting analytics are never used for individual performance scoring, audited quarterly. Success is measured by cohort follow-up time and action-item completion, never by theoretical hours-saved arithmetic.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.opensearch.org/latest/security/access-control/document-level-security/">OpenSearch, Document-level security</a></li>
+<li><a href="https://learn.microsoft.com/en-us/graph/overview">Microsoft, Microsoft Graph overview (calendar, groups and permissions)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +255,7 @@ Admin: retention, legal hold, access audit</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Permission-trimmed retrieval and consent are the architecture; transcription and QA are features on top. Citation accuracy, action-item recall and zero ACL leakage decide whether employees trust it with real work.</p></article><nav class='pager'><a href='0081-design-agentic-commerce-ai-shopping-agent-with-checkout.html'>&larr; Design Agentic Commerce (AI Shopping Agent with Checkout)</a><a class='next' href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-hour-boundary-is-the-real-peak'>Sensitivity: the hour boundary is the real peak</a><a class='toc-3' href='#failure-drill-a-reorganised-team-keeps-access-it-should-have-lost'>Failure drill: a reorganised team keeps access it should have lost</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -98,6 +98,31 @@ AWS: OpenSearch/Bedrock Managed Knowledge Base, Bedrock answers, IAM Identity Ce
 
 **How fresh is fresh enough?** Per-source SLA with lag dashboards; answers display source dates so users judge currency.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reranking and ACL checks set the ceiling
+
+Baseline load is 1.1M queries/day peaking at 240 qps over a 42M-document corpus with 180k updates/day and a 3.8 TB hybrid index, costing about \$58k/month to index and embed plus \$44k/month to serve. Scale employees and corpus together:
+
+$$Q_{\mathrm{peak}} = 240\ \mathrm{qps} \times k, \qquad \mathrm{rerank\ load} = Q_{\mathrm{peak}} \times 50\ \mathrm{candidates}$$
+
+At $3\times$ (90k employees) that is 126M documents, 540k updates/day, 3.3M queries/day, 720 qps peak and an 11.4 TB index; at $10\times$ (300k employees) it is 420M documents, 1.8M updates/day, 11M queries/day, 2,400 qps peak and roughly 38 TB of index, with run cost extrapolating from about \$102k/month to \$306k and just over \$1M/month. Sharding by source and tenant absorbs storage and BM25/vector fan-out almost linearly. The cross-encoder does not: reranking the top 50 means scoring 12k candidate documents/second at baseline peak, 36k/second at $3\times$ and 120k/second at $10\times$, each score a transformer forward pass inside a 2.5-second p95 budget that also has to fit ACL trimming and answer synthesis. That is the first hard ceiling, and the escape — rerank fewer candidates, distil the reranker, or cache by query class — trades directly against the nDCG gains the reranker was bought for.
+
+The second break is permission freshness under update load. Deletions and restriction changes must propagate in under an hour for restricted content while 1.8M updates/day flow through connectors; prioritising deletions over new content is easy at 180k/day and becomes a queueing-design problem at $10\times$, especially when a single source-system permission change (a reorganised SharePoint site) invalidates ACL bitmaps on millions of chunks at once. Relevance evaluation also strains: 4,500 judged queries refreshed quarterly can certify the baseline, but at $10\times$ the query mix spans more roles, languages and domains, and the judged set must grow per segment or aggregate nDCG will hide expert-user regressions — the exact failure the follow-ups warn about.
+
+### Failure drill: a group rename silently orphans ACL bitmaps
+
+Scenario: the IdP team renames a set of project groups during a directory cleanup; connector ACL capture keeps emitting the old group IDs, bitmaps no longer match any live group, and restricted documents either vanish for legitimate users or — in the dangerous variant, where a renamed group is later recreated for a different project — become visible to the wrong team. Detection: canary restricted documents queried every minute by synthetic users inside and outside each sensitive group, with any unexpected hit or miss paging the search on-call; zero-result rate and per-source ACL-coverage metrics alert when the fraction of chunks with resolvable group IDs drops; deletion/restriction propagation lag breaches its one-hour bound. Response: fail closed — disable the generated-answer layer and restrict the affected source to exact-match results for users whose access can be re-verified against the source system at query time; purge and re-index chunks whose ACLs reference unresolvable groups; audit query logs for any restricted document served since the rename. Pass criteria: canary detects within five minutes in the drill, no restricted chunk is served to a synthetic outsider at any point, audit enumerates every affected query, and re-enablement requires a clean canary run plus connector contract tests that reject unknown group IDs at ingestion rather than indexing them hopefully.
+
+### Rollout and operating plan
+
+Phase 1 (docs, wiki, tickets with ACL capture): search-platform owner accountable for connectors, deletion propagation and canary tests; identity owner for IdP group quality, named explicitly as a dependency rather than assumed. Gate: zero leakage in adversarial permission tests and freshness lag within per-source SLAs. Phase 2 (hybrid retrieval, reranking, cited answers): relevance owner runs the 4,500-query judged set and per-segment A/B tests; gate is nDCG and search-success improvement without expert-segment regression, and citation accuracy sampled weekly. Abort: any confirmed permission leak, or p95 latency above 2.5 seconds sustained at peak, halts expansion and disables the answer layer first. Phase 3 (chat and code sources, zero-result triage loop): source owners in each domain co-own connector health, with sync-lag and ACL-propagation alerts treated as production incidents; two connector engineers are a permanent staffing line, not project overhead. Standing operation: quarterly judged-set refresh, weekly zero-result clustering review, and ranking changes shipped only via A/B with guardrails — offline scores alone never promote a ranker.
+
+### Sources
+
+- [OpenSearch, Hybrid search](https://docs.opensearch.org/latest/search-plugins/hybrid-search/)
+- [Microsoft, Document-level access control in Azure AI Search](https://learn.microsoft.com/en-us/azure/search/search-document-level-access-overview)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

@@ -116,6 +116,37 @@ Metadata shard hot namespace (company-wide shared folder): split change log read
 
 **Migrating a user between regions (residency)?** Namespace metadata + blocks replicated to new home region, cutover by cursor, old copies deleted per policy with audit log.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Scaling the sync numbers
+
+Baseline metadata peaks at $30{,}000$ operations/s, upload traffic averages $100$ TB/day or $9.3$ Gbps, and $100$ million users storing $20$ GB each make $2$ EB logical, about $1.2$ EB after the assumed dedupe and $1.7$ EB raw after erasure coding. Tripling active syncers pushes metadata toward $90{,}000$ operations/s and ingress toward $300$ TB/day ($28$ Gbps average, with evening peaks well above that). Sharding by namespace handles the average; a company-wide shared folder does not care about averages. Its change log, permission checks and notification fan-out form a hot namespace whose reads need replicas and whose writes may need sequencing care. Block storage, by contrast, scales by adding capacity and repair bandwidth.
+
+At $10\times$ activity, metadata reaches roughly $300{,}000$ operations/s at peak and uploads about $1$ PB/day:
+
+$$
+10\times100\ \mathrm{TB/day}=1\ \mathrm{PB/day}\approx93\ \mathrm{Gbps\ average}
+$$
+
+If stored data also grew tenfold, logical storage would be $20$ EB and raw capacity near $17$ EB under the same dedupe and coding assumptions — a procurement and power problem before it is an algorithm problem. More subtle is manifest metadata: a $100$ GB file in $256$ KB chunks carries about $400{,}000$ block references per version, so version history for frequently edited large files can rival block data in operational pain. What breaks first in practice is garbage-collection confidence. Refcount audits, quarantine queues and repair of erasure-coded fragments must keep pace, or the system either leaks storage expensively or, far worse, deletes live blocks. Delta-sync efficiency is therefore both a bandwidth feature and a safety margin for repair traffic.
+
+### Drill: quarantine fills with blocks that are still referenced
+
+Simulate a refcount bug after a metadata deploy: blocks entering GC quarantine rise to five times baseline, and sampled audits find $0.1\%$ still referenced by live manifests. Detection thresholds are quarantine inflow, audit mismatch rate, and download hash-verification failures — the last must remain zero. The storage on-call halts physical deletion immediately while keeping uploads and commits running; metadata engineering freezes the suspect deploy and replays change logs to rebuild refcounts for affected namespaces. Quarantined blocks are restored to live status where any manifest references them, and the grace period is extended until two clean audits pass. Client sync is not paused, because offline-first clients would merely accumulate a larger reconciliation storm. The drill fails if anyone proposes deleting first and restoring from erasure coding later: durability machinery is not a substitute for knowing what is referenced.
+
+### Migrating clients to content-defined chunking
+
+Client engineering owns chunking and resumable upload; metadata engineering owns manifests that may mix old fixed blocks and new variable chunks; storage engineering owns dedupe accounting; support owns conflict-copy explanations. Roll out to internal devices, then $1\%$ of desktop clients, measuring uploaded bytes per edited megabyte, commit conflict rate, CPU and battery impact, and missing-block accuracy. Success is at least a $30\%$ reduction in delta-upload bytes on insertion-heavy files with no rise in conflict copies or sync lag beyond the $10$-second p95 target. Abort if manifests grow enough to erase bandwidth savings, if low-end laptops throttle visibly, or if any file commits pointing at blocks the server never received. Old clients keep reading new manifests through server-side block lists; nobody is forced into a flag-day upgrade to open their own files.
+
+### Bandwidth fairness between devices
+
+A household or company uplink can be saturated by one machine restoring a large folder while another tries to sync a small contract. Client-side scheduling should prioritise small metadata commits and recently edited files over bulk backfill, with per-device and per-namespace fairness on the server for block downloads. Otherwise p95 sync propagation for small changes — the promise users actually feel — is destroyed by transfers nobody is watching. Show queue position honestly in the client: waiting behind a $40$ GB restore is understandable, unexplained spinning is not.
+
+### Sources
+
+- [Dropbox Engineering, scaling Magic Pocket to exabytes](https://dropbox.tech/infrastructure/magic-pocket-infrastructure)
+- [Amazon S3 documentation, data durability](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DataDurability.html)
+
 ## Rubric and closing
 
 Rubric: requirements/conflict stance (15), capacity incl. dedupe/metadata maths (20), chunking/delta/dedupe (25), sync protocol and conflicts (20), sharing/permissions (10), durability/GC safety (10).

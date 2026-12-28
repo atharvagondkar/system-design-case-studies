@@ -129,6 +129,29 @@ Library check: symbol extraction leans on Tree-sitter, an incremental parsing li
 
 **Security asks about secret exfiltration via PR.** Egress allowlist, secret scanning, no credentials in sandbox, diff review; red-team with planted secrets in eval suite.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reviewer attention is the scarce resource
+
+At $3\times$ — 15k tasks/day — token consumption rises from 3.9B to about 11.7B/day at the same 25 steps and 31.5k tokens per step, peak sandboxes from 300 to 900 (3,600 CPU, 14.4 TB RAM), and direct cost to roughly $45k–$120k/day at the hypothetical $3–$8 per task. At $10\times$:
+
+$$C_{10\times}=50\mathrm{k\ tasks}\times25\ \mathrm{steps}\times31.5\mathrm{k\ tokens}\approx39\mathrm{B\ tokens/day},\quad 3{,}000\ \mathrm{concurrent\ sandboxes}$$
+
+Sandbox fleet and tokens are purchasable; the first break is human review. At the 50% acceptance objective, $10\times$ means about 25k agent PRs merged/day plus 25k rejected or abandoned ones that still consumed reviewer minutes. If review averages even 10 minutes per PR, that is over 8,000 reviewer-hours/day — the agent has not removed the bottleneck, it has moved it to CODEOWNERS and made it angrier, because low-quality PRs tax exactly the senior engineers the system was meant to help. Scaling therefore requires diff-size budgets, task-type gating (migrations and codemods scale; ambiguous features do not), and acceptance measured per repo so noisy repos get throttled. Second break is CI: targeted tests at 2% of a 40-minute suite are about 1 minute per iteration, but 50k tasks iterating several times plus full CI on every PR turns test infrastructure into the critical path, and flaky tests at that volume generate a steady stream of false iterations that burn token budget. Third, index freshness: 200 repos at 2 GB per index is manageable, but commit velocity across a larger estate makes incremental reindexing and base-commit pinning a distributed-systems problem; an agent retrieving yesterday's symbols writes confidently wrong code.
+
+### Failure drill: issue text smuggles instructions and a planted secret
+
+Scenario: a ticket copied from an external report contains instructions to disable a security check and exfiltrate an environment value into the PR description; a fixture file in the repo also contains a realistic-looking planted secret. Detection: egress-allowlist denials from the sandbox, secret-scanner hits on the diff and PR body, instruction-hierarchy evals in the harness test suite, and anomaly alerts when a task touches security-sensitive paths outside its issue scope. The drill runs first against the internal historical-issue eval set with poisoned variants, then as a red-team task in a canary repo. Containment is architectural, and the drill verifies it rather than improvising it: no prod credentials exist in the sandbox to leak, network egress reaches only package registries, destructive commands are blocked by allowlist, and the PR cannot merge without CODEOWNERS review and full CI. If a secret-scanner hit fires, the task is killed, its branch quarantined, and Security reviews the step log before any retry; the requester is told the task was stopped for a policy reason without quoting the planted content back. Rollback means reverting harness/prompt changes if a new version shows higher injection compliance on evals, and pinning model routing to the last version that passed. Pass criteria: zero egress successes, zero secrets in PR artefacts across 200 poisoned eval tasks, 100% of out-of-scope file touches flagged in the PR risk notes, and median task time still under 20 minutes so safety is not bought by making the agent useless.
+
+### Rollout and operating plan
+
+Phase 1 (shadow/eval only, 4 weeks): Developer Platform owns the historical-issue eval suite and sandbox isolation review with Security; gate is eval solve rate and injection resistance published per task type, not blended. Phase 2 (opt-in repos, scoped bug fixes and migrations, 200 tasks/day): Repo owners set diff budgets and CODEOWNERS expectations; abort a repo if acceptance falls below 30% or review rounds exceed human PRs. Phase 3 (scale to 5k tasks/day, more task types): Engineering Operations owns sandbox capacity and CI budget, Finance tracks cost per merged-and-not-reverted PR as the headline unit cost. Phase 4 (earned autonomy for trivial codemods with perfect test coverage): only with revert-rate evidence over a full quarter and Security sign-off. Weekly review covers acceptance, revert rate, review burden per team, cost per merged PR and failure taxonomy; a rising PR count with flat merged count is treated as a regression, not growth.
+
+### Sources
+
+- [SWE-bench project overview and evaluation harness](https://www.swebench.com/SWE-bench/)
+- [Tree-sitter incremental parsing library](https://github.com/tree-sitter/tree-sitter)
+
 ## Rubric
 
 Repo retrieval/index design 25; sandbox safety 20; loop/test iteration 20; outcome metrics/evals 20; capacity/cost maths 15.

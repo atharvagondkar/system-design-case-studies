@@ -98,6 +98,31 @@ AWS: MSK, Flink on EMR/Managed Service for Apache Flink, SageMaker Feature Store
 
 **Cost per feature team?** Meter compute/storage by feature group; monthly showback, unused features deprecated after two quarters.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: state, hot keys and re-embedding — not raw event count
+
+Scale traffic while holding 40 features per online request, the 15 ms p95 fetch budget and 1,024-dimension embeddings. Baseline streaming is 2.1B events/day peaking at 85k events/second; online reads peak at 9,000 req/s, i.e. about 360k feature reads/second. At $3\times$ those become 6.3B events/day, 255k events/second peak, 27,000 req/s and roughly 1.08M feature reads/second. At $10\times$: 21B events/day, 850k events/second, 90,000 req/s and about 3.6M feature reads/second, all still inside a 15 ms p95 budget that does not scale with volume — it is set by the consuming model's latency envelope. Vector storage follows the corpus:
+
+$$\text{vector bytes}=\text{documents}\times1024\times4\ \text{bytes}$$
+
+for float32, giving roughly 0.49 TB at 120M documents (matching the case's ~0.5 TB before index overhead), about 1.5 TB at 360M and 4.9 TB at 1.2B, with index overhead and dual-index backfill headroom multiplying the provisioned figure. Steady-state platform cost of about \$105k/month across streaming, online KV, lakehouse and embedding inference would naively reach \$315k/month at $3\times$ and about \$1.05M/month at $10\times$, but the real curve is lumpier.
+
+What breaks first is partitioning. Windowed streaming features keep state per entity key, so a viral item or attacked account concentrates load on one partition while the fleet average looks calm; salting and approximate counters stop being optimisations and become prerequisites, and watermark/late-data policy decides whether freshness SLA or completeness wins under backlog. Online KV reads at 3.6M feature reads/second are shardable by entity hash, but p95 tail latency across 40 features per request is set by the slowest shard touched, so fan-out tail amplification, not throughput, is the risk. The quiet breaker is change cost: re-embedding a 1.2B-document corpus for a model upgrade, or backfilling a corrected feature definition over 21B events/day of history, competes with production freshness for the same compute, and the rule that SLA traffic pre-empts reprocessing means backfill completion time stretches exactly when a leakage fix is most urgent. Feature count is a separate axis: 1,450 features across 38 groups growing toward several thousand makes ownership, lineage and deprecation discipline — not compute — the scaling limit.
+
+### Failure drill: a schema change silently corrupts a fraud feature
+
+Scenario: an upstream team renames a transaction amount field and changes its unit from cents to dollars in the same release; the schema registry accepts it as backward-compatible because the type is unchanged, and a velocity feature begins emitting values $100\times$ too small, so fraud scores sag without any job failing. Detection must be statistical, not just operational: per-feature null-rate, volume and distribution-drift (PSI) checks, freshness SLA monitors, and the daily train/serve skew comparison all watch the same feature from different angles; the drill asserts that a $100\times$ unit shift trips drift alerting within one streaming window and pages the feature owner named in the registry, with the lineage-derived list of consuming models attached. Response: the feature is pinned to its last known-good version, consuming models fall back to default values with an explicit missingness flag rather than consuming corrupted values, the upstream contract is rolled back, and a throttled backfill recomputes the affected window with replay-diff verification against a known-good day. Training snapshots that ingested the corrupted window are marked tainted in the dataset card so no model trains on them unknowingly. Pass criteria: detection inside 15 minutes of injection, zero production predictions served from the corrupted version after pinning, backfill diff clean, and a new CI contract test that would have caught the unit change is merged before the drill closes.
+
+### Operating plan: migrate by consumer risk, deprecate without sentiment
+
+The data platform lead owns ingestion, streaming and online-store SLAs; each feature-group owner owns definitions, quality checks and drift response; consuming model owners (fraud, recommendations, retrieval) own freshness requirements and fallback behaviour; the privacy owner owns PII purpose tags and the 72-hour deletion propagation audit. Migrate consumers in risk order — fraud first, where leakage and staleness cost money, then recommendations, then embeddings — with each feature group passing point-in-time join tests and backfill replay diffs before cutover. Gates: freshness SLA attainment at least 99% (streaming under 5 minutes, batch by 06:00), online fetch p95 under 15 ms at peak, zero known train/serve skew incidents per quarter, every production feature carrying owner, lineage and quality checks. Abort a migration wave if skew detection fires on migrated features, if deletion propagation misses the 72-hour window in audit, or if backfills cannot complete without threatening production freshness. Monthly cost showback by feature group, with ownerless or unused features deprecated after two quarters, keeps the registry from becoming a museum; a feature nobody will own is deleted, not grandfathered.
+
+### Sources
+
+- [Apache Iceberg table format specification](https://iceberg.apache.org/spec/)
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

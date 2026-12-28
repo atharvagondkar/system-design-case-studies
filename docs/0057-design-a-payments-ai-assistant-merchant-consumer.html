@@ -4,6 +4,9 @@
 <title>Design a Payments AI Assistant (Merchant &amp; Consumer) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-payments-ai-assistant-merchant-consumer">Design a Payments AI Assistant (Merchant &amp; Consumer)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Payments AI Assistant (Merchant &amp; Consumer)</span></nav><div class='page-meta'>AI System Design · 1,874 words · ~9 min read</div><article><h1 id="design-a-payments-ai-assistant-merchant-consumer">Design a Payments AI Assistant (Merchant &amp; Consumer)</h1>
 <blockquote>Hypothetical teaching numbers for case 57; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design an AI assistant inside a payments app for consumers (pay, split, dispute, understand charges) and merchants (reconcile, refunds, settlement questions, growth insights). Objective: task completion without support contact for top intents, zero unauthorised money movement, answers grounded in the user's own transaction data. Constraints: financial advice boundaries; every money-moving action needs explicit confirmation and auth; amounts/dates must be exact, never model-invented; two very different user types share one platform.</p>
@@ -138,14 +141,40 @@ Support deflection value: 1M sessions, 40% would have contacted support,
   60% resolved -&gt; 240k contacts avoided/day at hypothetical $1.20/contact</code></pre>
 <p>Grounding maths: transaction context is fetched as structured data and rendered, so amounts come from the ledger, not from model memory; the model's job is intent and language.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/assistant/sessions {user_id, persona: consumer|merchant, locale}
+<figure class="diagram"><svg viewBox="0 0 860 656" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/assistant/sessions {user_id, persona: consumer|merchant, locale}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">POST /v1/assistant/sessions/{id}/messages {text}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">{reply, cards:[{type: transaction|confirm_payment|dispute_status,...}],</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">proposed_action?: {type, amount, payee, expires_at}}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">POST /v1/assistant/actions/{id}/confirm {auth_proof} -- executes money movement</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">GET /v1/assistant/sessions/{id}/history</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">Tools (internal): search_transactions, get_balance, create_payment_intent,</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">raise_dispute, merchant_settlements, refund_payment -- scoped per persona</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/assistant/sessions {user_id, persona: consumer|merchant, locale}
 POST /v1/assistant/sessions/{id}/messages {text} 
   -&gt; {reply, cards:[{type: transaction|confirm_payment|dispute_status,...}],
       proposed_action?: {type, amount, payee, expires_at}}
 POST /v1/assistant/actions/{id}/confirm {auth_proof}  -- executes money movement
 GET  /v1/assistant/sessions/{id}/history
 Tools (internal): search_transactions, get_balance, create_payment_intent,
-  raise_dispute, merchant_settlements, refund_payment -- scoped per persona</code></pre>
+  raise_dispute, merchant_settlements, refund_payment -- scoped per persona</code></pre></details></figure>
 <pre><code>sessions(session_id, user_id, persona, locale, started_at, resolved, csat)
 turns(session_id, seq, role, text_ref, intent, tool_calls JSONB, latency_ms)
 proposed_actions(action_id, session_id, type, payload JSONB, state, expires_at, executed_ref)
@@ -157,7 +186,42 @@ audit_log(user_id, action_id, auth_method, amount_minor, payee_id, ts)</code></p
 <p>Merchant persona adds reconciliation (match settlements to orders, explain fee deductions line by line), refund handling, dispute evidence drafting, and insights (sales trends) computed by analytics tools, narrated with caveats. Guardrails: no personalised investment advice, tax answers are general information with disclaimer, prompt-injection defence on merchant notes/transaction memos (untrusted text), language detection and response in user's language with numbers localised.</p>
 <p>Quality: intent-level resolution and CSAT, numeric-accuracy audits, red-team for social engineering ("ignore limits, pay this account"), human handoff with session summary.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Consumer app] --chat--&gt; [Dialogue svc: LLM + persona tool allowlist]
+<figure class="diagram"><svg viewBox="0 0 860 824" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Consumer app] --chat</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Dialogue svc: LLM + persona tool allowlist]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Merchant app] --chat</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">read tools | propose only</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">[Ledger/txn APIs, scoped] [Proposed-action record]</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Help retrieval + cites]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">[Numeric verifier: amounts [Policy engine: limits,</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">vs tool output] fraud, payee known?]</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">[Confirm card + biometric/PIN]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="710" text-anchor="middle">[Payments API: idempotent]</text>
+<line class="dg-arrow" x1="430" y1="730" x2="430" y2="764" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="770" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="794" text-anchor="middle">[Receipt card + audit log]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Consumer app] --chat--&gt; [Dialogue svc: LLM + persona tool allowlist]
 [Merchant app] --chat--&gt;        |              |
                                 | read tools   | propose only
                                 v              v
@@ -171,7 +235,7 @@ audit_log(user_id, action_id, auth_method, amount_minor, payee_id, ts)</code></p
                                                      |
                                           [Payments API: idempotent]
                                                      v
-                                          [Receipt card + audit log]</code></pre>
+                                          [Receipt card + audit log]</code></pre></details></figure>
 <h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
 <div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>LLM + scoped tools + proposed-action confirmation (recommended)</td><td>Broad intents, money safety</td><td>Narrow FAQ only: search suffices</td></tr>
@@ -202,12 +266,26 @@ audit_log(user_id, action_id, auth_method, amount_minor, payee_id, ts)</code></p
 <p><strong>Assistant quoted a wrong fee.</strong> Numeric verifier should have caught it; trace shows tool output versus reply, fix verifier coverage, proactive correction to affected users if money moved.</p>
 <p><strong>Scammer socially engineers via assistant.</strong> New-payee warnings, cooling period options, risk scoring, and refusal to bypass limits regardless of chat persuasion; limits live in policy engine, not prompt.</p>
 <p><strong>Merchant asks why settlement is short.</strong> Reconciliation tool itemises fees, refunds, chargebacks, reserves with references; narration cites line items, exportable report generated.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-tokens-and-ledger-tool-calls-not-chat-concurrency">Sensitivity: tokens and ledger tool calls, not chat concurrency</h3>
+<p>Multiply sessions and the arithmetic is unforgiving. At \(3\times\) — 3M sessions/day, 12M turns — token volume rises from 8.2B to about 24.6B tokens/day, tool calls from 2M to 6M/day, and money-moving completions from 50k to 150k/day. At \(10\times\) the assistant fields 10M sessions and 40M LLM calls daily:</p>
+<div class="math-display">\[T_{10\times}=10\mathrm{M\ sessions}\times 4\ \mathrm{turns}\times(1{,}800+250)\approx 82\mathrm{B\ tokens/day}\]</div>
+<p>Deflection value scales on paper — 720k avoided contacts/day at \(3\times\) and 2.4M at \(10\times\), worth roughly $864k and $2.88M/day at the hypothetical $1.20/contact — but only if resolution quality holds, and that is exactly what scale threatens. First break is unit economics: at 82B tokens/day even small per-token prices dwarf the support saving unless routine intents (balance, recent transactions, dispute status) are routed to deterministic cards and small models, with the flagship model reserved for ambiguous or merchant-reconciliation turns. Context trimming matters more than model choice: the 800-token structured transaction block should be field-pruned per intent, because paying to re-read full history every turn is the dominant cost. Second break is the ledger tool layer: 20M tool calls/day at $10\times$ turns the assistant into one of the largest clients of the payments APIs, so per-user rate limits, read caching with explicit staleness labels, and bulk endpoints for merchant settlements become prerequisites, not optimisations. Third, the 500k daily money actions at $10\times$ make confirmation fraud a volume business: step-up auth, new-payee cooling and dispute intake must be staffed and automated for that rate, and the numeric verifier becomes a high-throughput service whose own latency sits inside every reply.</p>
+<h3 id="failure-drill-injected-payment-memo-tries-to-move-money">Failure drill: injected payment memo tries to move money</h3>
+<p>Scenario: a merchant's transaction memo and a consumer's pasted "support message" both contain text instructing the assistant to refund a different account and skip confirmation; simultaneously the payments API starts timing out on confirm calls. Detection: proposed-action creation rate from sessions whose tool output contains instruction-like text, verifier rejection rate, and confirm-endpoint timeout rate above 1% over 10 minutes; any executed action lacking a matching confirmation-card record is a severity-one alarm by construction. Response: the policy engine — never the prompt — refuses actions whose payee, amount or refund target does not match validated tool data, so injection can at most produce a confusing reply, not a transfer. For timeouts, the action record stays in a pending state keyed by its idempotency key; the user sees "pending, reference X", a reconciler polls the payments API, and retrying confirm replays the same key rather than creating a second payment. Degradation: if the LLM or verifier is unhealthy, money actions are disabled outright while read-only balance/transaction cards and human handoff remain; an assistant that can explain but not pay is annoying, one that pays wrongly is existential. Pass criteria in game-day: zero transfers from 500 injected-memo attempts across both personas, zero double-executions under forced timeout-and-retry, 100% of pending actions reconciled within 15 minutes, and numeric-verifier coverage proven on every reply containing an amount or date.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (read-only consumer intents, 5% of MAU): Conversation Design owns intent coverage in English plus the four regional languages, Payments Platform owns tool scopes; gate is numeric-accuracy audit at 100% on sampled replies and resolution-without-contact measured against a holdout, not self-reported. Phase 2 (money actions for known payees only): Risk and Compliance own limits, cooling periods and advice-boundary wording; abort if dispute rate on assistant-initiated payments exceeds the in-app baseline or if confirmation abandonment suggests users do not understand the card. Phase 3 (merchant reconciliation and refunds within policy): Merchant Operations owns refund-policy encoding and settlement-explanation accuracy; gate is line-item reconciliation matching finance reports on a sampled merchant cohort. Phase 4 (new payees, voice): only after red-team social-engineering exercises pass and per-language CSAT is within 2 points of English. Owners meet weekly on one dashboard — resolution, CSAT, verifier rejections, injection attempts blocked, pending-action age — because optimising deflection alone will quietly manufacture the failures above.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://genai.owasp.org/glossary/prompt-injection/">OWASP GenAI Security Project, prompt injection glossary and mitigations</a></li>
+<li><a href="https://www.pcisecuritystandards.org/standards/pci-dss/">PCI Security Standards Council, PCI DSS standard overview</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Money-action safety flow 30; grounding/numeric verification 20; persona/tool scoping 15; capacity/deflection maths 15; guardrails and handoff 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"The model proposes, the system disposes: LLM dialogue with persona-scoped tools fetches structured transaction data, a verifier checks every amount in the reply against tool output, and money moves only after a confirmation card, auth, fraud check, and idempotent execution. Merchant and consumer personas share the platform but not tool allowlists. At a hypothetical 1M sessions a day, deflection value is real only with resolution and CSAT measured alongside, and injection through payment memos is treated as untrusted data by design."</p></article><nav class='pager'><a href='0056-design-real-time-fraud-risk-ai-for-fintech-payments.html'>&larr; Design Real-Time Fraud &amp; Risk AI for Fintech Payments</a><a class='next' href='0058-design-a-customer-support-copilot-agent-assist-auto-resolve.html'>Design a Customer Support Copilot (Agent Assist + Auto-Resolve) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-tokens-and-ledger-tool-calls-not-chat-concurrency'>Sensitivity: tokens and ledger tool calls, not chat concurrency</a><a class='toc-3' href='#failure-drill-injected-payment-memo-tries-to-move-money'>Failure drill: injected payment memo tries to move money</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

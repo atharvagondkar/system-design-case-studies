@@ -112,6 +112,29 @@ Originals in WORM/retention storage where financial regulation requires; extract
 
 **Contract clause extraction disputed by legal.** Provenance bbox and clause text shown; schema definitions versioned with legal sign-off; ambiguous clauses route to legal review queue.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reviewers break long before GPUs do
+
+Tripling intake gives 3M documents/day and about 9M pages/day at the same mix; OCR-plus-layout capacity rises from ~17 GPUs average (50 peak) to roughly 51 average and 150 peak, and page-image storage from 900 GB/day to 2.7 TB/day. At $10\times$ it is 10M documents, 30M pages, about 170 GPUs average and 500 at peak, and 9 TB/day of images before retention policy. Those are purchasable. Human review is not: at a 15% review rate and 3 minutes per document, review already consumes 7,500 reviewer-hours/day in the base case, 22,500 hours at $3\times$ and 75,000 hours/day at $10\times$ — thousands of reviewers per shift. Holding reviewer headcount flat at $10\times$ requires the review rate to fall from 15% to 1.5%, i.e. straight-through processing of 98.5% rather than 85%, which field-accuracy maths makes brutal:
+
+$$P(\text{all 20 fields correct}) = p^{20};\quad p = 0.99 \Rightarrow 0.82,\quad p = 0.9974 \Rightarrow 0.95.$$
+
+Per-field confidence routing softens this — review touches only uncertain fields — but critical fields (amounts, tax IDs, bank details) cannot be auto-accepted on hope, so the lever is raising per-field accuracy and validator coverage on exactly those fields, plus shrinking review time per field with better crops and keyboard flow. The second wall is the vendor long tail: at $10\times$ document volume, new layouts arrive daily, and layout-onboarding throughput, not extraction throughput, sets the straight-through rate. Third, fraud holds scale with volume: even a 0.1% bank-detail mismatch rate is 10,000 holds/day at $10\times$, needing a staffed verification workflow that never uses contact details printed on the document itself.
+
+### Failure drill: a major vendor's new layout floods review
+
+Twice a year, replay a week of one high-volume vendor's invoices re-rendered in a new layout — moved totals block, renamed tax field, stamp overlapping the amount — into a staging tenant at production rate. Detection: per-vendor straight-through rate, field-confidence distribution shift, validator failure mix (totals mismatch versus IBAN versus master-data), and review-queue age by priority lane. Thresholds: vendor straight-through rate down 10 percentage points day over day, review queue oldest payment-due invoice above its SLA, or critical-field auto-accept rate rising while confidence falls — the dangerous direction — each page the document-platform on-call. Response: thresholds for that vendor tighten automatically so uncertain documents route to review rather than auto-accepting wrong amounts, the layout cluster is flagged for onboarding, and payment-due lanes get reviewer priority while low-urgency forms wait. Rollback is restoring the vendor's previous threshold and schema version once the adapted extraction passes evals on labelled samples of the new layout; degradation is slower straight-through processing, never silent auto-accept. Pass criteria: zero critical-field errors reaching the ERP in the drill, queue SLA held for payment-due invoices, layout adaptation verified within two working days, and corrections from drill reviews captured as eval cases.
+
+### Rollout and operating plan
+
+Phase 0 (document platform team): invoices from the top 20 vendors by volume, extraction plus validators, all documents human-reviewed to build labelled data. Phase 1 (finance operations owner): straight-through enabled per vendor only where measured critical-field accuracy clears the agreed bar, fraud-hold workflow staffed. Phase 2 (platform team plus review-operations lead): forms and the vendor long tail, layout-clustering onboarding, review UX optimised for field-plus-crop throughput. Phase 3 (legal owner): contracts path with clause segmentation, defined terms and provenance, legal review queue for ambiguous clauses. Named owners: platform on-call, extraction/model owner, review-operations lead, finance-controls owner for fraud holds and ERP posting, legal owner for contract schemas. Success gates: straight-through rate at or above 85% on onboarded vendors, critical-field accuracy above 99% after review, review cost per document within budget, and audit sampling able to trace every posted amount to its page region. Abort criteria: any fraudulent bank detail reaching payment, critical-field accuracy below target on a vendor (that vendor returns to full review), or review-queue SLA breaches two weeks running — each pauses expansion to new vendors or document types.
+
+### Sources
+
+- [Xu et al., LayoutLM: Pre-training of Text and Layout for Document Image Understanding](https://arxiv.org/abs/1912.13318)
+- [Kim et al., OCR-free Document Understanding Transformer (Donut)](https://arxiv.org/abs/2111.15664)
+
 ## Rubric
 
 Field-confidence routing and review economics 25; validation/fraud controls 20; tiered extraction architecture 20; provenance/audit 20; capacity maths 15.

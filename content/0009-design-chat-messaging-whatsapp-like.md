@@ -112,6 +112,35 @@ Gateways are stateful only in sockets; a routing table (Redis) maps user_id → 
 
 **Exactly-once delivery?** Impossible end-to-end; at-least-once transport + idempotent dedupe by msg_id + seq gives effectively-once display.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: deliveries multiply faster than messages
+
+The baseline is $100$ billion messages/day: about $1.16$ million/s average and $3$ million/s at peak. Triple message volume and the chat service must sequence roughly $3.5$ million/s on average, $9$ million/s at peak. Tenfold volume implies $1$ trillion messages/day, about $11.6$ million/s average and $30$ million/s peak. Storage follows the retention policy. At $500$ bytes stored per message before replication, one day is $50$ TB, or $150$ TB replicated three ways. That becomes $150$ TB/day logical and $450$ TB/day replicated at $3\times$, then $500$ TB/day logical and $1.5$ PB/day replicated at $10\times$, unless delivered messages are deleted sooner.
+
+Connections impose a different ceiling. Two hundred million concurrent sockets across roughly $600$ provisioned gateways is about $333{,}000$ sockets per gateway in normal operation, leaving headroom below the $500{,}000$–$1$ million a tuned server might hold. If concurrency triples to $600$ million, the same headroom needs about $1{,}800$ gateways; at $2$ billion concurrent sockets it needs roughly $6{,}000$, plus regional imbalance. Media grows from $3$ PB/day to $9$ PB/day and $30$ PB/day. Fan-out is the hidden multiplier:
+
+$$
+D = M \times \bar{r}, \qquad 100\ \text{billion} \times 3 = 300\ \text{billion deliveries/day}
+$$
+
+At $10\times$ messages with the same average recipients, deliveries reach $3$ trillion/day. Larger groups make this worse without any increase in sends. What breaks first is likely gateway reconnect capacity and per-conversation sequencing for hot groups, then push-notification quotas for offline users. Presence must remain derived from sockets; turning heartbeats into database writes would fail long before message storage does.
+
+### Drill: an AZ loss triggers a reconnect storm
+
+Terminate gateways holding $30$ million sockets and watch clients reconnect while message sends continue. Alarms fire when connection attempts exceed twice forecast for three minutes, send-to-ack p95 passes $500$ ms for online recipients, sequence-gap sync requests spike, or push backlog age exceeds two minutes. The SRE lead enforces jittered reconnect backoff at the load balancer and temporarily sheds typing indicators, presence updates, and read-receipt fan-out in large groups. Message sends, delivery receipts for 1:1 chats, and offline sync keep priority. Conversation shards whose sequencer was in the lost AZ fail over only after the old writer is fenced, preventing two servers from assigning the same sequence number. Clients dedupe by message id and buffer out-of-order arrivals until gaps fill. Rollback returns traffic to the recovered AZ in slices, watching socket churn and ack latency at each step. The drill passes only if no acknowledged message is lost and duplicate displays stay at zero in sampled clients.
+
+### Raising the group limit beyond 1,024
+
+The messaging PM owns the product promise, the cryptography lead owns sender-key distribution, the SRE lead owns fan-out capacity, mobile leads own sync behaviour, and Abuse owns spam controls for very large groups. Rollout starts with internal groups, then $1\%$ of eligible communities, measuring delivery latency by group size, receipt volume, key-rotation failures, and report rates. Sender-key rotation on member removal is tested explicitly, because a departed member retaining future keys would be a security failure rather than a performance bug. Promotion requires send-to-delivered p95 under $500$ ms for online members, no rise in decryption failures, and fan-out workers keeping lag below thirty seconds during peak. Abort caps new joins at the old limit and disables receipt aggregation changes if delivery lag or abuse reports climb. Existing oversized groups are grandfathered read-only for announcements rather than silently split, and rollback never weakens encryption to regain performance.
+
+Cost reporting should distinguish socket fleet, message sequencing, media storage, and push wake-ups, because each scales with a different user behaviour. A rise in group size can increase delivery work sharply even when message count is flat, so finance and capacity reviews need deliveries, not sends alone, as their denominator.
+
+### Sources
+
+- [Signal Double Ratchet specification](https://signal.org/docs/specifications/doubleratchet/)
+- [Signal X3DH specification](https://signal.org/docs/specifications/x3dh/)
+
 ## Rubric and closing
 
 Rubric: requirements/receipt semantics (15), capacity — messages, sockets, fan-out (25), sequencing/idempotency (20), E2EE and its consequences (20), presence/offline sync (10), failure handling (10).

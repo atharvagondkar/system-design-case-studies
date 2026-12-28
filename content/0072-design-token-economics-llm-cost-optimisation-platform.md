@@ -97,6 +97,29 @@ AWS: Cost Explorer + Bedrock usage, Athena over gateway logs. GCP: Billing expor
 
 **Forecasting next quarter?** Usage growth by use case x committed price changes, with scenario bands; error tracked and explained monthly.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: when $410k a day becomes $4.1M a day
+
+The blended price implied by the exhibit is the anchor: $410k over 85B tokens is about $4.82 per million tokens, before separating input, output, cached and batch rates. Holding mix and prices fixed, $3\times$ scale means 255B tokens/day and roughly $1.23M/day; $10\times$ means 850B tokens/day and $4.1M/day. Metering events rise from 40M/day to 120M and 400M/day respectively — 463 events/s on average at $10\times$, before diurnal peaks — which is routine streaming volume, so raw ingestion is not the first casualty.
+
+$$C_{\text{success}}=\frac{\sum_m T_m p_m + C_{\text{embed}}+C_{\text{eval}}+C_{\text{review}}}{N_{\text{successful tasks}}}$$
+
+What breaks first is the savings pool's composition. The identified levers total $186k/day (routing $88k, context trimming $41k, cache $34k, batching $23k), about 45% of spend. Naively scaling gives $558k/day at $3\times$ and $1.86M/day at $10\times$, but each lever saturates differently: batching is capped by the 22% async share, cache savings by repeated-prefix overlap, and routing by the fraction of tasks a smaller model passes quality floors on. If growth comes from new agentic workloads with long contexts, oversized-context waste (18% of input tokens today) can grow faster than volume, while retry duplication at 4% compounds multiplicatively through agent loops. The second break is governance cardinality: untagged spend at today's 31% is $127k/day; even hitting the 2% target at $10\times$ leaves $82k/day unattributed, more than half of today's untagged absolute amount. Third, provider quotas and committed-use tiers, not the budget service, become binding: local budget counters tolerate eventual reconciliation, but a $10\times$ tenant hits per-model rate limits and must pre-negotiate capacity, changing the blended $p_m$ itself. Platform cost, by contrast, scales sublinearly: $28k/month against $12.3M/month of spend today is 0.23%, and even tripling platform cost at $10\times$ keeps it near 0.07% of the $123M monthly bill — the argument for the platform strengthens, provided savings are measured per successful task rather than extrapolated.
+
+### Failure drill: a price-table error exhausts budgets
+
+Scenario: a new model's price is entered per thousand tokens instead of per million in the versioned price table, inflating metered cost $1000\times$ for that model; hard caps trip within minutes and block a production incident response. Detection: cap-rejection rate spikes above 1% of requests for one model class, spend velocity per key exceeds its streaming baseline by $10\times$, and the daily invoice reconciliation diverges beyond the 1% gate — but the drill requires the first two signals to fire within five minutes, not at reconciliation. Response: the on-call platform engineer freezes hard-cap enforcement to soft-alert mode (incident override, audited), rolls the price table back to the prior version, and replays metering events to restate team balances; chargeback entries for the window are reversed as a compensating ledger entry, never edited in place. Degradation path: routing and cache advisors keep running, since they do not depend on the corrupted price row, but savings claims for the window are voided. Pass criteria: detection under five minutes, enforcement restored within one hour, restated totals within 1% of provider invoices, and a pre-production price-table validation (unit checks plus a canary key with synthetic traffic) added before hard caps re-enable.
+
+### Rollout and operating plan
+
+Weeks 1–8 (platform lead + FinOps analyst): tagging enforcement in the gateway, showback dashboards, reconciliation gate at 1%; abort chargeback planning if tagging coverage is below 95% by week 6. Weeks 9–16 (optimisation engineer + use-case product owners): routing, trimming, batching and cache experiments at 10% traffic each, promoted only when task success stays inside the quality floor and measured saving exceeds half the advisor estimate. Quarter 2 (finance partner + platform lead): chargeback with soft-then-hard caps, incident override rehearsed monthly. Success gates: cost per successful task down 30% over two quarters, forecast error under 10% monthly, untagged spend under 2%. Abort/rollback triggers: any optimisation cohort breaching its quality floor for two consecutive days reverts automatically; cap rejections affecting incident traffic suspend hard caps pending review. The weekly finance pack remains the operating rhythm, with price effects and engineering effects reported separately so a provider price cut is never booked as platform savings.
+
+### Sources
+
+- [OpenAI, Batch API guide (asynchronous processing at reduced cost)](https://platform.openai.com/docs/guides/batch)
+- [Anthropic, Prompt caching documentation](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

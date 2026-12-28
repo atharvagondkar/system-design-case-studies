@@ -120,6 +120,38 @@ Search scales with destination-sharded replicas + cache; a viral destination (fe
 
 **Ranking fairness to small properties?** Exploration slots, conversion normalised by impressions (position bias), quality signals beyond review count.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Where the rate calendar bends
+
+Baseline search peaks at $5{,}000$ queries/s, bookings at only $200$/s, supplier updates at about $1{,}160$/s, and the $180$-night rate store at $3.6$ billion cells or roughly $72$ GB. Triple the holiday-planning peak and search reaches $15{,}000$/s while bookings reach $600$/s; destination-sharded replicas and the one-to-five-minute search cache absorb most of it, except for the one festival city everyone wants. That hot destination is the real sensitivity: average shard load can look calm while a single city's room types, filters and map viewport queries saturate their replicas. Supplier updates at about $3{,}480$/s are manageable as a stream, but bursty channel managers resending full calendars after an outage can exceed the steady figure by an order of magnitude for minutes.
+
+A $10\times$ world means $50{,}000$ searches/s, $2{,}000$ bookings/s and roughly $11{,}600$ rate updates/s. Booking throughput is still modest for a transactional store; the scarce resources are supplier API quotas, revalidation latency and correctness under partial failure. If properties rather than traffic grew tenfold, storage would become
+
+$$
+20\mathrm{M}\times10\ \mathrm{room\ types}\times180\ \mathrm{nights}\times20\ \mathrm{B}
+\approx720\ \mathrm{GB}
+$$
+
+before indexes, bitmaps and replicas — large but shardable. The sharper break is cache usefulness: ten times the searches across more date, guest, segment and filter combinations lowers hit ratio, so origin load grows faster than traffic. Ranking that scans $5{,}000$ properties $\times 10$ room types for a city must prune by availability bitmaps before scoring, or CPU per search, not bookings, sets the fleet size. Allotment decrement across nights remains cheap; arguing with a supplier whose price changed between search and booking is not.
+
+### Drill: a channel manager shifts every decimal point
+
+Inject a feed in which one supplier's prices arrive multiplied by $100$, alongside allotments set to zero for a popular weekend. Detection combines schema checks with business invariants: median price for the supplier moves more than $40\%$ in fifteen minutes, revalidation failures exceed $5\%$ of booking attempts, and zero-availability share jumps beyond its seasonal band. Ingestion quarantines that supplier's updates without touching the last known-good rate snapshot; search demotes the supplier and labels affected properties unavailable rather than displaying fantasy prices. Existing bookings are untouched because their policy and price snapshots are already stored. The supplier-integration owner contacts the channel manager with sample payloads, while revenue operations decides whether allotment-backed inventory can cover displaced demand. Release from quarantine requires a replayed feed matching spot-checked extranet prices and thirty minutes of revalidation failure below $1\%$.
+
+### Rolling out a new supplier safely
+
+Supplier integration owns normalisation and dedupe; search engineering owns ranking exposure; bookings engineering owns hold/confirm semantics; support owns the relocation playbook if a guest is walked. The supplier begins in shadow ingestion, then appears in search for one destination with allotment-free, request-to-book offers only, then instant confirmation for a capped share of bookings. Promotion requires duplicate-property rate below $0.5\%$, price-revalidation failure below $2\%$, supplier confirmation p95 inside its contracted bound, and no confirmed booking lacking a supplier reference. Abort criteria are stricter: any pattern of charging before confirmation, duplicate bookings from retries, or cancellation refunds computed from current rather than snapshot policy stops expansion immediately, regardless of conversion gains.
+
+### Cancellation waves are load as well
+
+Sensitivity analysis usually imagines demand arriving, but hotels also suffer demand leaving in formation: a storm, strike or event postponement can trigger mass cancellations and modification requests. Refund calculations must read the policy snapshot, release allotment nights in reverse order of the original hold, and notify suppliers without creating phantom availability that is resold before the supplier acknowledges. Precompute cancellation outcomes for common policies so support tooling does not improvise. Measure cancellation completion time and supplier acknowledgement lag alongside booking conversion; during a disruption, those are the product.
+
+### Sources
+
+- [PostgreSQL documentation, explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- [Stripe documentation, PaymentIntents](https://docs.stripe.com/payments/payment-intents)
+
 ## Rubric and closing
 
 Rubric: requirements/inventory models (15), capacity incl. rate-calendar maths (20), search availability design (20), booking correctness across nights/suppliers (25), payments/cancellation snapshots (10), failure/reconciliation (10).

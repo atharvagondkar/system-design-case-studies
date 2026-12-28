@@ -4,6 +4,9 @@
 <title>Design AI Content Moderation at Platform Scale · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ai-content-moderation-at-platform-scale">Design AI Content Moderation at Platform Scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design AI Content Moderation at Platform Scale</span></nav><div class='page-meta'>AI System Design · 2,021 words · ~10 min read</div><article><h1 id="design-ai-content-moderation-at-platform-scale">Design AI Content Moderation at Platform Scale</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A consumer platform ingests text posts, images and short video across 40 languages and must stop policy-violating content before it spreads, while keeping false removals low enough that creators do not churn. Enforcement ranges from silent downranking to removal and account strikes, with an appeals path.</p>
@@ -135,13 +138,56 @@
 <tr><td>Reviewer capacity</td><td>~1,754 reviewers/shift-equivalent</td><td>912k x 45 s = 11,400 hrs / 6.5 productive hrs, before tiering cuts it (below)</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Upload -&gt; ingest gateway (normalise, EXIF strip, hash checks &lt;20ms)
+<figure class="diagram"><svg viewBox="0 0 860 592" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">Upload</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">ingest gateway (normalise, EXIF strip, hash checks</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">&lt;20ms)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">tier-1 classifiers score everything</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">policy engine (score + reach/account context, versioned config)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">clear</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">allow |- zero-tolerance/high</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">auto-action</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">uncertain band</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">large multimodal model / human review</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Video: frame+transcript sampling; viral velocity triggers re-score</text>
+<line class="dg-arrow" x1="430" y1="488" x2="430" y2="522" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="533" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="558" text-anchor="middle">Appeals</text>
+<line class="dg-arrow" x1="258" y1="553" x2="306" y2="553" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="533" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="558" text-anchor="middle">evidence bundle</text>
+<line class="dg-arrow" x1="554" y1="553" x2="602" y2="553" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="528" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="549" text-anchor="middle">overturns feed labelled data</text>
+<text class="dg-text" x="726" y="566" text-anchor="middle">(24h)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Upload -&gt; ingest gateway (normalise, EXIF strip, hash checks &lt;20ms)
   -&gt; tier-1 classifiers score everything
   -&gt; policy engine (score + reach/account context, versioned config)
      |- clear -&gt; allow        |- zero-tolerance/high -&gt; auto-action
      |- uncertain band -&gt; large multimodal model / human review
 Video: frame+transcript sampling; viral velocity triggers re-score
-Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></pre>
+Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design AI Content Moderation at Platform Scale” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -157,7 +203,7 @@ Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></p
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: per-policy precision/recall on a frozen 200k-item gold set, sliced by language and media type; launch gate is recall &gt;=0.92 on zero-tolerance classes at precision &gt;=0.98. Online: sampled human audit of 5,000 decisions/day estimates prevalence and false-removal rate; shadow mode for two weeks before any threshold change. Drift alarms fire when score distribution PSI exceeds 0.2 or a language slice's overturn rate doubles.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Tier-1 inference at $0.0004/item x 48M = $19.2k/day; escalated 6% to large model at $0.006 = $17.3k/day. Human review dominates: after auto-action bands and duplicate-hash suppression, 380k reviews/day x $0.55 loaded = $209k/day. Total ~$246k/day, i.e. $5.10 per 1,000 items moderated; reviewer tooling that cuts handling time 45 s to 35 s saves ~$46k/day, more than any model optimisation.</p>
+<p>Tier-1 inference at \(0.0004/item x 48M =\)19.2k/day; escalated 6% to large model at \(0.006 =\)17.3k/day. Human review dominates: after auto-action bands and duplicate-hash suppression, 380k reviews/day x \(0.55 loaded =\)209k/day. Total ~\(246k/day, i.e.\)5.10 per 1,000 items moderated; reviewer tooling that cuts handling time 45 s to 35 s saves ~$46k/day, more than any model optimisation.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Ship the tiered design with auto-action above 0.85, human band 0.35-0.85, and distribution hold for novel video. Phase 1 (weeks 1-6): hash matching plus tier-1 classifiers in shadow mode, measuring prevalence and false-removal on the daily audit sample. Phase 2: enable auto-action for zero-tolerance and spam classes only; harassment/misinformation stay human-banded until per-language overturn rates are stable for four weeks. Phase 3: expand auto-action by policy area where precision exceeds 98% in audit, and reinvest reviewer savings into low-resource language coverage. Gate each phase on violating-impressions rate and false-removal rate jointly; a phase that improves one by worsening the other beyond guardrail does not advance.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -181,6 +227,20 @@ Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></p
 <p><strong>How do you prove fairness across languages?</strong> Publish per-language false-removal and overturn rates from the daily audit sample; block launches where any slice regresses &gt;20% relative.</p>
 <p><strong>What if reviewers disagree with each other?</strong> Measure inter-rater agreement per policy; below kappa 0.6 the policy guidance, not the reviewers, gets rewritten and gold examples added.</p>
 <p><strong>How do you stop adversaries probing thresholds?</strong> Return coarse reason codes, jitter borderline actions with downranking, and monitor accounts whose content clusters just below thresholds.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-reviewer-economics-dominate-at-every-multiple">Sensitivity: reviewer economics dominate at every multiple</h3>
+<p>At \(3\times\) uploads — 144M items/day, peak ingest near 4,680 items/s — tier-1 inference costs about $57.6k/day and the 6% escalation to the large model about $51.9k/day, while the uncertain band at 1.9% sends 2.736M items/day toward review before tiering cuts. After duplicate suppression and auto-action bands, human review near 1.14M items/day at $0.55 loaded is roughly $627k/day, dwarfing both model tiers combined. At \(10\times\):</p>
+<div class="math-display">\[R_{10\times}=480\mathrm{M}\times1.9\%=9.12\mathrm{M\ band\ items/day},\quad \text{review}\approx3.8\mathrm{M/day}\times\$0.55\approx\$2.09\mathrm{M/day}\]</div>
+<p>Total moderation cost approaches $2.46M/day, and the cost per 1,000 items only stays near $5.10 if the band fraction and handling time hold — which is the fragile assumption. What breaks first is not GPU capacity; classifier fleets autoscale and hash checks are cheap. It is reviewer throughput in specific slices: low-resource languages among the 40, novel video formats needing frame-plus-transcript judgement, and appeal queues whose overturn data feeds training. A global 1.9% band hides a language where the band is 8% because the distilled classifier is weak there, so capacity planning must be per language-policy cell, with native-speaker reviewer supply as the long-lead item. Second break is audit statistics: a 5,000-decision daily sample estimating prevalence and false-removal across 40 languages and multiple policies yields tiny per-slice counts; at \(10\times\) the sample must grow or be stratified, otherwise the guardrail metrics are noise dressed as assurance. Third, distribution-hold for novel video at 40M videos/day (\(10\times\)) turns storage and frame-extraction queues into a product-latency problem for creators, pressuring teams to release holds early — exactly when viral harmful formats exploit the gap.</p>
+<h3 id="failure-drill-viral-format-evades-tier-1-in-one-language">Failure drill: viral format evades tier-1 in one language</h3>
+<p>Scenario: a harmful challenge format spreads as short videos with coded captions in a low-resource language; tier-1 scores sit just below the human band, views/hour crosses the 50k re-score trigger only after significant spread, and report volume spikes. Detection: violating-impressions estimate from the audit sample sliced by language, report-rate anomaly per policy area, near-duplicate cluster growth from confirmed cases, and score-distribution drift (PSI above 0.2) in that language slice. Thresholds are slice-level because platform-wide prevalence can stay under 0.5 per 1,000 views while one community is flooded. Containment: Trust &amp; Safety Policy ships a temporary rule plus cluster-hash suppression from confirmed examples within hours, distribution for the cluster is held or downranked pending large-model/human review, and reviewer queues reprioritise by expected harm (reach velocity times severity) while low-severity queues degrade to downrank-only. Rollback means withdrawing the temporary rule and restoring prior thresholds once the retrained classifier passes the frozen gold set for that language, with appeal fast-track for creators caught by the blunt interim rule and overturns fed back as labelled data within 24 hours. Pass criteria: time from first confirmed case to cluster suppression under 6 hours in the drill, violating impressions in the affected slice back under guardrail within 48 hours, false-removal rate for the slice stays under 0.3% of actions, and no other language slice regresses more than 20% relative on overturn rate.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>This extends the phased plan already sketched with ownership and abort rules. Phase 1 (shadow tier-1 plus hash matching): ML Platform owns latency and cost per 1,000 items, Policy owns gold-set construction per language; gate is recall at least 0.92 on zero-tolerance classes at precision at least 0.98, measured per slice. Phase 2 (auto-action for zero-tolerance and spam only): Trust &amp; Safety Operations owns reviewer capacity planning per language-policy cell, Creator Product owns appeal experience and strike communication; abort expansion if appeal overturns double in any slice. Phase 3 (harassment/misinformation auto-action where precision exceeds 98% in audit): Policy and Legal own threshold sign-off by jurisdiction, Data team owns prevalence estimation and drift alarms. Phase 4 (reinvest reviewer savings into low-resource coverage and handling-time tooling): Finance tracks cost per 1,000 items jointly with violating-impressions rate so savings are never booked by quietly widening the auto-allow band. Weekly operating review reads both guardrails together; a phase that improves prevalence by breaching false-removal does not advance, however good the headline looks.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.microsoft.com/en-us/PhotoDNA/FAQ">Microsoft PhotoDNA FAQ</a></li>
+<li><a href="https://digital-strategy.ec.europa.eu/en/policies/digital-services-act-package">European Commission, Digital Services Act package</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -193,7 +253,7 @@ Appeals -&gt; evidence bundle -&gt; overturns feed labelled data (24h)</code></p
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>The design spends compute where uncertainty lives: cheap models clear the obvious 94%, humans judge the contested band, and audit sampling keeps both honest. Cost per 1,000 items and violating-impressions rate move together on one dashboard, so threshold changes are economic decisions, not vibes.</p></article><nav class='pager'><a href='0062-design-a-personalisation-engine-next-best-action.html'>&larr; Design a Personalisation Engine (Next-Best-Action)</a><a class='next' href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-reviewer-economics-dominate-at-every-multiple'>Sensitivity: reviewer economics dominate at every multiple</a><a class='toc-3' href='#failure-drill-viral-format-evades-tier-1-in-one-language'>Failure drill: viral format evades tier-1 in one language</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

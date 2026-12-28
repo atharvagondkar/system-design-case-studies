@@ -4,6 +4,9 @@
 <title>Design a Coding Agent for Large Repositories · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-coding-agent-for-large-repositories">Design a Coding Agent for Large Repositories</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Coding Agent for Large Repositories</span></nav><div class='page-meta'>AI System Design · 1,882 words · ~9 min read</div><article><h1 id="design-a-coding-agent-for-large-repositories">Design a Coding Agent for Large Repositories</h1>
 <blockquote>Hypothetical teaching numbers for case 60; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a coding agent that takes an issue/ticket, explores a large monorepo, writes code, runs tests, and opens a pull request. Objective: PR acceptance rate above 50% on scoped tasks (bug fixes, small features, migrations), median task under 20 minutes, no secret leakage or destructive actions. Constraints: repo is 5M lines across languages; tests take 40 minutes full suite; code is proprietary; agent must respect ownership, style, and CI gates like a human contributor.</p>
@@ -156,7 +159,56 @@ pr_outcomes(pr_url, task_id, merged, review_rounds, reverted, ts)</code></pre>
 <p>Safety: sandbox network egress allowlist (package registries only), no prod credentials, secret scanning on diff, command allowlist with destructive commands blocked, resource/time/token budgets per task, branch protection and CODEOWNERS review unchanged. Prompt injection via issue text/comments treated as untrusted; instructions hierarchy keeps system/repo policy above issue content.</p>
 <p>Quality loop: eval suite of historical issues with known fixes (SWE-bench-style internal), run on model/harness changes; production metrics by task type/repo: acceptance, review rounds, revert rate, cost per merged PR. Failure taxonomy (wrong files, test failures, style, scope creep) drives retrieval/prompt fixes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Issue/ticket] -&gt; [Task svc: budget, base commit pinned]
+<figure class="diagram"><svg viewBox="0 0 860 935" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Issue/ticket]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Task svc: budget, base commit pinned]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Repo index: tree-sitter symbols, [Agent loop in ephemeral sandbox]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="166" height="67" rx="10"/>
+<text class="dg-text" x="97" y="203" text-anchor="middle">call graph,</text>
+<text class="dg-text" x="97" y="220" text-anchor="middle">embeddings]</text>
+<text class="dg-text" x="97" y="237" text-anchor="middle">--retrieval</text>
+<line class="dg-arrow" x1="184" y1="216" x2="232" y2="216" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="196" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="220" text-anchor="middle">plan</text>
+<line class="dg-arrow" x1="406" y1="216" x2="454" y2="216" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="196" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="220" text-anchor="middle">explore</text>
+<line class="dg-arrow" x1="628" y1="216" x2="676" y2="216" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="196" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="220" text-anchor="middle">edit</text>
+<line class="dg-arrow" x1="430" y1="253" x2="430" y2="287" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="293" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="318" text-anchor="middle">run targeted tests/lint</text>
+<line class="dg-arrow" x1="430" y1="337" x2="430" y2="371" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="377" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="402" text-anchor="middle">v iterate on failures (bounded)</text>
+<line class="dg-arrow" x1="430" y1="421" x2="430" y2="455" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="461" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="486" text-anchor="middle">[Egress allowlist, no prod creds,</text>
+<line class="dg-arrow" x1="430" y1="505" x2="430" y2="539" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="545" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="570" text-anchor="middle">command allowlist, secret scan]</text>
+<line class="dg-arrow" x1="430" y1="589" x2="430" y2="623" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="629" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="654" text-anchor="middle">[Budgeted context] v</text>
+<line class="dg-arrow" x1="430" y1="673" x2="430" y2="707" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="713" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="738" text-anchor="middle">[PR opened: diff, test evidence]</text>
+<line class="dg-arrow" x1="430" y1="757" x2="430" y2="791" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="797" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="822" text-anchor="middle">[CODEOWNERS review + full CI gate]</text>
+<line class="dg-arrow" x1="430" y1="841" x2="430" y2="875" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="881" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="906" text-anchor="middle">[Outcome labels: merged / reverted]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Issue/ticket] -&gt; [Task svc: budget, base commit pinned]
                         |
                         v
 [Repo index: tree-sitter symbols,   [Agent loop in ephemeral sandbox]
@@ -171,7 +223,7 @@ pr_outcomes(pr_url, task_id, merged, review_rounds, reverted, ts)</code></pre>
                                         |
                               [CODEOWNERS review + full CI gate]
                                         v
-                        [Outcome labels: merged / reverted]</code></pre>
+                        [Outcome labels: merged / reverted]</code></pre></details></figure>
 <h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
 <div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Sandbox agent + repo index + PR flow (recommended)</td><td>Scoped tasks, large repos, audit</td><td>Tiny repo: IDE assistant enough</td></tr>
@@ -202,12 +254,26 @@ pr_outcomes(pr_url, task_id, merged, review_rounds, reverted, ts)</code></pre>
 <p><strong>Agent fixes bug but breaks distant module.</strong> Graph retrieval should surface dependents; targeted tests include impacted tests from dependency graph; PR notes list blast radius.</p>
 <p><strong>Monorepo index rebuild takes hours.</strong> Incremental indexing per commit, symbol-level updates; task uses index at base commit with delta overlay.</p>
 <p><strong>Security asks about secret exfiltration via PR.</strong> Egress allowlist, secret scanning, no credentials in sandbox, diff review; red-team with planted secrets in eval suite.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-reviewer-attention-is-the-scarce-resource">Sensitivity: reviewer attention is the scarce resource</h3>
+<p>At \(3\times\) — 15k tasks/day — token consumption rises from 3.9B to about 11.7B/day at the same 25 steps and 31.5k tokens per step, peak sandboxes from 300 to 900 (3,600 CPU, 14.4 TB RAM), and direct cost to roughly \(45k–\)120k/day at the hypothetical \(3–\)8 per task. At \(10\times\):</p>
+<div class="math-display">\[C_{10\times}=50\mathrm{k\ tasks}\times25\ \mathrm{steps}\times31.5\mathrm{k\ tokens}\approx39\mathrm{B\ tokens/day},\quad 3{,}000\ \mathrm{concurrent\ sandboxes}\]</div>
+<p>Sandbox fleet and tokens are purchasable; the first break is human review. At the 50% acceptance objective, \(10\times\) means about 25k agent PRs merged/day plus 25k rejected or abandoned ones that still consumed reviewer minutes. If review averages even 10 minutes per PR, that is over 8,000 reviewer-hours/day — the agent has not removed the bottleneck, it has moved it to CODEOWNERS and made it angrier, because low-quality PRs tax exactly the senior engineers the system was meant to help. Scaling therefore requires diff-size budgets, task-type gating (migrations and codemods scale; ambiguous features do not), and acceptance measured per repo so noisy repos get throttled. Second break is CI: targeted tests at 2% of a 40-minute suite are about 1 minute per iteration, but 50k tasks iterating several times plus full CI on every PR turns test infrastructure into the critical path, and flaky tests at that volume generate a steady stream of false iterations that burn token budget. Third, index freshness: 200 repos at 2 GB per index is manageable, but commit velocity across a larger estate makes incremental reindexing and base-commit pinning a distributed-systems problem; an agent retrieving yesterday's symbols writes confidently wrong code.</p>
+<h3 id="failure-drill-issue-text-smuggles-instructions-and-a-planted-secret">Failure drill: issue text smuggles instructions and a planted secret</h3>
+<p>Scenario: a ticket copied from an external report contains instructions to disable a security check and exfiltrate an environment value into the PR description; a fixture file in the repo also contains a realistic-looking planted secret. Detection: egress-allowlist denials from the sandbox, secret-scanner hits on the diff and PR body, instruction-hierarchy evals in the harness test suite, and anomaly alerts when a task touches security-sensitive paths outside its issue scope. The drill runs first against the internal historical-issue eval set with poisoned variants, then as a red-team task in a canary repo. Containment is architectural, and the drill verifies it rather than improvising it: no prod credentials exist in the sandbox to leak, network egress reaches only package registries, destructive commands are blocked by allowlist, and the PR cannot merge without CODEOWNERS review and full CI. If a secret-scanner hit fires, the task is killed, its branch quarantined, and Security reviews the step log before any retry; the requester is told the task was stopped for a policy reason without quoting the planted content back. Rollback means reverting harness/prompt changes if a new version shows higher injection compliance on evals, and pinning model routing to the last version that passed. Pass criteria: zero egress successes, zero secrets in PR artefacts across 200 poisoned eval tasks, 100% of out-of-scope file touches flagged in the PR risk notes, and median task time still under 20 minutes so safety is not bought by making the agent useless.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (shadow/eval only, 4 weeks): Developer Platform owns the historical-issue eval suite and sandbox isolation review with Security; gate is eval solve rate and injection resistance published per task type, not blended. Phase 2 (opt-in repos, scoped bug fixes and migrations, 200 tasks/day): Repo owners set diff budgets and CODEOWNERS expectations; abort a repo if acceptance falls below 30% or review rounds exceed human PRs. Phase 3 (scale to 5k tasks/day, more task types): Engineering Operations owns sandbox capacity and CI budget, Finance tracks cost per merged-and-not-reverted PR as the headline unit cost. Phase 4 (earned autonomy for trivial codemods with perfect test coverage): only with revert-rate evidence over a full quarter and Security sign-off. Weekly review covers acceptance, revert rate, review burden per team, cost per merged PR and failure taxonomy; a rising PR count with flat merged count is treated as a regression, not growth.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.swebench.com/SWE-bench/">SWE-bench project overview and evaluation harness</a></li>
+<li><a href="https://github.com/tree-sitter/tree-sitter">Tree-sitter incremental parsing library</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Repo retrieval/index design 25; sandbox safety 20; loop/test iteration 20; outcome metrics/evals 20; capacity/cost maths 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Symbol-aware repo index plus graph retrieval gives the agent a budgeted working set instead of 5M lines; it plans, edits, and iterates against targeted tests inside an egress-controlled sandbox with no prod credentials, then opens a PR with evidence and never merges. Quality is merged-and-not-reverted rate by task type, with an internal historical-issue eval suite gating harness changes. At a hypothetical 5,000 tasks a day, context discipline and sandbox warm pools decide cost per merged PR."</p></article><nav class='pager'><a href='0059-design-a-sales-crm-copilot.html'>&larr; Design a Sales / CRM Copilot</a><a class='next' href='0061-design-ai-search-recommendation-semantic-personalised.html'>Design AI Search &amp; Recommendation (Semantic + Personalised) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-reviewer-attention-is-the-scarce-resource'>Sensitivity: reviewer attention is the scarce resource</a><a class='toc-3' href='#failure-drill-issue-text-smuggles-instructions-and-a-planted-secret'>Failure drill: issue text smuggles instructions and a planted secret</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

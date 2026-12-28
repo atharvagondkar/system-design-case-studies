@@ -4,6 +4,9 @@
 <title>Design a Personalisation Engine (Next-Best-Action) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-personalisation-engine-next-best-action">Design a Personalisation Engine (Next-Best-Action)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Personalisation Engine (Next-Best-Action)</span></nav><div class='page-meta'>AI System Design · 1,760 words · ~9 min read</div><article><h1 id="design-a-personalisation-engine-next-best-action">Design a Personalisation Engine (Next-Best-Action)</h1>
 <blockquote>Hypothetical teaching numbers for case 62; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a next-best-action engine deciding, per customer and moment, the single best action across channels: offer, message, content, service nudge, or deliberately nothing. Objective: incremental revenue/retention per customer measured by holdout, contact fatigue capped, decisions explainable to marketing, service, and regulators. Constraints: channels compete (email, push, in-app, agent desktop) and historically spam independently; some actions are regulated (credit offers, collections); customer consent and preferences are hard constraints; uplift, not propensity, is the goal.</p>
@@ -140,12 +143,32 @@ Value: if NBA lifts retention 0.3 pp on 30M = 90k customers retained;
   at hypothetical $120 margin/customer-year = $10.8M/year</code></pre>
 <p>Eligibility precomputation plus a thin real-time decision layer is what makes 200 actions scoreable inside 200 ms.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/decide {customer_id, channel, context} 
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/decide {customer_id, channel, context}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">{action_id|null, reason_codes[], expires_at, holdout: bool}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">POST /v1/actions {name, channel, eligibility_rules, creative_ref, cost, priority_class}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">POST /v1/outcomes {customer_id, action_id, outcome, value, ts}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">GET /v1/customers/{id}/contact-history</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">PUT /v1/customers/{id}/preferences {consent, channel_opt_outs, frequency_cap}</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/decide {customer_id, channel, context} 
   -&gt; {action_id|null, reason_codes[], expires_at, holdout: bool}
 POST /v1/actions {name, channel, eligibility_rules, creative_ref, cost, priority_class}
 POST /v1/outcomes {customer_id, action_id, outcome, value, ts}
 GET  /v1/customers/{id}/contact-history
-PUT  /v1/customers/{id}/preferences {consent, channel_opt_outs, frequency_cap}</code></pre>
+PUT  /v1/customers/{id}/preferences {consent, channel_opt_outs, frequency_cap}</code></pre></details></figure>
 <pre><code>customers(customer_id, segment, consent_state, preferences JSONB, value_tier)
 actions(action_id, name, channel, eligibility JSONB, cost_minor, regulated_class, state)
 decisions(decision_id, customer_id, channel, action_id, scores JSONB, reason_codes, ts, holdout)
@@ -157,7 +180,48 @@ propensities(customer_id, action_id, uplift_score, model_version, computed_at)</
 <p>Real-time triggers (app open, transaction, support call) call decide API; batch channels consume ranked lists generated nightly with same arbitration logic. Creative/content personalisation fills templates with customer data under brand/compliance approval; LLM-generated variants only within approved claims library, human-approved for regulated actions. Feedback: outcomes joined to decisions, uplift models retrained on experiment data, permanent holdout measures total programme incrementality, per-action A/B for new actions before entering arbitration pool.</p>
 <p>Governance: action registry with owner, eligibility, cost, regulated class, expiry; fairness monitoring (offer distribution by protected-class proxies where legally required), explainability reason codes, customer preference centre honoured across channels within minutes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Nightly: 30M profiles, 200 actions] -&gt; [Eligibility + consent rules]
+<figure class="diagram"><svg viewBox="0 0 860 740" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Nightly: 30M profiles, 200 actions]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Eligibility + consent rules]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Uplift scores per action family]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Trigger: app open/txn/call]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Decide API &lt;200 ms]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">recheck consent + global contact ledger</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">(cap 3 marketing contacts/week)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">[Arbitration: expected incremental value,</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">priority class, cooldowns, do-nothing]</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">[Email/push/in-app] [Agent desktop] [No contact]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="710" text-anchor="middle">[5% permanent holdout]</text>
+<line class="dg-arrow" x1="258" y1="706" x2="306" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="710" text-anchor="middle">[Incrementality] [Outcomes</text>
+<line class="dg-arrow" x1="554" y1="706" x2="602" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="710" text-anchor="middle">retrain uplift]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Nightly: 30M profiles, 200 actions] -&gt; [Eligibility + consent rules]
                                             |
                                             v
                                   [Uplift scores per action family]
@@ -173,7 +237,7 @@ propensities(customer_id, action_id, uplift_score, model_version, computed_at)</
               +-----------------------------+----------------------+
               v                             v                      v
         [Email/push/in-app]         [Agent desktop]        [No contact]
-[5% permanent holdout] -&gt; [Incrementality]   [Outcomes -&gt; retrain uplift]</code></pre>
+[5% permanent holdout] -&gt; [Incrementality]   [Outcomes -&gt; retrain uplift]</code></pre></details></figure>
 <h2 id="alternates-and-when-each-wins">Alternates, and when each wins</h2>
 <div class='table-wrap'><table><thead><tr><th>Option</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Central NBA arbitration + uplift (recommended)</td><td>Many channels/actions competing</td><td>One channel, few campaigns</td></tr>
@@ -204,12 +268,26 @@ propensities(customer_id, action_id, uplift_score, model_version, computed_at)</
 <p><strong>Uplift model says best action is do-nothing for 60% of customers.</strong> That is the point: contact only where incremental value exceeds cost/fatigue; show saved spend and holdout retention to prove it.</p>
 <p><strong>Customer complains about too many messages.</strong> Contact ledger shows every channel touch; preference centre and caps enforced real-time; complaint triggers suppression review.</p>
 <p><strong>New action has no uplift data.</strong> Enters via randomised exploration allocation with capped volume, graduates to arbitration when uplift estimate is credible.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-contact-ledger-and-the-nightly-window">Sensitivity: the contact ledger and the nightly window</h3>
+<p>At \(3\times\) — 90M customers, 15M decisions/day, peak 1,500 real-time triggers/s — naive scoring of 200 actions would need 300k model scores/s, which is why eligibility precomputation narrows to roughly 20 actions and the real-time layer scores about 30k/s. Profile storage grows from 90 GB to 270 GB, the 5% holdout to 4.5M customers, and a 0.3-point retention lift would mean 270k retained customers, about $32.4M/year at the hypothetical $120 margin. At \(10\times\):</p>
+<div class="math-display">\[D_{10\times}=5{,}000\ \mathrm{triggers/s}\times20\ \mathrm{eligible}=100\mathrm{k\ scores/s},\quad \text{profile store}=300\mathrm{M}\times3\mathrm{KB}=900\mathrm{GB}\]</div>
+<p>Compute is not the first break. The global contact ledger is: every decision checks and writes per-customer contact state inside a 200 ms budget, so hot customers, batch campaigns landing simultaneously, and cross-channel races (push and email deciding in the same second) all contend on the same strongly consistent record. Partitioning by customer helps until a campaign touches everyone at once, which is precisely the marketing behaviour this system exists to discipline; batch generation must be throttled and jittered by design. Second break is the nightly window: eligibility, consent reconciliation and uplift scoring for 300M customers against 200 actions is 60B customer-action pairs before pruning, so incremental computation (only customers whose state changed, only actions whose rules changed) stops being an optimisation and becomes the design. Third, measurement: a 15M-customer holdout detects tiny effects, but action inventory does not scale with customers — 200 actions still need randomised exploration each, and per-action uplift estimates for niche regulated actions stay data-starved while the programme-level number looks precise. Value claims must therefore be reported with per-action confidence, not just holdout totals.</p>
+<h3 id="failure-drill-consent-revocation-races-a-campaign-send">Failure drill: consent revocation races a campaign send</h3>
+<p>Scenario: a customer revokes marketing consent in the preference centre while a batch campaign file generated overnight is already with the email vendor and a push trigger fires from an app open. Detection: consent-propagation lag metric from preference write to decide-API visibility, sampled send-log reconciliation against consent state at send time, and complaint-rate monitoring per action. The drill injects revocations at controlled times relative to batch generation and measures exactly how many messages escape. Containment rules are pre-decided: consent service failure fails closed for marketing (service alerts still allowed), the decide API rechecks consent and caps in real time rather than trusting nightly eligibility, and batch files carry an expiry plus a suppression delta applied by the vendor immediately before send — a file without a fresh suppression check does not send. Kill switch per action must halt all channels within minutes, and the drill times it. Rollback in this system means reverting an action's eligibility/uplift version and purging its queued sends, not redeploying the platform; decision logs with candidate scores and reason codes identify every customer who received the action under the bad version for remediation and regulator-ready explanation. Pass criteria: zero marketing sends to revoked-consent canary customers after the propagation budget (set it at 5 minutes and defend it), kill-switch propagation under 10 minutes across email, push and in-app, fatigue cap never exceeded in reconciliation, and holdout integrity verified — no holdout customer received the campaign through a side channel.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (decision logging and shadow arbitration, no sends changed): Data Science owns uplift methodology on randomised data, CRM/Channel teams keep sending as today; gate is shadow decisions showing how much current volume arbitration would have suppressed as do-nothing. Phase 2 (one channel, marketing offers only, permanent 5% holdout live): Lifecycle Marketing owns action registry entries, Legal/Compliance own regulated-class definitions; abort if fatigue complaints rise or holdout shows negative incrementality. Phase 3 (cross-channel arbitration with global caps): Product owns preference centre and consent propagation SLO, Channel owners accept arbitration outcomes including suppression; gate is cap compliance in reconciliation at 100%, not sampled. Phase 4 (regulated and service actions, agent-desktop next-best-action): Risk/Collections own eligibility and explainability for their classes, with human override logged. Monthly programme review reports incremental retention/revenue from holdout, saved spend from do-nothing decisions, per-action uplift confidence and fairness monitoring; a channel team bypassing arbitration is reported as an incident, not a growth hack.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1605.03495">Gutierrez and Gérardy, Causal Inference and Uplift Modelling: A Review of the Literature</a></li>
+<li><a href="https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/">UK Information Commissioner's Office, UK GDPR guidance and resources</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Uplift/incrementality design 25; arbitration/fatigue/consent 25; real-time decision architecture 20; capacity maths 15; governance/explainability 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Eligibility and consent first, uplift scoring second, arbitration last: nightly precomputation narrows 200 actions to the eligible few, the real-time layer applies context, global frequency caps, and expected incremental value, and do-nothing wins whenever no action clears the threshold. A permanent 5% holdout proves incrementality — at a hypothetical 30M customers, 0.3 points of retention is 90k customers — and every decision logs scores and reason codes so any offer can be explained."</p></article><nav class='pager'><a href='0061-design-ai-search-recommendation-semantic-personalised.html'>&larr; Design AI Search &amp; Recommendation (Semantic + Personalised)</a><a class='next' href='0063-design-ai-content-moderation-at-platform-scale.html'>Design AI Content Moderation at Platform Scale &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-contact-ledger-and-the-nightly-window'>Sensitivity: the contact ledger and the nightly window</a><a class='toc-3' href='#failure-drill-consent-revocation-races-a-campaign-send'>Failure drill: consent revocation races a campaign send</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

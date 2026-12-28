@@ -117,6 +117,29 @@ Regional deployment near callers; media latency is physics, keep ASR/LLM/TTS in-
 
 **Refund fraud via voice agent.** Auth step-up, caps, velocity limits per account, anomaly detection on refund intents; voice is a channel, not a weaker policy.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: concurrency, carriers and humans — in that order
+
+Tripling volume means 300k calls/day and 1.2M call-minutes/day; if the peak factor holds, peak concurrency rises from 2,000 to about 6,000 simultaneous calls, ASR capacity from roughly 20 GPUs to 60 (with TTS of similar order), and media bandwidth from 128 Mbps to about 384 Mbps. At $10\times$ it is 1M calls/day, 4M call-minutes, roughly 20,000 concurrent calls, about 200 ASR GPUs plus comparable TTS, and 1.28 Gbps of telephony media:
+
+$$\text{concurrent calls} \approx \frac{\text{calls/day} \times \text{minutes/call}}{1{,}440} \times \text{peak factor} = \frac{10^6 \times 4}{1{,}440} \times 7 \approx 19{,}400.$$
+
+Cost scales linearly and stays favourable — at $0.15–0.40 per minute, $10\times$ volume costs roughly $0.6–1.6M/day in platform and telephony versus several times that for human handling — but three things break before compute does. First, carrier capacity: SIP trunk concurrency and calls-per-second limits are contracted, regional and slow to expand, and 20,000 concurrent calls across three languages means multiple carriers per region with failover tested, not assumed. Second, the human escalation queue: at 50% containment, $10\times$ still sends about 500k calls/day to humans, so containment must improve with scale or the contact centre, not the agent, becomes the bottleneck — and pushing containment by trapping users destroys CSAT. Third, latency under load: the 800 ms budget (200 endpointing + 150 ASR + 300 LLM TTFT + 150 TTS) has no queueing allowance, so ASR/TTS/LLM capacity must be provisioned for peak concurrency with headroom, because a 200 ms queue at any stage is audible. Accent and language slices also multiply: each new region adds ASR word-error-rate slices that need their own monitoring and data.
+
+### Failure drill: ASR provider degrades mid-peak
+
+Quarterly, during a simulated peak, throttle the primary ASR provider in staging — or shift a small production percentage to a degraded configuration — so partial transcripts arrive late and word-error rate climbs on one language slice. Detection: per-stage latency percentiles (endpointing, ASR final, LLM TTFT, TTS first chunk), ASR confidence distribution by language, barge-in success rate, containment and transfer rate by intent. Thresholds: end-of-speech to first-audio p95 above 800 ms for five minutes, ASR low-confidence turns above twice baseline, or transfer rate up 5 percentage points in an hour each trigger failover. Response: traffic shifts to the secondary ASR/TTS provider (a voice change is acceptable, silence is not), new calls in the affected language route to the healthy stack, and in-flight calls finish on their current provider unless latency makes conversation impossible, in which case they transfer to humans with summary and auth state. Rollback is the call-percentage flag returning traffic once the provider recovers and a canary slice proves latency and confidence are back to baseline. Pass criteria: failover completes within 10 minutes, no call drops without a transfer or callback offer, regulated disclosures remain verbatim throughout, and CSAT on failover calls stays within 2 points of baseline.
+
+### Rollout and operating plan
+
+Phase 0 (voice platform team plus compliance owner): one region, one language, top five intents, read-only tools, human transfer always offered. Phase 1 (product owner): top-20 intents, limited writes with caps, containment and CSAT gates per intent before each intent expands. Phase 2 (contact-centre operations lead): second and third languages, accent-slice quality monitoring, callback overflow instead of busy tone. Phase 3 (platform team): multi-carrier redundancy per region, speech-to-speech segments only where evals prove disclosure control. Named owners: voice on-call, telephony/carrier owner, dialogue and prompts owner, compliance owner for disclosures and recording consent, contact-centre lead for escalation staffing. Success gates: p95 response latency under 800 ms, containment at or above 50% with CSAT not below the human baseline for contained calls, transfer-with-context success above 98%, and cost per contained call within plan. Abort criteria: CSAT dropping more than 3 points on any intent, disclosure or consent defects, or refund-write errors above zero tolerance — each rolls that intent back to human handling while the rest of the agent keeps running.
+
+### Sources
+
+- [RFC 3261, SIP: Session Initiation Protocol](https://www.rfc-editor.org/rfc/rfc3261)
+- [W3C WebRTC specification](https://www.w3.org/TR/webrtc/)
+
 ## Rubric
 
 Latency pipeline budget 25; dialogue/state/tool design 25; escalation and CSAT/containment balance 20; capacity/cost maths 15; compliance/recording 15.

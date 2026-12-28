@@ -4,6 +4,9 @@
 <title>Design Hotel Booking (Booking.com-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-hotel-booking-booking-com-like">Design Hotel Booking (Booking.com-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Hotel Booking (Booking.com-like)</span></nav><div class='page-meta'>Core System Design · 1,789 words · ~9 min read</div><article><h1 id="design-hotel-booking-booking-com-like">Design Hotel Booking (Booking.com-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Search hotels by destination/dates/guests with filters (price, stars, amenities, free cancellation), view property/room details, book a room type for date range with instant confirmation or request-to-book, cancel/modify per policy, manage bookings. Inventory comes from hotels via channel managers/extranet and from own allotments; rates vary by date, room, occupancy, cancellation policy, and customer segment (member/mobile prices).</p>
@@ -137,11 +140,55 @@ bookings(id, user_id, property_id, room_type_id, checkin, checkout, status,
          total_minor, cancellation_policy_snapshot, supplier_ref, idempotency_key)</code></pre>
 <p>An <code>offer_id</code> is a short-lived signed snapshot so booking revalidates against exactly what was shown; if supplier price changed, fail with fresh offer rather than silently charging more.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Supplier feeds/extranet -&gt; ingestion (normalise) -&gt; rate store
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Supplier feeds/extranet</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">ingestion (normalise)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">rate store</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Search</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">cache (dest+dates)</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">geo index + rate/availability</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">ranking (price, quality, conversion)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">results</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="290" text-anchor="middle">Booking</text>
+<line class="dg-arrow" x1="184" y1="286" x2="232" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="290" text-anchor="middle">revalidate offer</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="290" text-anchor="middle">hold rooms</text>
+<line class="dg-arrow" x1="628" y1="286" x2="676" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="290" text-anchor="middle">payment/guarantee</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">confirm with supplier</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">booking record + notifications</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Supplier feeds/extranet -&gt; ingestion (normalise) -&gt; rate store
 Search -&gt; cache (dest+dates) -&gt; geo index + rate/availability
   -&gt; ranking (price, quality, conversion) -&gt; results
 Booking -&gt; revalidate offer -&gt; hold rooms -&gt; payment/guarantee
-  -&gt; confirm with supplier -&gt; booking record + notifications</code></pre>
+  -&gt; confirm with supplier -&gt; booking record + notifications</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Supplier feeds/extranet -&gt; ingestion (normalise, dedupe) -&gt; rate/availability store
 Search -&gt; cache (dest+dates) -&gt; search service: geo/destination index + rate store
@@ -188,11 +235,29 @@ Booking -&gt; revalidate offer with supplier/allotment -&gt; hold inventory
 <p><strong>Currency/taxes display?</strong> Store price components (base, taxes, fees) per night in property currency; display conversion with rate timestamp; charge currency explicit at booking.</p>
 <p><strong>No-show handling?</strong> Policy-driven charge, allotment released for remaining nights after first-night no-show per supplier rules, guest notified.</p>
 <p><strong>Ranking fairness to small properties?</strong> Exploration slots, conversion normalised by impressions (position bias), quality signals beyond review count.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="where-the-rate-calendar-bends">Where the rate calendar bends</h3>
+<p>Baseline search peaks at \(5{,}000\) queries/s, bookings at only \(200\)/s, supplier updates at about \(1{,}160\)/s, and the \(180\)-night rate store at \(3.6\) billion cells or roughly \(72\) GB. Triple the holiday-planning peak and search reaches \(15{,}000\)/s while bookings reach \(600\)/s; destination-sharded replicas and the one-to-five-minute search cache absorb most of it, except for the one festival city everyone wants. That hot destination is the real sensitivity: average shard load can look calm while a single city's room types, filters and map viewport queries saturate their replicas. Supplier updates at about \(3{,}480\)/s are manageable as a stream, but bursty channel managers resending full calendars after an outage can exceed the steady figure by an order of magnitude for minutes.</p>
+<p>A \(10\times\) world means \(50{,}000\) searches/s, \(2{,}000\) bookings/s and roughly \(11{,}600\) rate updates/s. Booking throughput is still modest for a transactional store; the scarce resources are supplier API quotas, revalidation latency and correctness under partial failure. If properties rather than traffic grew tenfold, storage would become</p>
+<div class="math-display">\[20\mathrm{M}\times10\ \mathrm{room\ types}\times180\ \mathrm{nights}\times20\ \mathrm{B}
+\approx720\ \mathrm{GB}\]</div>
+<p>before indexes, bitmaps and replicas — large but shardable. The sharper break is cache usefulness: ten times the searches across more date, guest, segment and filter combinations lowers hit ratio, so origin load grows faster than traffic. Ranking that scans \(5{,}000\) properties \(\times 10\) room types for a city must prune by availability bitmaps before scoring, or CPU per search, not bookings, sets the fleet size. Allotment decrement across nights remains cheap; arguing with a supplier whose price changed between search and booking is not.</p>
+<h3 id="drill-a-channel-manager-shifts-every-decimal-point">Drill: a channel manager shifts every decimal point</h3>
+<p>Inject a feed in which one supplier's prices arrive multiplied by \(100\), alongside allotments set to zero for a popular weekend. Detection combines schema checks with business invariants: median price for the supplier moves more than \(40\%\) in fifteen minutes, revalidation failures exceed \(5\%\) of booking attempts, and zero-availability share jumps beyond its seasonal band. Ingestion quarantines that supplier's updates without touching the last known-good rate snapshot; search demotes the supplier and labels affected properties unavailable rather than displaying fantasy prices. Existing bookings are untouched because their policy and price snapshots are already stored. The supplier-integration owner contacts the channel manager with sample payloads, while revenue operations decides whether allotment-backed inventory can cover displaced demand. Release from quarantine requires a replayed feed matching spot-checked extranet prices and thirty minutes of revalidation failure below \(1\%\).</p>
+<h3 id="rolling-out-a-new-supplier-safely">Rolling out a new supplier safely</h3>
+<p>Supplier integration owns normalisation and dedupe; search engineering owns ranking exposure; bookings engineering owns hold/confirm semantics; support owns the relocation playbook if a guest is walked. The supplier begins in shadow ingestion, then appears in search for one destination with allotment-free, request-to-book offers only, then instant confirmation for a capped share of bookings. Promotion requires duplicate-property rate below \(0.5\%\), price-revalidation failure below \(2\%\), supplier confirmation p95 inside its contracted bound, and no confirmed booking lacking a supplier reference. Abort criteria are stricter: any pattern of charging before confirmation, duplicate bookings from retries, or cancellation refunds computed from current rather than snapshot policy stops expansion immediately, regardless of conversion gains.</p>
+<h3 id="cancellation-waves-are-load-as-well">Cancellation waves are load as well</h3>
+<p>Sensitivity analysis usually imagines demand arriving, but hotels also suffer demand leaving in formation: a storm, strike or event postponement can trigger mass cancellations and modification requests. Refund calculations must read the policy snapshot, release allotment nights in reverse order of the original hold, and notify suppliers without creating phantom availability that is resold before the supplier acknowledges. Precompute cancellation outcomes for common policies so support tooling does not improvise. Measure cancellation completion time and supplier acknowledgement lag alongside booking conversion; during a disruption, those are the product.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL documentation, explicit locking</a></li>
+<li><a href="https://docs.stripe.com/payments/payment-intents">Stripe documentation, PaymentIntents</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/inventory models (15), capacity incl. rate-calendar maths (20), search availability design (20), booking correctness across nights/suppliers (25), payments/cancellation snapshots (10), failure/reconciliation (10).</p>
 <p>Closing: "Search is a precomputation problem — nightly rate and availability bitmaps for billions of room-nights, sharded by destination and cached by dates and segment. Booking is a correctness problem — all-or-nothing allotment decrement across nights, or supplier hold/confirm with idempotency references and reconciliation instead of blind retries. Offers are signed snapshots revalidated before charging, cancellation refunds follow the policy snapshot on the booking, and stale suppliers get demoted when their prices stop matching reality."</p></article><nav class='pager'><a href='0011-design-e-commerce-catalogue-cart-orders.html'>&larr; Design E-Commerce: Catalogue, Cart &amp; Orders</a><a class='next' href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>Design Ticket Booking (Concerts / Movies, Seat Selection) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#where-the-rate-calendar-bends'>Where the rate calendar bends</a><a class='toc-3' href='#drill-a-channel-manager-shifts-every-decimal-point'>Drill: a channel manager shifts every decimal point</a><a class='toc-3' href='#rolling-out-a-new-supplier-safely'>Rolling out a new supplier safely</a><a class='toc-3' href='#cancellation-waves-are-load-as-well'>Cancellation waves are load as well</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

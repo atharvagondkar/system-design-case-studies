@@ -136,6 +136,31 @@ Protocol check: PKCE is defined by IETF RFC 7636 (http://www.rfc-editor.org/info
 
 **Session fixation / CSRF?** Rotate session id on login/privilege change; SameSite cookies + CSRF tokens for cookie-authenticated mutations.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: hashing is the tax collector
+
+The stated peak is $10{,}000$ logins/s. With Argon2id at $250\,\mathrm{ms}$ and $64\,\mathrm{MB}$ per verification, that already needs about $2{,}500$ cores and, if those verifications truly run concurrently, roughly $160\,\mathrm{GB}$ of aggregate hashing memory:
+
+$$C_{\text{hash}}=\lambda_{\text{login}}\times 0.25\,\mathrm{s},\qquad M_{\text{hash}}\approx C_{\text{hash}}\times 64\,\mathrm{MB}$$
+
+Triple legitimate logins and the peak becomes $30{,}000$/s, $7{,}500$ cores and about $480\,\mathrm{GB}$; tenfold growth means $100{,}000$/s, $25{,}000$ cores and $1.6\,\mathrm{TB}$ spread across the hashing pool. Sessions move from $300$M records and $60\,\mathrm{GB}$ to $900$M/$180\,\mathrm{GB}$ and then $3$B/$600\,\mathrm{GB}$ before replication and index overhead. Refresh writes rise from about $1{,}160$/s to $3{,}480$/s and $11{,}600$/s, still modest. JWT validation is comparatively cheap: $1$M API requests/s at $50\,\mu\mathrm{s}$ is about $50$ cores, becoming $150$ and $500$ cores at $3\times$ and $10\times$, distributed across API hosts. What breaks first is therefore not token checking but the deliberately expensive password path, particularly because credential stuffing can add ten times legitimate volume. Pre-hash rate limiting, breached-password screening and risk-based challenges must shed attack traffic before it reaches Argon2; otherwise the security control becomes the denial-of-service amplifier. Passkey adoption changes the slope itself, since WebAuthn verification avoids the memory-hard password cost for enrolled users.
+
+### Drill: signing-key compromise during a stuffing wave
+
+Run the drill as two simultaneous faults: a suspected JWT signing-key leak and login attempts rising to five times baseline with a $95\%$ failure rate. Detection combines impossible-travel and token-use anomalies, refresh-token reuse events above baseline by $10\times$, hash-queue p95 wait over $2$ seconds, and login success rate collapsing while MFA completions stay normal. Security incident command rotates signing keys, publishes the new JWKS with overlap only long enough for honest tokens to expire, revokes refresh families for affected cohorts, and forces step-up authentication for sensitive actions. Degradation sheds signup and password-reset traffic before login, tightens per-IP and per-account velocity limits, and may shorten access-token TTL from fifteen minutes to five. Rollback does not mean restoring the suspect key; it means returning rate limits and TTLs to normal after reuse alerts fall to baseline for two hours and revocation propagation is verified under $60$ seconds across regions.
+
+### Rollout and ownership
+
+Introduce stronger Argon2 parameters or passkey prompts by cohort: employees first, then $1\%$ of consumer logins, then enterprise tenants with their administrators notified. Identity engineering owns the auth service and token lifetimes, security owns threat thresholds and key ceremony, support owns recovery scripts, and enterprise customer teams own SCIM and federation changes. Success requires login p95 under $500\,\mathrm{ms}$ excluding user MFA time, lockout and recovery-ticket rates within $10\%$ of baseline, and no increase in account-takeover reports. Abort the cohort expansion if legitimate login failure rises by more than one percentage point, passkey enrolment creates recovery loops, or deprovisioned enterprise users retain sessions beyond sixty seconds.
+
+Factor mix changes cost as much as login count. If SMS remains the fallback for even $10\%$ of $200$M daily logins, that is $20$M messages/day before retries, with per-message fees and SIM-swap exposure dwarfing compute; pushing those users to passkeys or TOTP is a margin decision as well as a security one. Recovery traffic deserves the same capacity planning as login: a major outage or a forced password reset after a breach disclosure can send reset requests to ten times normal within an hour, and the reset path must not become an enumeration or account-takeover oracle under that load. Enterprise federation has its own burst shape — Monday morning, thousands of organisations' identity providers redirecting simultaneously, plus SCIM provisioning batches when a large customer reorganises. Cache federation metadata, bulkhead per-tenant concurrency so one broken IdP cannot exhaust auth threads, and measure deprovisioning latency separately from login latency. Finally, audit-log volume scales with attempts, including attacks: at stuffing volumes the append-only log can grow faster than the session store, so retention tiers and sampling of failed-attempt detail must be decided before an incident decides them.
+
+### Sources
+
+- [RFC 7636: Proof Key for Code Exchange](http://www.rfc-editor.org/info/rfc7636)
+- [W3C Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/)
+
 ## Rubric and closing
 
 Rubric: requirements/threat model (20), login/hashing capacity maths (15), sessions/tokens/revocation (25), OAuth/OIDC + SSO correctness (20), MFA/recovery/abuse defence (15), failure behaviour (5).

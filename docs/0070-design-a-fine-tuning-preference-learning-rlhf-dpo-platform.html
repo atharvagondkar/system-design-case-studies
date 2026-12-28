@@ -4,6 +4,9 @@
 <title>Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-fine-tuning-preference-learning-rlhf-dpo-platform">Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform</span></nav><div class='page-meta'>AI System Design · 1,867 words · ~9 min read</div><article><h1 id="design-a-fine-tuning-preference-learning-rlhf-dpo-platform">Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A platform team must support fine-tuning and preference learning (SFT, DPO/RLHF-style) for several product models: data curation, GPU scheduling, training runs, checkpointing, evaluation gates and safe promotion to serving.</p>
@@ -135,11 +138,38 @@
 <tr><td>Checkpoint storage</td><td>70B bf16 = 140 GB per checkpoint</td><td>Keep 3 per run plus promoted; lifecycle to cold storage</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Data service: versioned SFT/preference sets (dedup, decontaminate)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Data service: versioned SFT/preference sets (dedup, decontaminate)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">training orchestrator (gang-scheduled GPUs, preemption policy)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">trainer (full FT / LoRA, packing, checkpoint restart)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">eval harness (capability/safety/product)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">promotion gate</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="371" text-anchor="middle">Preference loop: reward/verifier</text>
+<text class="dg-text" x="134" y="388" text-anchor="middle">scoring</text>
+<line class="dg-arrow" x1="258" y1="375" x2="306" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="355" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="380" text-anchor="middle">pairs</text>
+<line class="dg-arrow" x1="554" y1="375" x2="602" y2="375" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="355" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="380" text-anchor="middle">DPO run</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Data service: versioned SFT/preference sets (dedup, decontaminate)
   -&gt; training orchestrator (gang-scheduled GPUs, preemption policy)
   -&gt; trainer (full FT / LoRA, packing, checkpoint restart)
   -&gt; eval harness (capability/safety/product) -&gt; promotion gate
-Preference loop: reward/verifier scoring -&gt; pairs -&gt; DPO run</code></pre>
+Preference loop: reward/verifier scoring -&gt; pairs -&gt; DPO run</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -154,7 +184,7 @@ Preference loop: reward/verifier scoring -&gt; pairs -&gt; DPO run</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Gates: product-task suite improvement or parity, safety suite no regression beyond noise, general capability (MMLU-style + reasoning) drop &lt;1 point, length-controlled human win rate on 500 prompts. Shadow deployment at 1% traffic with task-success and refusal-rate monitoring before full promotion. Every promoted model ships a card: data versions, hyperparams, eval deltas, known weaknesses.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Fleet 256 H100s at blended $1.90/GPU-hr reserved/spot mix = ~$355k/month; at 65% utilisation, effective $2.92 per used GPU-hr. A flagship SFT+DPO cycle (64x18 + 32x6 = 1,344 GPU-hr) costs ~$3.9k compute; human preference data at $1.20/pair x 60k = $72k dominates — data quality, not GPUs, is the budget line to defend.</p>
+<p>Fleet 256 H100s at blended \(1.90/GPU-hr reserved/spot mix = ~\)355k/month; at 65% utilisation, effective $2.92 per used GPU-hr. A flagship SFT+DPO cycle (64x18 + 32x6 = 1,344 GPU-hr) costs ~$3.9k compute; human preference data at \(1.20/pair x 60k =\)72k dominates — data quality, not GPUs, is the budget line to defend.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Standardise SFT+DPO with versioned data, gated promotion and length-controlled evaluation. Phase 1: data service with decontamination and mixture config; reproduce one existing model end-to-end. Phase 2: preference pipeline with verifier-filtered synthetic pairs plus human audit sample; gate on win-rate and safety suites. Phase 3: self-serve runs with GPU quotas and preemption classes. Human preference data budget is protected because it dominates cost and quality; GPU efficiency work targets utilisation above 65% before fleet expansion.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -178,6 +208,21 @@ Preference loop: reward/verifier scoring -&gt; pairs -&gt; DPO run</code></pre>
 <p><strong>GPU queue starves small teams?</strong> Quotas with preemption classes and idle borrowing; publish wait-time SLOs.</p>
 <p><strong>How do you reproduce a run from three months ago?</strong> Config, data snapshot IDs, code commit and seed stored in registry; rerun tolerance defined for nondeterministic kernels.</p>
 <p><strong>When is PPO worth it over DPO?</strong> When online exploration or multi-step reward matters and you can afford reward-model ops; otherwise DPO's stability wins.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-data-and-evaluation-saturate-long-before-the-gpu-fleet">Sensitivity: data and evaluation saturate long before the GPU fleet</h3>
+<p>Hold the fleet at 256 H100s and the flagship cycle at 1,344 GPU-hours (64 GPUs \(\times\) 18 h SFT plus 32 \(\times\) 6 h DPO). Usable capacity at the 65% utilisation guardrail is:</p>
+<div class="math-display">\[256\times730\times0.65\approx121{,}472\ \text{used GPU-hours/month}\]</div>
+<p>or roughly 90 flagship-equivalent cycles/month if nothing else ran — which is precisely the current 90 runs/month, except real runs are mostly smaller than flagship, so today's queue works only because the mix is heterogeneous. At \(3\times\) demand, 270 runs/month with up to 36 concurrent, the same fleet either triples queue wait (breaking the five-day idea-to-evaluated-checkpoint objective) or needs roughly 768 GPUs at about $1.07M/month; at \(10\times\), 900 runs/month and 120 concurrent, roughly 2,560 GPUs and about $3.55M/month at the blended $1.90/GPU-hour. Those are purchasable numbers. The unpurchasable ones scale with run count, not GPU count.</p>
+<p>Human preference data is the clearest: 60k human-labelled pairs at $1.20 is $72k per flagship run, dwarfing its $3.9k of compute. If flagship-style runs scale with total runs, annotation spend and annotator capacity — including agreement auditing and guideline fixes for low-agreement slices — become the budget and the bottleneck, and the temptation to substitute unfiltered synthetic pairs grows exactly as verifier bias risk does. Checkpoint storage follows: keeping three 140 GB checkpoints per 70B run is 420 GB per run, so 90 runs/month is an upper bound near 37.8 TB/month of retained checkpoints before cold-storage lifecycle, rising toward 113 TB at \(3\times\) and 378 TB at \(10\times\) if model size mix held. Worse, simultaneous saves collide: 12 concurrent runs checkpointing at once move about 1.68 TB in one wave; 120 concurrent runs move roughly 16.8 TB, turning storage bandwidth into a training-throughput tax unless saves are staggered and throttled. Finally, evaluation: every candidate needs capability, safety, refusal-calibration and product suites plus a 500-prompt length-controlled human win-rate read, so eval throughput and human raters, not trainers, set the promotion rate at scale.</p>
+<h3 id="failure-drill-dpo-learns-verbosity-and-the-aggregate-score-applauds">Failure drill: DPO learns verbosity and the aggregate score applauds</h3>
+<p>Scenario: a new synthetic-pair pipeline quietly favours longer, more confident-sounding answers; the DPO run's raw win rate climbs, product-task scores hold, but length-controlled win rate is flat and refusal calibration on borderline prompts drifts toward over-compliance. Detection is designed into the gates: length-controlled human evaluation on 500 prompts, safety-suite slice reporting rather than aggregates, response-length distribution monitoring in shadow deployment at 1% traffic, and pair-margin/length-correlation statistics computed before training starts. In the drill, a deliberately length-confounded pair set must be caught either at pair-construction audit or at the promotion gate — promotion on aggregate score alone is the failure being tested. Response: the checkpoint is blocked in the registry, serving stays on the previous promoted model, the pair set is rebuilt with margin filtering and length-matched sampling, and the rerun uses stronger SFT regularisation data or a lower effective step count, with beta and reference-model choice reviewed as config, not folklore. Pass criteria: the confounded checkpoint never reaches shadow traffic beyond the drill's controlled slice, the blocking gate cites the length-controlled metric explicitly, rollback to the prior checkpoint is a registry operation completed in under an hour, and the incident produces a permanent pair-construction check.</p>
+<h3 id="operating-plan-quotas-data-budgets-and-promotion-discipline">Operating plan: quotas, data budgets and promotion discipline</h3>
+<p>The platform lead owns the orchestrator, GPU quotas and preemption classes; the data lead owns versioned SFT/preference sets, decontamination and annotator quality; the eval lead owns capability/safety/product suites and length-controlled win-rate methodology; product model owners own promotion decisions for their models within the gates. Roll out self-serve access team by team, each first reproducing an existing model end-to-end from config plus data snapshot before receiving quota. Gates for widening access: GPU utilisation above 65% without queue-wait SLO breaches for small teams, every promoted checkpoint carrying a model card with data versions and eval deltas, safety suite no regression beyond noise, general-capability drop under one point. Abort or freeze a team's quota expansion if a checkpoint is promoted around a gate, if eval contamination is found in a training set, or if human-data spend grows without corresponding win-rate improvement — that pattern means buying labels instead of fixing guidelines. Monthly review tracks cost per evaluated checkpoint, split into compute, human data and evaluation, so the dominant line is never a surprise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2305.18290">Rafailov et al., Direct Preference Optimization (arXiv:2305.18290)</a></li>
+<li><a href="https://huggingface.co/docs/trl/index">Hugging Face TRL documentation</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -190,7 +235,7 @@ Preference loop: reward/verifier scoring -&gt; pairs -&gt; DPO run</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Treat preference data as the expensive asset and GPUs as schedulable commodity. Versioned data, gated promotion and length-controlled evaluation separate a platform from a pile of training scripts; cost per evaluated checkpoint is the number to manage.</p></article><nav class='pager'><a href='0069-design-ai-data-pipelines-feature-store-for-ml-llm-products.html'>&larr; Design AI Data Pipelines &amp; Feature Store for ML/LLM Products</a><a class='next' href='0071-design-ai-guardrails-red-team-platform.html'>Design AI Guardrails &amp; Red-Team Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-data-and-evaluation-saturate-long-before-the-gpu-fleet'>Sensitivity: data and evaluation saturate long before the GPU fleet</a><a class='toc-3' href='#failure-drill-dpo-learns-verbosity-and-the-aggregate-score-applauds'>Failure drill: DPO learns verbosity and the aggregate score applauds</a><a class='toc-3' href='#operating-plan-quotas-data-budgets-and-promotion-discipline'>Operating plan: quotas, data budgets and promotion discipline</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

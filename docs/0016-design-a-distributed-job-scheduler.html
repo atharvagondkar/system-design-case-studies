@@ -4,6 +4,9 @@
 <title>Design a Distributed Job Scheduler · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,13 +118,13 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-distributed-job-scheduler">Design a Distributed Job Scheduler</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Distributed Job Scheduler</span></nav><div class='page-meta'>Core System Design · 1,823 words · ~9 min read</div><article><h1 id="design-a-distributed-job-scheduler">Design a Distributed Job Scheduler</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Schedule one-time and recurring (cron) jobs: run at time T, or every interval, with payload, priority, timeout, retry policy; execute on a worker fleet; guarantee at-least-once execution with idempotency support, no job lost if a node dies, no duplicate concurrent execution of the same job instance (unless explicitly allowed), visibility: status, history, next run, dead-letter after max retries. Multi-tenant: quotas and fairness so one tenant's 10M jobs cannot starve others.</p>
 <p>Targets: scheduling precision ±1 s for near-term jobs (not hard real-time), dispatch latency p95 &lt; 5 s from due time under normal load, durability of job definitions absolute.</p>
 <h2 id="capacity-estimation-step-by-step">Capacity estimation, step by step</h2>
-<p>Assume 100M jobs scheduled/day (executions), 1B job definitions stored (mostly recurring templates + future one-time). Average execution rate 100M/86,400 ≈ 1,160/s; peak (midnight cron thundering herd — everyone schedules <code>0 0 <em> </em> *</code>) 50,000/s due in the same minute. That spike is the design centre: due-job discovery and dispatch must handle 50k/s bursts, and jitter guidance/defaults spread load.</p>
+<p>Assume 100M jobs scheduled/day (executions), 1B job definitions stored (mostly recurring templates + future one-time). Average execution rate 100M/86,400 ≈ 1,160/s; peak (midnight cron thundering herd — everyone schedules <code>0 0 * * *</code>) 50,000/s due in the same minute. That spike is the design centre: due-job discovery and dispatch must handle 50k/s bursts, and jitter guidance/defaults spread load.</p>
 <p>Storage: definitions 1B × 500 B = 500 GB plus indexes by next_run_time. Execution history: 100M/day × 500 B = 50 GB/day; retain 30 days hot (1.5 TB), archive aggregates. Workers: if average job runs 10 s CPU-light, concurrency needed at peak = 50,000 dispatches/s × 10 s = 500,000 concurrent executions — worker fleet autoscaling and per-tenant concurrency caps matter more than scheduler nodes.</p>
 <p>Timer precision: scanning DB every second for due jobs (<code>WHERE next_run &lt;= now</code>) over 1B rows needs a partitioned index by time bucket; better: timing wheel / bucketed queues by due minute, promoted to dispatch queue as time arrives.</p>
 <h2 id="api-and-data-model">API and data model</h2>
@@ -137,11 +140,47 @@ runs(id, job_id, scheduled_for, started_at, finished_at, status,
 -- claim: UPDATE runs SET status='running', lease=... WHERE id=? AND status='pending'</code></pre>
 <p>Recurring job = template; each occurrence materialises a run row (generated ahead for next N occurrences or on completion of previous). <code>scheduled_for</code> + job_id unique prevents duplicate occurrence creation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>API -&gt; job store (shard by tenant/job)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">API</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">job store (shard by tenant/job)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Scheduler tier: time-bucketed index</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">promote due runs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">dispatch queues (priority/tenant, weighted fairness)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="296" text-anchor="middle">Workers pull</text>
+<line class="dg-arrow" x1="184" y1="291" x2="232" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="266" width="166" height="50" rx="10"/>
+<text class="dg-text" x="319" y="287" text-anchor="middle">claim run</text>
+<text class="dg-text" x="319" y="304" text-anchor="middle">(lease+heartbeat)</text>
+<line class="dg-arrow" x1="406" y1="291" x2="454" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="296" text-anchor="middle">execute</text>
+<line class="dg-arrow" x1="628" y1="291" x2="676" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="296" text-anchor="middle">report</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">Reaper: expired leases</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">retry / dead-letter; quotas, kill switch</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>API -&gt; job store (shard by tenant/job)
 Scheduler tier: time-bucketed index -&gt; promote due runs
   -&gt; dispatch queues (priority/tenant, weighted fairness)
 Workers pull -&gt; claim run (lease+heartbeat) -&gt; execute -&gt; report
-Reaper: expired leases -&gt; retry / dead-letter;  quotas, kill switch</code></pre>
+Reaper: expired leases -&gt; retry / dead-letter;  quotas, kill switch</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>API -&gt; job store (sharded by tenant/job_id)
 Scheduler tier: time-bucketed index -&gt; promote due runs -&gt; dispatch queues by priority/tenant
@@ -186,11 +225,29 @@ Control: quotas, fairness (weighted dispatch), pause/kill switches per tenant/ha
 <p><strong>Exactly-at-time execution for auctions?</strong> Precision ±1 s is not a guarantee; offer best-effort with pre-warming and advise idempotent, time-checked handlers (handler verifies current time/state).</p>
 <p><strong>Tenant deletes job mid-run?</strong> Definition deleted/paused stops future runs; in-flight run completes or is cancelled cooperatively via heartbeat flag.</p>
 <p><strong>Audit/compliance history?</strong> Immutable run records archived to object storage; who created/modified job from API audit log.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="the-midnight-herd-multiplied">The midnight herd, multiplied</h3>
+<p>Baseline executions are \(100\) million/day, averaging about \(1{,}160\)/s, with \(50{,}000\)/s due in the midnight minute and, at ten seconds per job, roughly \(500{,}000\) concurrent executions at peak. Definitions occupy about \(500\) GB and hot history about \(1.5\) TB for thirty days. Triple executions and the average becomes \(3{,}480\)/s, the herd \(150{,}000\)/s, concurrency about \(1.5\) million, and history generation \(150\) GB/day. Scheduler nodes promoting due runs from time buckets can be partitioned; worker capacity and downstream dependencies cannot be wished into existence. A tenant whose jobs all call the same payment API will discover that fair dispatch into a saturated dependency is just organised failure, hence handler circuit breakers and per-tenant concurrency caps.</p>
+<p>At \(10\times\), executions reach \(1\) billion/day and the synchronised burst \(500{,}000\)/s:</p>
+<div class="math-display">\[500{,}000\ \mathrm{dispatches/s}\times10\ \mathrm{s}
+=5{,}000{,}000\ \mathrm{concurrent\ executions}\]</div>
+<p>History alone would be \(500\) GB/day, or \(15\) TB for thirty hot days before indexes and replication. What breaks first is claim throughput and queue fairness: every run needs an atomic claim, lease and completion record, so the run store sees several writes per execution even when handlers are trivial. Jitter is the cheapest capacity ever invented — spreading <code>0 0 * * *</code> jobs over even \(\pm5\) minutes cuts the burst by roughly an order of magnitude — but precision-sensitive tenants will resist unless the product distinguishes due time from start-time guarantee. Autoscaling workers after the herd arrives is too late; known peaks need pre-scaling based on the schedule itself, which is one advantage a scheduler has over ordinary request traffic.</p>
+<h3 id="drill-a-scheduler-partition-leader-flaps-during-daylight-saving-change">Drill: a scheduler partition leader flaps during daylight-saving change</h3>
+<p>On spring-forward night, make one partition leader repeatedly lose and regain its lease while \(2{:}30\) a.m. jobs are being resolved. Detection: duplicate dispatch attempts per run rising, claim conflicts above baseline, dispatch latency p95 beyond five seconds, and jobs scheduled inside the skipped hour lacking an explicit policy outcome. The scheduler on-call fences the flapping partition to a single leader, pauses promotion for that slice for under a minute, and lets atomic run claiming prevent concurrent duplicate execution. Affected recurring jobs follow their stored policy — shift forward by default — rather than being converted through UTC guesses. Tenants see delayed, not duplicated, runs; idempotency keys equal to run ids protect handlers whose first attempt actually started. Recovery requires claim-conflict rate normal for fifteen minutes and an audit listing every skipped-hour job with its chosen outcome.</p>
+<h3 id="migrating-from-database-polling-to-a-timing-wheel">Migrating from database polling to a timing wheel</h3>
+<p>Platform engineering owns the scheduler tier; tenant-facing API owners own schedule semantics; SRE owns peak pre-scaling; support owns missed-run communication. Shadow mode first: the timing wheel predicts due runs while polling still dispatches, and differences are logged by tenant and schedule type. Then one time-bucket partition cuts over during a quiet hour, followed by a rehearsed midnight with jitter defaults enabled for new recurring jobs. Success metrics are dispatch p95 under five seconds, zero lost definitions, duplicate concurrent executions at zero, and oldest pending run age inside its priority-class bound. Abort if shadow divergence exceeds \(0.01\%\) of runs, if daylight-saving cases disagree with stored policy, or if worker claim latency rises enough to eat the precision budget. Polling remains deployable for one release cycle; deleting the old path is a separate decision after a month-end peak.</p>
+<h3 id="tenants-need-a-cost-view-of-retries">Tenants need a cost view of retries</h3>
+<p>Retry policy is often set once and forgotten, yet a handler failing against a down dependency can multiply executions precisely when the fleet is busiest. Give tenants a per-handler view of attempts, dead-letter rate, worker-seconds consumed and the share caused by infrastructure loss rather than handler errors. Charge or quota against worker-seconds, not merely scheduled jobs, so a ten-minute timeout loop is visibly expensive. Automatic retry-budget exhaustion should page the tenant's owner with sample errors, not silently convert their schedule into a dead-letter archive.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html">AWS documentation, EventBridge Scheduler</a></li>
+<li><a href="https://docs.temporal.io/">Temporal documentation</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/execution contract (20), capacity incl. midnight herd (15), due discovery + DST (20), leasing/retries/idempotency (25), fairness/quotas (10), failure/missed runs (10).</p>
 <p>Closing: "Job definitions are durable and sharded; due runs are promoted from time buckets into a timing wheel and dispatched through priority queues with per-tenant fairness. Workers claim runs atomically under lease with heartbeat, so crashes retry and duplicates cannot run concurrently — while handlers stay idempotent because at-least-once is the honest contract. Cron keeps its timezone so DST behaves, missed runs follow an explicit policy, and jitter plus admission control defuse the midnight herd. Precision is ±1 second, stated plainly, not promised as real-time."</p></article><nav class='pager'><a href='0015-design-nearby-places-location-search-maps.html'>&larr; Design Nearby Places / Location Search (Maps)</a><a class='next' href='0017-design-a-distributed-message-queue-kafka-like.html'>Design a Distributed Message Queue (Kafka-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#the-midnight-herd-multiplied'>The midnight herd, multiplied</a><a class='toc-3' href='#drill-a-scheduler-partition-leader-flaps-during-daylight-saving-change'>Drill: a scheduler partition leader flaps during daylight-saving change</a><a class='toc-3' href='#migrating-from-database-polling-to-a-timing-wheel'>Migrating from database polling to a timing wheel</a><a class='toc-3' href='#tenants-need-a-cost-view-of-retries'>Tenants need a cost view of retries</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

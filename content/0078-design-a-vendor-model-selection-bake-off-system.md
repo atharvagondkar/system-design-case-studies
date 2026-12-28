@@ -98,6 +98,29 @@ Evaluate in the target estate: AWS Bedrock models, GCP Agent Platform (formerly 
 
 **How often re-run?** Quarterly challenger checks on refreshed samples; full bake-off at renewal or after major model releases.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: volume flips winners, raters cap rigour
+
+Two different things can scale. First, production volume: the load test is 900 req/s peak per candidate, so $3\times$ growth means proving 2,700 req/s and $10\times$ means 9,000 req/s sustained, where rate-limit behaviour and provisioned-throughput pricing — not per-token list price — decide cost per completed task. The case already states the winner flips if volume grows $3\times$ or quality weight drops below 25%; at $10\times$ volume the 3-year TCO spread, $4.8M between best and worst finalist today, widens roughly in proportion to the usage component, dwarfing the $85k bake-off cost and justifying a re-run rather than a renewal signature.
+
+$$\text{SE}_{\Delta} \approx \sqrt{\frac{2\,p(1-p)}{n}} = \sqrt{\frac{2(0.8)(0.2)}{3200}} \approx 1.0\%$$
+
+Second, evaluation rigour: with 3,200 tasks, a quality gap under about 2 percentage points between finalists is within noise at 95% confidence, which is why the held-out 20% slice and blinded human scoring exist. Scaling the eval set $3\times$ to 9,600 tasks halves that uncertainty band only by $\sqrt{3}$, while human scoring grows linearly: 800 outputs $\times$ 3 raters is 2,400 judgements today, 7,200 at $3\times$ and 24,000 at $10\times$, at which point rater calibration and kappa maintenance — not vendor usage fees — dominate cost and schedule. Candidates scale worst of all: 15 vendors instead of 5 triples adapter work, load-test windows and terms review, for diminishing decision value after the constraint screen. What breaks first is therefore the human layer and the calendar: a 6-week decision with 24,000 blinded judgements needs a standing rater pool, and any vendor whose rate limits cannot sustain the load test must be eliminated on reliability evidence rather than given a gentler test.
+
+### Failure drill: a vendor silently updates its model mid-bake-off
+
+Scenario: in week 4, one candidate's scores on deterministic checks jump 4 points overnight with no version announcement; output formatting also shifts, threatening blind scoring. Detection: daily canary tasks with known expected outputs run against every candidate, score-drift alarms per candidate, and response-metadata fingerprinting (model identifier, tokeniser behaviour on probe strings, latency profile). Threshold: canary deviation beyond the pre-registered noise band freezes that candidate's results. Response: the bake-off lead invokes the model-change clause being negotiated, demands version pinning or a changelog, and re-runs the candidate on the held-out 20% slice plus a refreshed production sample; if the vendor cannot pin versions, that fact is scored under terms/exit risk and the decision pack states the evaluated artefact no longer exists. Rollback path: revert to the prior frozen results only if the old version is restored and re-verified; otherwise the candidate restarts evaluation or is eliminated, with the runner-up kept warm. Pass criteria: drift detected within one day, no decision taken on mixed-version data, and the final contract contains model-change notification, re-eval rights and price caps as a direct consequence.
+
+### Rollout and operating plan
+
+Weeks 1–2 (procurement + legal + security): constraint screen on residency, retention/training terms and certifications; decision weights (quality 40%, TCO 25%, latency/reliability 15%, terms/exit 20%) signed before results exist; eval set of 3,200 tasks plus 400 adversarial cases frozen and hashed. Weeks 3–5 (ML platform + product): identical prompts through vendor adapters, deterministic checks, calibrated judges, blinded human scoring on 800 outputs with kappa reported, sustained load tests at 900 req/s, TCO modelled at p50/p90 volumes including integration, egress and exit. Week 6 (decision owner + finance): weighted scorecard with sensitivity analysis showing when the winner flips, reference calls with two customers per finalist, negotiation using measured gaps. Post-selection (platform + procurement): 90-day production scorecard comparing promised versus actual quality, cost and latency; quarterly challenger evals on refreshed samples. Abort triggers: eval-set leakage, kappa below the agreed floor, or a finalist failing security review late — each pauses the decision rather than forcing a choice on compromised evidence, because a defensible delay beats an indefensible $4.8M commitment.
+
+### Sources
+
+- [Liang et al., Holistic Evaluation of Language Models (HELM), arXiv:2211.09110](https://arxiv.org/abs/2211.09110)
+- [NIST, AI Risk Management Framework (AI RMF)](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

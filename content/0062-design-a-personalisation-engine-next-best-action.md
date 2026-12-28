@@ -130,6 +130,29 @@ Service check: Amazon Pinpoint support ended on 30 October 2026, with messaging 
 
 **New action has no uplift data.** Enters via randomised exploration allocation with capped volume, graduates to arbitration when uplift estimate is credible.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the contact ledger and the nightly window
+
+At $3\times$ — 90M customers, 15M decisions/day, peak 1,500 real-time triggers/s — naive scoring of 200 actions would need 300k model scores/s, which is why eligibility precomputation narrows to roughly 20 actions and the real-time layer scores about 30k/s. Profile storage grows from 90 GB to 270 GB, the 5% holdout to 4.5M customers, and a 0.3-point retention lift would mean 270k retained customers, about $32.4M/year at the hypothetical $120 margin. At $10\times$:
+
+$$D_{10\times}=5{,}000\ \mathrm{triggers/s}\times20\ \mathrm{eligible}=100\mathrm{k\ scores/s},\quad \text{profile store}=300\mathrm{M}\times3\mathrm{KB}=900\mathrm{GB}$$
+
+Compute is not the first break. The global contact ledger is: every decision checks and writes per-customer contact state inside a 200 ms budget, so hot customers, batch campaigns landing simultaneously, and cross-channel races (push and email deciding in the same second) all contend on the same strongly consistent record. Partitioning by customer helps until a campaign touches everyone at once, which is precisely the marketing behaviour this system exists to discipline; batch generation must be throttled and jittered by design. Second break is the nightly window: eligibility, consent reconciliation and uplift scoring for 300M customers against 200 actions is 60B customer-action pairs before pruning, so incremental computation (only customers whose state changed, only actions whose rules changed) stops being an optimisation and becomes the design. Third, measurement: a 15M-customer holdout detects tiny effects, but action inventory does not scale with customers — 200 actions still need randomised exploration each, and per-action uplift estimates for niche regulated actions stay data-starved while the programme-level number looks precise. Value claims must therefore be reported with per-action confidence, not just holdout totals.
+
+### Failure drill: consent revocation races a campaign send
+
+Scenario: a customer revokes marketing consent in the preference centre while a batch campaign file generated overnight is already with the email vendor and a push trigger fires from an app open. Detection: consent-propagation lag metric from preference write to decide-API visibility, sampled send-log reconciliation against consent state at send time, and complaint-rate monitoring per action. The drill injects revocations at controlled times relative to batch generation and measures exactly how many messages escape. Containment rules are pre-decided: consent service failure fails closed for marketing (service alerts still allowed), the decide API rechecks consent and caps in real time rather than trusting nightly eligibility, and batch files carry an expiry plus a suppression delta applied by the vendor immediately before send — a file without a fresh suppression check does not send. Kill switch per action must halt all channels within minutes, and the drill times it. Rollback in this system means reverting an action's eligibility/uplift version and purging its queued sends, not redeploying the platform; decision logs with candidate scores and reason codes identify every customer who received the action under the bad version for remediation and regulator-ready explanation. Pass criteria: zero marketing sends to revoked-consent canary customers after the propagation budget (set it at 5 minutes and defend it), kill-switch propagation under 10 minutes across email, push and in-app, fatigue cap never exceeded in reconciliation, and holdout integrity verified — no holdout customer received the campaign through a side channel.
+
+### Rollout and operating plan
+
+Phase 1 (decision logging and shadow arbitration, no sends changed): Data Science owns uplift methodology on randomised data, CRM/Channel teams keep sending as today; gate is shadow decisions showing how much current volume arbitration would have suppressed as do-nothing. Phase 2 (one channel, marketing offers only, permanent 5% holdout live): Lifecycle Marketing owns action registry entries, Legal/Compliance own regulated-class definitions; abort if fatigue complaints rise or holdout shows negative incrementality. Phase 3 (cross-channel arbitration with global caps): Product owns preference centre and consent propagation SLO, Channel owners accept arbitration outcomes including suppression; gate is cap compliance in reconciliation at 100%, not sampled. Phase 4 (regulated and service actions, agent-desktop next-best-action): Risk/Collections own eligibility and explainability for their classes, with human override logged. Monthly programme review reports incremental retention/revenue from holdout, saved spend from do-nothing decisions, per-action uplift confidence and fairness monitoring; a channel team bypassing arbitration is reported as an incident, not a growth hack.
+
+### Sources
+
+- [Gutierrez and Gérardy, Causal Inference and Uplift Modelling: A Review of the Literature](https://arxiv.org/abs/1605.03495)
+- [UK Information Commissioner's Office, UK GDPR guidance and resources](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/)
+
 ## Rubric
 
 Uplift/incrementality design 25; arbitration/fatigue/consent 25; real-time decision architecture 20; capacity maths 15; governance/explainability 15.

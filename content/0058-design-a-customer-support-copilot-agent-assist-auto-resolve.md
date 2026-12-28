@@ -124,6 +124,29 @@ Service check: the knowledge-search row avoids Amazon Kendra for new builds beca
 
 **Knowledge base contradicts itself.** Source-rank and freshness in retrieval, conflict flagging to owners, copilot cites the authoritative SOP; content governance is part of the system.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: agent hours and QA sampling break before inference
+
+At $3\times$ volume — 600k tickets/day — auto-resolve at the same mix handles about 156k tickets/day and humans still take 444k. Assisted handle time is $444\mathrm{k}\times 8$ minutes $\approx$ 59.1k agent-hours/day; a 30% AHT cut saves roughly 17.7k hours/day, about $212k/day at the hypothetical $12/hour loaded. Copilot traffic becomes 2.7M suggestion/summary calls/day and auto-resolve 780k calls/day. At $10\times$ (2M tickets/day) the same ratios give 520k auto-resolved, 1.48M human tickets and 197k agent-hours/day before any AHT saving:
+
+$$H_{10\times}=1.48\mathrm{M}\times\frac{8}{60}\approx197\mathrm{k\ agent\!-\!hours/day},\quad \text{30\% saving}\approx \$710\mathrm{k/day}$$
+
+Inference scales horizontally; people do not. The 3,000-agent baseline implies roughly 49 assisted tickets per agent per day already, so $3\times$ demand with flat headcount silently converts into queue wait, overtime and attrition unless auto-resolve share rises or intent mix shifts — and raising auto-resolve share by loosening confidence thresholds is precisely how wrong refunds happen. Second break is quality assurance: 2% sampling plus low-confidence review is about 9k reviews/day at $3\times$ and 30k/day at $10\times$, a QA organisation larger than many support teams. Sampling must become risk-stratified (all money actions above a value, all regulated intents, random tail for unbiased CSAT/reopen estimates) rather than uniform. Third, the 400k-chunk knowledge base does not grow with tickets, but its error blast radius does: one stale refund SOP retrieved into 2.7M daily suggestions manufactures consistent, cited, wrong answers at a rate no agent workforce can out-edit. Knowledge freshness SLAs therefore tighten with scale, and suggestion latency under 2 s gets harder as retrieval and LLM pools contend during sale-day surges that correlate exactly with ticket spikes.
+
+### Failure drill: stale SOP auto-refunds a discontinued plan
+
+Scenario: a pricing change retires a plan, but the old SOP still authorises full refunds; the bot, correctly citing the retrieved passage, refunds customers who should receive pro-rated amounts, and agents accept the same cited draft. Detection: refund-action rate for that intent up more than 50% week over week, average refund value drifting from finance's expected distribution, QA sample flagging citation-to-policy-version mismatch, and reopen/complaint tags mentioning the plan name. Thresholds are per intent, because blended metrics hide a single broken intent inside 200k daily tickets. Containment: Support Operations kills that intent from the auto-resolve allowlist within the hour (bot hands off with summary), Knowledge Management marks the SOP superseded so retrieval stops serving it, and the copilot switches to a banner warning agents on affected tickets. Rollback here is content rollback — restore the prior knowledge version and prompt/policy bundle together, since they were released together — followed by a lookback query over the action audit log to list every affected refund for finance-approved remediation; customers are not clawed back silently. Pass criteria: time from first anomalous refund to allowlist kill under 4 hours in the drill, 100% of affected actions enumerated from audit records, zero further auto-refunds on the intent after the kill, and a regression eval case added so the retired-plan scenario is tested on every knowledge release.
+
+### Rollout and operating plan
+
+Phase 1 (copilot only, two queues, 300 agents): Agent Experience owns desktop integration and latency, Knowledge team owns citation quality; gate is suggestion acceptance above 50% with edit distance falling, because a copilot agents ignore cannot later be trusted to auto-resolve. Phase 2 (auto-resolve three highest-volume routine intents, confidence-gated): Support Operations owns allowlist and thresholds, Finance owns refund caps; abort an intent if 7-day reopen rate exceeds the human baseline or CSAT trails by more than 3 points. Phase 3 (expand intents and languages, incident-mode macros): Quality team owns stratified QA and the content-gap backlog mined from rejections. Phase 4 (voice transcripts, proactive status answers during outages): only with sentiment-based handoff proven, since high-emotion contacts are where automation does reputational damage. Weekly operating review tracks AHT, acceptance, reopen, CSAT by mode and intent, and knowledge-staleness age; the explicit anti-goal, stated in the review charter, is containment without resolution.
+
+### Sources
+
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+- [W3C Web Accessibility Initiative, WCAG standards and guidelines](https://www.w3.org/WAI/standards-guidelines/wcag/)
+
 ## Rubric
 
 Two-mode architecture 25; AHT/deflection economics 20; grounding/citations/knowledge quality 20; handoff and action safety 20; quality measurement 15.

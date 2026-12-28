@@ -4,6 +4,9 @@
 <title>Design Token Economics &amp; LLM Cost Optimisation Platform · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-token-economics-llm-cost-optimisation-platform">Design Token Economics &amp; LLM Cost Optimisation Platform</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Token Economics &amp; LLM Cost Optimisation Platform</span></nav><div class='page-meta'>AI System Design · 1,790 words · ~9 min read</div><article><h1 id="design-token-economics-llm-cost-optimisation-platform">Design Token Economics &amp; LLM Cost Optimisation Platform</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>LLM spend is growing 20% month-on-month across teams with no attribution. Build a token-economics platform: metering, budgets, routing and prompt optimisation, chargeback, and anomaly detection so cost per successful task falls without quality loss.</p>
@@ -135,11 +138,31 @@
 <tr><td>Async share</td><td>22% of requests are batchable</td><td>Batch APIs price ~50% below realtime</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Gateway metering: team/use-case tags, tokens, provider cost
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Gateway metering: team/use-case tags, tokens, provider cost</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">daily reconciliation vs provider invoices (price vs usage)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Budget service: soft alerts + hard caps per team/model class</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Advisors: route-down, trim context, cap output, cache (saving est.)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Anomaly detector: spend velocity per key</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">leaked-key/retry alarms</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Gateway metering: team/use-case tags, tokens, provider cost
   -&gt; daily reconciliation vs provider invoices (price vs usage)
 Budget service: soft alerts + hard caps per team/model class
 Advisors: route-down, trim context, cap output, cache (saving est.)
-Anomaly detector: spend velocity per key -&gt; leaked-key/retry alarms</code></pre>
+Anomaly detector: spend velocity per key -&gt; leaked-key/retry alarms</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design Token Economics &amp; LLM Cost Optimisation Platform” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -154,7 +177,7 @@ Anomaly detector: spend velocity per key -&gt; leaked-key/retry alarms</code></p
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Weekly finance pack: spend vs forecast, savings realised vs projected per optimisation, quality floor status. Optimisation experiments run as controlled rollouts (10% traffic) measuring task success and cost jointly; savings claimed only from measured deltas. Metering accuracy gate: gateway totals within 1% of provider invoices monthly.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Platform run cost ~$28k/month (infra + 1.5 engineers amortised). Identified savings: routing $88k/day potential, context trimming $41k/day, batching $23k/day, cache $34k/day — capturing even one-third pays back 60x. The report separates price effects (provider cuts) from engineering effects so teams get credit correctly.</p>
+<p>Platform run cost ~\(28k/month (infra + 1.5 engineers amortised). Identified savings: routing\)88k/day potential, context trimming \(41k/day, batching\)23k/day, cache $34k/day — capturing even one-third pays back 60x. The report separates price effects (provider cuts) from engineering effects so teams get credit correctly.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Meter first, optimise second, charge back third. Phase 1 (60 days): tagging coverage from 69% to above 98%, invoice reconciliation within 1%, showback dashboards per team. Phase 2: routing, context trimming, batching and cache optimisations rolled out as controlled experiments against quality floors. Phase 3: chargeback with budget caps and incident overrides. Report savings split into price effects versus engineering effects, and cost per successful task per use case — never token spend alone.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -178,6 +201,20 @@ Anomaly detector: spend velocity per key -&gt; leaked-key/retry alarms</code></p
 <p><strong>How do you price internal shared models?</strong> Fully loaded GPU cost per token at target utilisation, published monthly; teams compare honestly vs APIs.</p>
 <p><strong>Quality floor vs savings conflict — who decides?</strong> Product owner signs the trade-off with eval evidence; platform never silently degrades.</p>
 <p><strong>Forecasting next quarter?</strong> Usage growth by use case x committed price changes, with scenario bands; error tracked and explained monthly.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-when-410k-a-day-becomes-4-1m-a-day">Sensitivity: when $410k a day becomes $4.1M a day</h3>
+<p>The blended price implied by the exhibit is the anchor: $410k over 85B tokens is about $4.82 per million tokens, before separating input, output, cached and batch rates. Holding mix and prices fixed, \(3\times\) scale means 255B tokens/day and roughly \(1.23M/day;\)10\times$ means 850B tokens/day and $4.1M/day. Metering events rise from 40M/day to 120M and 400M/day respectively — 463 events/s on average at \(10\times\), before diurnal peaks — which is routine streaming volume, so raw ingestion is not the first casualty.</p>
+<div class="math-display">\[C_{\text{success}}=\frac{\sum_m T_m p_m + C_{\text{embed}}+C_{\text{eval}}+C_{\text{review}}}{N_{\text{successful tasks}}}\]</div>
+<p>What breaks first is the savings pool's composition. The identified levers total \(186k/day (routing\)88k, context trimming \(41k, cache\)34k, batching $23k), about 45% of spend. Naively scaling gives $558k/day at \(3\times\) and \(1.86M/day at\)10\times$, but each lever saturates differently: batching is capped by the 22% async share, cache savings by repeated-prefix overlap, and routing by the fraction of tasks a smaller model passes quality floors on. If growth comes from new agentic workloads with long contexts, oversized-context waste (18% of input tokens today) can grow faster than volume, while retry duplication at 4% compounds multiplicatively through agent loops. The second break is governance cardinality: untagged spend at today's 31% is $127k/day; even hitting the 2% target at \(10\times\) leaves $82k/day unattributed, more than half of today's untagged absolute amount. Third, provider quotas and committed-use tiers, not the budget service, become binding: local budget counters tolerate eventual reconciliation, but a $10\times$ tenant hits per-model rate limits and must pre-negotiate capacity, changing the blended $p_m$ itself. Platform cost, by contrast, scales sublinearly: $28k/month against $12.3M/month of spend today is 0.23%, and even tripling platform cost at $10\times$ keeps it near 0.07% of the $123M monthly bill — the argument for the platform strengthens, provided savings are measured per successful task rather than extrapolated.</p>
+<h3 id="failure-drill-a-price-table-error-exhausts-budgets">Failure drill: a price-table error exhausts budgets</h3>
+<p>Scenario: a new model's price is entered per thousand tokens instead of per million in the versioned price table, inflating metered cost \(1000\times\) for that model; hard caps trip within minutes and block a production incident response. Detection: cap-rejection rate spikes above 1% of requests for one model class, spend velocity per key exceeds its streaming baseline by \(10\times\), and the daily invoice reconciliation diverges beyond the 1% gate — but the drill requires the first two signals to fire within five minutes, not at reconciliation. Response: the on-call platform engineer freezes hard-cap enforcement to soft-alert mode (incident override, audited), rolls the price table back to the prior version, and replays metering events to restate team balances; chargeback entries for the window are reversed as a compensating ledger entry, never edited in place. Degradation path: routing and cache advisors keep running, since they do not depend on the corrupted price row, but savings claims for the window are voided. Pass criteria: detection under five minutes, enforcement restored within one hour, restated totals within 1% of provider invoices, and a pre-production price-table validation (unit checks plus a canary key with synthetic traffic) added before hard caps re-enable.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Weeks 1–8 (platform lead + FinOps analyst): tagging enforcement in the gateway, showback dashboards, reconciliation gate at 1%; abort chargeback planning if tagging coverage is below 95% by week 6. Weeks 9–16 (optimisation engineer + use-case product owners): routing, trimming, batching and cache experiments at 10% traffic each, promoted only when task success stays inside the quality floor and measured saving exceeds half the advisor estimate. Quarter 2 (finance partner + platform lead): chargeback with soft-then-hard caps, incident override rehearsed monthly. Success gates: cost per successful task down 30% over two quarters, forecast error under 10% monthly, untagged spend under 2%. Abort/rollback triggers: any optimisation cohort breaching its quality floor for two consecutive days reverts automatically; cap rejections affecting incident traffic suspend hard caps pending review. The weekly finance pack remains the operating rhythm, with price effects and engineering effects reported separately so a provider price cut is never booked as platform savings.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://platform.openai.com/docs/guides/batch">OpenAI, Batch API guide (asynchronous processing at reduced cost)</a></li>
+<li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">Anthropic, Prompt caching documentation</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -190,7 +227,7 @@ Anomaly detector: spend velocity per key -&gt; leaked-key/retry alarms</code></p
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Token economics works when success, not tokens, is the denominator and every optimisation passes a quality gate. Metering trust first, then routing/caching/context savings, with anomaly detection catching the expensive surprises early.</p></article><nav class='pager'><a href='0071-design-ai-guardrails-red-team-platform.html'>&larr; Design AI Guardrails &amp; Red-Team Platform</a><a class='next' href='0073-design-latency-semantic-caching-for-llm-applications.html'>Design Latency &amp; Semantic Caching for LLM Applications &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-when-410k-a-day-becomes-4-1m-a-day'>Sensitivity: when $410k a day becomes $4.1M a day</a><a class='toc-3' href='#failure-drill-a-price-table-error-exhausts-budgets'>Failure drill: a price-table error exhausts budgets</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

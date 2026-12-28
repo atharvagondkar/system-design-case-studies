@@ -4,6 +4,9 @@
 <title>Design an Agent Harness: Memory, Context and Tool Runtime · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-agent-harness-memory-context-and-tool-runtime">Design an Agent Harness: Memory, Context and Tool Runtime</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design an Agent Harness: Memory, Context and Tool Runtime</span></nav><div class='page-meta'>AI System Design · 1,800 words · ~9 min read</div><article><h1 id="design-an-agent-harness-memory-context-and-tool-runtime">Design an Agent Harness: Memory, Context and Tool Runtime</h1>
 <blockquote>Hypothetical teaching numbers for case 50; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design the harness around an LLM that turns it into a reliable agent: context assembly, short/long-term memory, tool execution sandbox, planning loop, error recovery, evaluation hooks. Objective: tasks complete within token/time budgets, behaviour reproducible from traces, memory improves results without leaking across users. Constraints: context window finite and expensive; tools fail and return junk; long tasks run for hours; the same harness serves interactive chat and background jobs.</p>
@@ -149,11 +152,37 @@ memories(memory_id, user_id, scope, text, embedding_ref, source_task, created_at
 checkpoints(task_id, seq, state_ref, created_at)</code></pre>
 <p>Context hash per step plus stored assembled context makes any step replayable against a different model for evals.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Harness loop: plan -&gt; act (model + tools) -&gt; observe -&gt; reflect
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Harness loop: plan</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">act (model + tools)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">observe</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">reflect</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">budgets enforced outside model (tokens, steps, clock, tool calls)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Context assembly (budgeted): goal/plan + retrieved memories</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">recent steps verbatim + compaction summary + relevant schemas</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Tools run sandboxed; results truncated with artefact references</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Harness loop: plan -&gt; act (model + tools) -&gt; observe -&gt; reflect
   budgets enforced outside model (tokens, steps, clock, tool calls)
 Context assembly (budgeted): goal/plan + retrieved memories
   + recent steps verbatim + compaction summary + relevant schemas
-Tools run sandboxed; results truncated with artefact references</code></pre>
+Tools run sandboxed; results truncated with artefact references</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Loop: plan (decompose goal into steps, revisable), act (model call with assembled context, tool calls), observe (validate tool output, update state), reflect on failure (retry with changed approach, escalate, or ask human). Harness enforces budgets — tokens, steps, wall clock, tool calls — outside the model, so a confused agent cannot spend unboundedly. Structured tool calling with schema validation and repair; tool results truncated/summarised with references to full output in artefact store.</p>
 <p>Context assembly is a budgeted packing problem: system instructions, task goal and plan, relevant memories (retrieved by embedding plus recency/importance), recent steps verbatim, older steps as compaction summary, tool schemas for currently relevant tools only. Compaction triggers at token threshold and is itself evaluated: summaries must preserve decisions, identifiers, and open questions, tested by replay tasks. Memory write path is selective: extract candidate facts, deduplicate against existing memories, store with source and confidence; memory read path shows provenance in trace. Users can view/delete memories; team memory respects ACLs; no cross-user leakage by construction (memory queries always scoped).</p>
@@ -187,12 +216,26 @@ Tools run sandboxed; results truncated with artefact references</code></pre>
 <p><strong>User says agent remembered something wrong.</strong> Show memory provenance, delete/correct it, check extraction confidence threshold; corrected memory supersedes with audit trail.</p>
 <p><strong>Agent loops calling same failing tool.</strong> Progress detector: repeated identical call or no state change triggers strategy change, then human escalation; step budget is the backstop.</p>
 <p><strong>Cost per task doubled after model upgrade.</strong> Trace diff: context size, steps, retries, routing. Usually context packing or extra steps, not token price; fix assembly before renegotiating model choice.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-tokens-first-sandboxes-second-memory-quality-third">Sensitivity: tokens first, sandboxes second, memory quality third</h3>
+<p>At \(3\times\) the harness runs 600k tasks/day and 9M steps/day; at the stated 12k input / 800 output tokens per step that is roughly 115B tokens/day. At \(10\times\) it is 2M tasks, 30M steps and about 384B tokens/day, with input context still ~94% of the total. Cost therefore scales with context-packing quality, not task count alone:</p>
+<div class="math-display">\[\text{tokens/day} = \text{tasks} \times \text{steps/task} \times (\text{input} + \text{output}) = 2\text{M} \times 15 \times 12.8\text{k} \approx 384\text{B}.\]</div>
+<p>A 10% reduction in assembled context is worth more than most model-price negotiations, and it compounds: if median steps drift from 15 to 20 as harder tasks arrive, the \(10\times\) token bill rises another third without any traffic change. Sandbox capacity is the next wall: 20% of steps running code for 10 s means ~210 concurrent sandboxes on average and ~1,500 at peak for \(3\times\), and ~700 average / ~5,000 peak at \(10\times\) — a fleet scheduling and image-warmth problem, where cold starts eat step latency. Trace storage grows from 90 GB/day to 270 GB/day and then 900 GB/day, forcing sampling of full assembled contexts while keeping hashes and step metadata complete. Memory is subtler: scaling users from 1M to 10M at 200 memories each takes the store from 200 GB to about 2 TB plus embeddings, which is affordable, but retrieval precision falls as near-duplicate and stale facts accumulate; the failure mode is the agent confidently using a superseded preference. What breaks first in practice is unit economics at \(3\times\) (context cost), sandbox peak capacity next, and memory retrieval quality at \(10\times\) unless deduplication, confidence decay and supersession keep pace with writes.</p>
+<h3 id="failure-drill-compaction-silently-drops-the-constraint-that-mattered">Failure drill: compaction silently drops the constraint that mattered</h3>
+<p>Monthly, run a golden set of long tasks (60–80 steps) in which an early user constraint — a budget ceiling, a do-not-touch directory, a deadline — must survive at least two compactions and change the final answer. Inject a candidate compaction prompt that summarises aggressively, then measure constraint recall in the compacted state, task completion, and whether any tool call violates the dropped constraint. Detection in production mirrors the drill: compaction summaries are checked for preserved identifiers and open questions, replay diffs flag completion-rate changes after compaction config releases, and step traces expose context hash changes. Thresholds: constraint recall below 98% on the golden set blocks release; a completion-rate drop above 2 percentage points on replay, or any safety-constraint violation, triggers rollback. Rollback is a config pointer flip to the previous compaction version, with in-flight tasks finishing on the version they started; degradation mode raises the compaction threshold so more history stays verbatim at higher token cost. Pass criteria: rollback completes in under 15 minutes, replay identifies the regressed tasks by id, and no task in the drill executes a forbidden write.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (harness team): interactive chat tasks only, read tools, strict token/step budgets, full traces. Phase 1 (sandbox owner plus security reviewer): code execution with egress denied, write tools behind approval classes, checkpoint/resume proven by worker-kill tests. Phase 2 (memory owner): long-term memory opt-in per user, visible and deletable, retrieval provenance in every trace. Phase 3 (platform owner): background jobs and team memory with ACLs, model routing by step type. Owners by role: harness on-call, sandbox/security owner, memory/data owner, eval owner for golden-task replay. Success gates per phase: cost per completed task within 10% of forecast, p95 task completion rate at or above the thin-loop baseline on golden tasks, zero cross-user memory retrievals in audit sampling, and budget overruns terminating tasks cleanly 100% of the time. Abort criteria: any sandbox egress escape, memory leakage across users, or cost per task doubling without a corresponding completion gain — each freezes the relevant phase while earlier phases keep running.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2210.03629">Yao et al., ReAct: Synergising Reasoning and Acting in Language Models</a></li>
+<li><a href="https://arxiv.org/abs/2304.03442">Park et al., Generative Agents: Interactive Simulacra of Human Behaviour</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Context economics and compaction 25; memory design/governance 20; tool runtime safety 20; loop budgets/recovery 20; trace/replay eval 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"The harness owns everything the model should not: budgeted context packing with compaction so task cost does not grow quadratically, selective memory with provenance and user deletion, sandboxed tools with side-effect classes and approvals, and hard token/step/time budgets enforced outside the model. Every step checkpoints state and stores its assembled context hash, so tasks resume after failures and replay against new models for regression evals. At a hypothetical 3M steps a day, input context is 94% of tokens — assembly quality is the cost and quality lever."</p></article><nav class='pager'><a href='0049-design-agent-to-agent-a2a-interoperability-between-organisations.html'>&larr; Design Agent-to-Agent (A2A) Interoperability Between Organisations</a><a class='next' href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>Design an LLM Evals Platform (Offline, Online, Release Gates) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-tokens-first-sandboxes-second-memory-quality-third'>Sensitivity: tokens first, sandboxes second, memory quality third</a><a class='toc-3' href='#failure-drill-compaction-silently-drops-the-constraint-that-mattered'>Failure drill: compaction silently drops the constraint that mattered</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

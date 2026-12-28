@@ -112,6 +112,33 @@ PoP failure: anycast withdraws routes, DNS health checks steer away, neighbourin
 
 **Cost optimisation?** Hit ratio is money: origin egress and request fees dominate. Tiered caching (shield), longer TTLs with purge, and compression (brotli) usually beat negotiating unit price.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: hit ratio is a multiplier on every other number
+
+The reference CDN peaks at $10$ Tbps and $2$ million requests/s. With a $95\%$ byte hit ratio, origin egress is about $0.5$ Tbps. Triple demand and edge egress becomes $30$ Tbps with $6$ million requests/s; origin traffic rises to roughly $1.5$ Tbps if hit ratio holds. At $10\times$, the edge must serve $100$ Tbps and $20$ million requests/s, while the origin still supplies about $5$ Tbps. Those origin figures are optimistic because hit ratio often falls when growth comes from new regions, new content, or a viral long tail. If byte hit ratio drops from $95\%$ to $90\%$, origin share doubles at the same demand:
+
+$$
+B_{\text{origin}} = B_{\text{edge}}(1-h), \qquad 100\ \text{Tbps} \times 0.10 = 10\ \text{Tbps}
+$$
+
+Storage has a subtler curve. A logical catalogue of $100$ PB does not mean every PoP stores $100$ PB; each large PoP needs its regional hot set, estimated at $10$–$100$ TB of NVMe. Tripling users in existing regions mostly raises bandwidth and request rate, while entering new geographies adds PoPs whose caches start cold. Tenfold growth driven by video bitrate raises bytes without proportionally raising requests, stressing NICs and peering; growth driven by small API objects does the opposite, stressing request handling, TLS, and metadata lookups. What breaks first is therefore scenario-dependent: peering capacity for video, per-server request rate for small objects, and origin egress whenever admission policy lets one-hit wonders evict reusable content. Purge fan-out also grows with PoP count, so the five-second invalidation target needs acknowledgement tracking rather than hopeful broadcast.
+
+### Drill: a PoP withdrawal creates a cold-cache stampede
+
+Withdraw routes from a major PoP during peak and send its traffic to two neighbours whose caches lack the region's hot objects. Alarms trigger when neighbour hit ratio falls more than five percentage points in five minutes, origin egress exceeds $150\%$ of forecast, shield request coalescing queues grow, or cache-hit TTFB p95 passes $50$ ms. The network lead caps shifted traffic so neighbours do not collapse, while the CDN SRE lead enables stale-if-error and longer stale-while-revalidate windows for eligible content. Request coalescing is tightened so thousands of misses for one object still produce one shield fetch, and pre-warming pushes the top objects by regional popularity into receiving PoPs. Private or signed content is never served stale beyond its authorisation rules. If origin latency climbs, low-priority prefetch and analytics uploads are shed before customer traffic. Rollback re-announces the PoP gradually — $10\%$, $50\%$, then full weight — after its caches warm and error rates match peers. Success is measured by origin protection and user TTFB, not by how quickly the route returns.
+
+### Opening a new PoP
+
+The CDN PM owns customer commitments, the network engineering lead owns peering and capacity, the SRE lead owns traffic steering, Security owns certificate and signed-URL validation, and Support owns customer notices. The PoP first serves synthetic and internal traffic, then $1\%$ of nearby production requests, with cache pre-warming from regional popularity data. Promotion to $10\%$, $50\%$, and full weight requires hit ratio within three points of comparable PoPs, purge acknowledgement under five seconds, TTFB p95 below $50$ ms for hits, and no increase in origin egress per delivered byte. Abort withdraws steering weight if TLS errors rise, signed URLs fail validation, or the new site pulls disproportionate origin traffic because its cache is cold. Rollback is a routing change; customer origins and DNS names stay unchanged. The PoP graduates only after surviving a peak period and a deliberate neighbour-failure exercise.
+
+Commercially, delivered-byte cost and origin-egress cost must be reviewed together, because a cheaper edge contract can be undone by poor hit ratio. I would forecast both under the $3\times$ and $10\times$ cases, including peering commitments, before promising customers a unit price that assumes today's cache behaviour.
+
+### Sources
+
+- [Amazon CloudFront Developer Guide](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html)
+- [MDN: HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching)
+
 ## Rubric and closing
 
 Rubric: requirements incl. purge/hit-ratio targets (15), capacity and working-set maths (20), cache key/admission/eviction (25), coalescing, shield, stale semantics (20), TLS/signed URLs/security (10), failure behaviour (10).

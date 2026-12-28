@@ -4,6 +4,9 @@
 <title>Design File Storage &amp; Sync (Dropbox / Drive) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-file-storage-sync-dropbox-drive">Design File Storage &amp; Sync (Dropbox / Drive)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design File Storage &amp; Sync (Dropbox / Drive)</span></nav><div class='page-meta'>Core System Design · 1,821 words · ~9 min read</div><article><h1 id="design-file-storage-sync-dropbox-drive">Design File Storage &amp; Sync (Dropbox / Drive)</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Upload/download files from desktop/mobile/web, automatic sync across a user's devices, folder sharing with permissions (view/edit), version history (30 days+), trash/restore, offline edits reconciled on reconnect, large files (up to 100 GB) resumable, delta sync so editing 1 MB of a 1 GB file uploads ~1 MB. Out of scope: real-time co-editing (separate case), full-text search depth (metadata + basic content index only).</p>
@@ -138,11 +141,40 @@ blocks(hash PK, size, locations, refcount)
 shares(namespace_or_node_id, user_id, role)
 change_log(namespace_id, seq, node_id, change_type, version)  -- sync cursor source</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client sync: watch FS -&gt; chunk+hash -&gt; ask missing blocks
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Client sync: watch FS</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">chunk+hash</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">ask missing blocks</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">upload blocks direct (presigned)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">commit manifest (atomic)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Metadata svc (shard by namespace): versions, shares, change log</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Change notify (long-poll/WS)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">devices pull missing blocks</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Block store: content-addressed, erasure-coded, replicated</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client sync: watch FS -&gt; chunk+hash -&gt; ask missing blocks
   -&gt; upload blocks direct (presigned) -&gt; commit manifest (atomic)
 Metadata svc (shard by namespace): versions, shares, change log
 Change notify (long-poll/WS) -&gt; devices pull missing blocks
-Block store: content-addressed, erasure-coded, replicated</code></pre>
+Block store: content-addressed, erasure-coded, replicated</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Client sync engine: watch FS -&gt; chunk+hash -&gt; ask server missing blocks
    -&gt; upload blocks direct to block store (presigned) -&gt; commit manifest
@@ -186,11 +218,28 @@ Web/API: same metadata + block services; preview/thumbnail workers async</code><
 <p><strong>Search inside files?</strong> Async indexing pipeline extracting text; index sharded by user with permission filtering at query time; E2EE variant makes this client-side only.</p>
 <p><strong>Ransomware mass-encryption sync?</strong> Version history is the recovery; anomaly detection (mass change rate) pauses sync and alerts; immutable version retention window.</p>
 <p><strong>Migrating a user between regions (residency)?</strong> Namespace metadata + blocks replicated to new home region, cutover by cursor, old copies deleted per policy with audit log.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="scaling-the-sync-numbers">Scaling the sync numbers</h3>
+<p>Baseline metadata peaks at \(30{,}000\) operations/s, upload traffic averages \(100\) TB/day or \(9.3\) Gbps, and \(100\) million users storing \(20\) GB each make \(2\) EB logical, about \(1.2\) EB after the assumed dedupe and \(1.7\) EB raw after erasure coding. Tripling active syncers pushes metadata toward \(90{,}000\) operations/s and ingress toward \(300\) TB/day (\(28\) Gbps average, with evening peaks well above that). Sharding by namespace handles the average; a company-wide shared folder does not care about averages. Its change log, permission checks and notification fan-out form a hot namespace whose reads need replicas and whose writes may need sequencing care. Block storage, by contrast, scales by adding capacity and repair bandwidth.</p>
+<p>At \(10\times\) activity, metadata reaches roughly \(300{,}000\) operations/s at peak and uploads about \(1\) PB/day:</p>
+<div class="math-display">\[10\times100\ \mathrm{TB/day}=1\ \mathrm{PB/day}\approx93\ \mathrm{Gbps\ average}\]</div>
+<p>If stored data also grew tenfold, logical storage would be \(20\) EB and raw capacity near \(17\) EB under the same dedupe and coding assumptions — a procurement and power problem before it is an algorithm problem. More subtle is manifest metadata: a \(100\) GB file in \(256\) KB chunks carries about \(400{,}000\) block references per version, so version history for frequently edited large files can rival block data in operational pain. What breaks first in practice is garbage-collection confidence. Refcount audits, quarantine queues and repair of erasure-coded fragments must keep pace, or the system either leaks storage expensively or, far worse, deletes live blocks. Delta-sync efficiency is therefore both a bandwidth feature and a safety margin for repair traffic.</p>
+<h3 id="drill-quarantine-fills-with-blocks-that-are-still-referenced">Drill: quarantine fills with blocks that are still referenced</h3>
+<p>Simulate a refcount bug after a metadata deploy: blocks entering GC quarantine rise to five times baseline, and sampled audits find \(0.1\%\) still referenced by live manifests. Detection thresholds are quarantine inflow, audit mismatch rate, and download hash-verification failures — the last must remain zero. The storage on-call halts physical deletion immediately while keeping uploads and commits running; metadata engineering freezes the suspect deploy and replays change logs to rebuild refcounts for affected namespaces. Quarantined blocks are restored to live status where any manifest references them, and the grace period is extended until two clean audits pass. Client sync is not paused, because offline-first clients would merely accumulate a larger reconciliation storm. The drill fails if anyone proposes deleting first and restoring from erasure coding later: durability machinery is not a substitute for knowing what is referenced.</p>
+<h3 id="migrating-clients-to-content-defined-chunking">Migrating clients to content-defined chunking</h3>
+<p>Client engineering owns chunking and resumable upload; metadata engineering owns manifests that may mix old fixed blocks and new variable chunks; storage engineering owns dedupe accounting; support owns conflict-copy explanations. Roll out to internal devices, then \(1\%\) of desktop clients, measuring uploaded bytes per edited megabyte, commit conflict rate, CPU and battery impact, and missing-block accuracy. Success is at least a \(30\%\) reduction in delta-upload bytes on insertion-heavy files with no rise in conflict copies or sync lag beyond the \(10\)-second p95 target. Abort if manifests grow enough to erase bandwidth savings, if low-end laptops throttle visibly, or if any file commits pointing at blocks the server never received. Old clients keep reading new manifests through server-side block lists; nobody is forced into a flag-day upgrade to open their own files.</p>
+<h3 id="bandwidth-fairness-between-devices">Bandwidth fairness between devices</h3>
+<p>A household or company uplink can be saturated by one machine restoring a large folder while another tries to sync a small contract. Client-side scheduling should prioritise small metadata commits and recently edited files over bulk backfill, with per-device and per-namespace fairness on the server for block downloads. Otherwise p95 sync propagation for small changes — the promise users actually feel — is destroyed by transfers nobody is watching. Show queue position honestly in the client: waiting behind a \(40\) GB restore is understandable, unexplained spinning is not.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://dropbox.tech/infrastructure/magic-pocket-infrastructure">Dropbox Engineering, scaling Magic Pocket to exabytes</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/DataDurability.html">Amazon S3 documentation, data durability</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/conflict stance (15), capacity incl. dedupe/metadata maths (20), chunking/delta/dedupe (25), sync protocol and conflicts (20), sharing/permissions (10), durability/GC safety (10).</p>
 <p>Closing: "Files are content-defined chunks addressed by hash; clients upload only missing blocks directly to the block store, then commit a manifest atomically against a parent version. Namespaces carry a monotonic change log that devices follow by cursor, renames are metadata-only, and conflicting offline edits become conflict copies instead of silent loss. Sharing is namespace membership with short-lived signed block URLs, versions are retained manifests over refcounted blocks, and garbage collection quarantines before it deletes. Delta sync and dedupe are not optimisations here — at exabyte scale they are the cost model."</p></article><nav class='pager'><a href='0013-design-ticket-booking-concerts-movies-seat-selection.html'>&larr; Design Ticket Booking (Concerts / Movies, Seat Selection)</a><a class='next' href='0015-design-nearby-places-location-search-maps.html'>Design Nearby Places / Location Search (Maps) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#scaling-the-sync-numbers'>Scaling the sync numbers</a><a class='toc-3' href='#drill-quarantine-fills-with-blocks-that-are-still-referenced'>Drill: quarantine fills with blocks that are still referenced</a><a class='toc-3' href='#migrating-clients-to-content-defined-chunking'>Migrating clients to content-defined chunking</a><a class='toc-3' href='#bandwidth-fairness-between-devices'>Bandwidth fairness between devices</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

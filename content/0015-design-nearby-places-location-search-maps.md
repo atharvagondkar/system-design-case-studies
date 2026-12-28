@@ -116,6 +116,38 @@ Hot city shard (festival, dense metro): read replicas + result caching by cell/c
 
 **Indoor/mall places?** Place hierarchy (mall → stores), floor metadata; geo cell contains parent, ranking surfaces both levels sensibly.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Query growth versus place growth
+
+The design point is $500$ million nearby queries/day, $30{,}000$/s at peak, $200$ million places, roughly $200$ GB of structured place data and a $1$–$2$ TB geo/text index, with $10$ million place updates/day. Tripling queries gives $90{,}000$/s at peak. Because results cache by cell and category for about $60$ s, origin load depends on geographic concentration: a festival district can miss cache constantly as users move across cells, while suburban queries repeat. Ranking CPU is the first pressure point when dense cells return thousands of candidates and open-now, category and distance filters run before the top $20$ are chosen. Pre-filtering by category within subdivided cells matters more than adding generic search nodes.
+
+At $10\times$ queries, peak reaches $300{,}000$/s and location-bearing requests reach $5$ billion/day, which makes privacy architecture a capacity issue too: transient location must not accidentally land in logs, traces or analytics at that volume. If places also grew tenfold to $2$ billion, structured data alone would be
+
+$$
+2\times10^{9}\times1\ \mathrm{KB}=2\ \mathrm{TB},\qquad
+\text{index}\approx10\text{--}20\ \mathrm{TB}
+$$
+
+before replicas, and updates at $100$ million/day would average about $1{,}160$/s. That is shardable, but duplicate detection across feeds becomes the bottleneck: comparing each new place against nearby same-name candidates is cheap in a village and expensive in a mall district. What breaks first is result quality under stale or duplicated data, not raw QPS. A fast answer naming a closed pharmacy, twice, at the wrong entrance, fails the product even at $100$ ms.
+
+### Drill: a feed moves every pharmacy in one city
+
+Inject a supplier batch that shifts pharmacy coordinates by roughly $2$ km and marks many as permanently closed. Detection uses per-feed, per-city invariants: median coordinate movement above $200$ m, closure rate ten times the trailing baseline, and user-report rate rising for places the feed touched. Ingestion freezes that feed and rolls the index back to the previous versioned snapshot for the affected region; the place database keeps the suspect records quarantined rather than overwriting verified data. Search continues on the older index, with owner-verified hours still applied through the fast path. Data-quality operations samples affected businesses, the feed owner replays a corrected batch into shadow, and promotion requires coordinate-shift and closure distributions back inside normal bands plus spot checks against owner data. Safety-critical categories get human review before republication, because a wrong ATM is annoying and a wrong emergency pharmacy is worse.
+
+### Rebuilding the index on finer cells
+
+Geo-search engineering owns cell subdivision; data platform owns snapshot builds; ranking owns relevance evaluation; privacy review owns location-logging checks. Build the finer-cell index as a shadow snapshot, replay sampled production queries without storing precise locations, and compare candidate recall, border misses, p95 latency and top-$20$ overlap against the live index. Then serve one low-risk region, followed by one dense metro. Success requires p95 under $150$ ms, no increase in zero-result rural queries after radius expansion, and open-now correctness across timezone and daylight-saving tests. Abort if dense-cell candidate counts raise tail latency, if viewport clustering flickers between zooms, or if cache hit ratio falls enough to raise origin cost per $1{,}000$ queries by more than $15\%$. Rollback is a snapshot pointer change, rehearsed before the first region moves.
+
+### Ranking explanations users can act on
+
+When a nearer place ranks below a farther one, the interface should be able to say why in ordinary language: open now, higher rated, usually less busy, or matches the cuisine searched. That explanation is also a debugging tool for ranking changes, because a result nobody can justify is often a stale hours record or duplicated listing wearing a good score. Log the top contributing factors for sampled queries, without precise user location, so relevance regressions can be reproduced. Sponsored placement must remain labelled even when it also happens to be the best organic answer.
+
+### Sources
+
+- [S2 Geometry documentation, cell hierarchy](http://s2geometry.io/devguide/s2cell_hierarchy.html)
+- [Elasticsearch documentation, geo queries](https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-queries.html)
+
 ## Rubric and closing
 
 Rubric: requirements/privacy (15), capacity/index-size maths (15), geo indexing and border handling (25), ranking incl. Bayesian rating/open-now (20), ingestion dedupe/freshness (15), caching/failure (10).

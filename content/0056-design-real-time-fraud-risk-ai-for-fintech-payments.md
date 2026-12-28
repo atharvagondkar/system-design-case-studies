@@ -117,6 +117,29 @@ Keep scoring in-region with payments; document images processed in residency bou
 
 **Growth wants onboarding under 2 minutes for all.** Risk-tiered: low-risk instant with limits, grey zone step-up/review; show loss/friction trade-off by tier with experiment data.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: analysts and the identity graph break before scoring
+
+Scoring is the easy axis. At $3\times$ volume — 6M payments/day, 150k openings/day — peak scoring rises from 300/s to about 900/s and the roughly 60 feature reads per payment become 54k reads/s; at $10\times$ those figures are 20M payments/day, 3,000/s peak and 180k reads/s. Stateless scorers and sharded in-memory features absorb that, provided hot payees and velocity counters are partitioned by user rather than by payee, otherwise a viral merchant or mule hub creates a single-key hotspot. Money at risk scales linearly if mix is unchanged:
+
+$$L_{10\times}=20\mathrm{M}\times \$60\times 0.0014=\$1.68\mathrm{M/day\ at\ 14\ bps},\quad \text{target saving}= \$480\mathrm{k/day}$$
+
+At $3\times$, daily value is $360M, 14 bps is $504k/day, and hitting 10 bps saves $144k/day versus $48k/day in the base case. Friction scales just as unkindly: challenging 1% of good payments with 30% abandonment loses 18k payments/day at $3\times$ and 60k/day at $10\times$, so a threshold that looks cheap in bps can still destroy more margin than it saves. The first hard break is human capacity. If alert rates hold, 600 reviewable cases/day becomes 1,800 at $3\times$ and 6,000 at $10\times$ — 120 and 400 analysts respectively at 15 cases/day, before supervision, QA and language coverage. Hiring cannot be the scaling plan; expected-loss ranking must get sharper, cluster-level disposition must clear whole mule networks in one action, and auto-restriction bands must widen only where precision is audited. Second break is graph state: 40M edges becomes roughly 120M and 400M, and fan-in/pass-through features for hub accounts stop being cheap streaming aggregates. Pre-aggregate per entity with decayed counters, sample low-value edges for visualisation, and keep exact traversal for investigations. Onboarding document/liveness at 500k/day ($10\times$) is a vendor-capacity and unit-cost problem, not a latency one, because 5–20 s async checks parallelise.
+
+### Failure drill: a mule farm rides a feature-store outage
+
+Scenario: on a payday peak, the velocity feature store lags by 12 minutes while a farm opens accounts and fans funds through them; scores look artificially clean because fan-in and pass-through features are stale. Detection: feature-freshness p99 above 60 s, new-account payment approval rate up more than 3 percentage points versus the trailing 7-day same-hour baseline, and median time-to-first-outbound-transfer for accounts under 24 hours old halving. Any two firing pages the risk on-call and freezes threshold auto-tuning. Degradation path, in order: (1) switch new accounts to the pre-approved low-limit tier and require step-up for first payee addition; (2) fall back to rules plus account-age/amount limits for payments above a set value while trusted-payee small payments continue; (3) bulk-hold the suspicious cluster identified by shared device/document signals for analyst review, with customer notices that state a review is under way without tipping off detection logic. Rollback is not model rollback here — the model is fine, its inputs are not — so the drill explicitly forbids retraining or threshold loosening during the incident. Pass criteria: drill traffic (synthetic mule pattern injected in shadow, then a capped live canary segment) is contained within 30 minutes, good-user challenge rate stays under 2% during degradation, no payment decision exceeds the 150 ms p99 budget by more than 20%, and every held account has reason codes an analyst can reconstruct afterwards.
+
+### Rollout and operating plan
+
+Phase 0 (shadow, 4 weeks): score onboarding and payments without acting; Risk Analytics owns loss/friction backtesting on matured labels, ML Engineering owns feature-freshness SLOs. Gate: shadow decisions would have held fraud at or below 10 bps with challenges under 1%. Phase 1 (onboarding tiers only, 10% of openings): Product and Compliance jointly own limit tiers and adverse-action wording; abort if manual-review queue exceeds 600 cases/day for three consecutive days or bias monitoring shows a segment challenge-rate gap that cannot be explained by risk features. Phase 2 (payment policy, 1% then 25% then 100% of traffic): Payments Engineering owns the 150 ms budget, Fraud Operations owns analyst staffing against expected-loss queues. Success gates per step: fraud bps, challenge rate, abandonment, case SLA and appeal overturn rate all inside guardrails for two weeks; any gate breach returns traffic to the previous percentage, not to zero, so learning continues. Steady state: weekly threshold review with Growth present, quarterly adversarial simulation, and a standing rule that analyst capacity is budgeted as a product constraint, not discovered as a surprise.
+
+### Sources
+
+- [Federal Reserve, synthetic identity payments fraud white paper announcement](https://www.federalreserve.gov/newsevents/pressreleases/other20190709a.htm)
+- [NIST SP 800-63B, Digital Identity Guidelines — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-3/sp800-63b.html)
+
 ## Rubric
 
 Layered defence across lifecycle 25; expected-loss policy and friction maths 20; graph/mule detection 20; case capacity prioritisation 15; explainability/bias governance 20.

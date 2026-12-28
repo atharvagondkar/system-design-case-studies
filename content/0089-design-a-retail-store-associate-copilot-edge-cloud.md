@@ -98,6 +98,29 @@ AWS: IoT/Amplify edge sync patterns, OpenSearch catalogue, Bedrock advice. GCP: 
 
 **How are tasks prioritised fairly?** Sales-impact ranking with workload caps per associate; completion data not used punitively without context.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: device fleet and inventory fan-out dominate
+
+The baseline chain is 900 stores, 14k associate devices, a Saturday peak of 38k queries/hour, 2.6M SKU-store inventory positions refreshed every 15 minutes, devices/MDM at about $38 per device-month (about $532k/month) and platform/inference at about $96k/month. Note the asymmetry: the fleet costs over five times the platform. With $k$ as the chain-size multiplier:
+
+$$D(k)=14{,}000k,\qquad Q_{\mathrm{peak}}(k)=38{,}000k\ \mathrm{queries/hour},\qquad C(k)\approx k\times(\$532\mathrm{k}+\$96\mathrm{k})$$
+
+At $3\times$: 2,700 stores, 42k devices, 114k peak queries/hour, 7.8M SKU-store positions and about $1.88M/month. At $10\times$: 9,000 stores, 140k devices, 380k peak queries/hour (about 106 queries/second sustained at peak), 26M positions and about $6.28M/month. Per-device cache stays under 400 MB if assortment per store is unchanged, so edge storage is not the problem; the fan-out is. Refreshing 2.6M positions every 15 minutes already implies about 173k position updates/minute entering the sync system; $3\times$ implies roughly 520k/minute and $10\times$ about 1.73M/minute, before delta-sync acknowledgements from 140k devices reconnecting after a network blip create a thundering herd. What breaks first at $3\times$ is therefore sync and POS-hold contention on Saturday peak — holds against the same nearby-store unit, stale inventory presented with unjustified confidence — rather than query serving, which read replicas handle. At $10\times$ the break moves to operations: MDM enrolment, device repair/replacement logistics, app-version fragmentation across 140k handhelds, and cycle-count capacity to keep inventory accuracy honest. A chain that cannot count stock cannot fix the trust problem with more inference spend; at $10\times$, inventory-accuracy auditing per region, not model quality, gates whether the copilot's answers deserve belief.
+
+### Failure drill: Saturday network outage plus a stale-inventory promise
+
+Scenario: at 11:40 on a peak Saturday, a regional network fault takes 60 stores offline for 90 minutes while a promoted item is selling fast; devices fall back to cached inventory, associates keep promising nearby-store holds from last-known counts, and on reconnect dozens of queued holds collide for units that no longer exist. Detection: offline-mode entry is itself an alerting event per store, cache-age is displayed on every inventory answer and logged, and hold-conflict rate on reconnect is measured with a drill threshold — if more than 5% of queued holds conflict, the degradation policy is judged too permissive. Degradation path during the outage: holds from cache older than 30 minutes are labelled unverified and require associate confirmation language to the customer, high-value items switch to phone-verification between stores, and task engine pushes pause so replenishment tasks do not compete with customer-facing lookup. Rollback after reconnect: queued actions replay with idempotency keys, conflicting holds are cancelled with a customer-recovery script (ship-to-home offer) rather than silently dropped, and discrepancy records feed the cycle-count queue for the affected SKUs. Pass criteria: core lookup stays instant offline, no hold is confirmed to a customer as certain from stale cache, conflict notifications reach associates within 10 minutes of reconnect, and shelf-check audits after the drill show inventory-answer accuracy back within the regional threshold before the next sale event.
+
+### Rollout and operating plan
+
+Phase 1 (retail platform lead and store-operations lead jointly own): MDM, catalogue/inventory cache, delta sync and POS hold integration in 40 pilot stores, with charging/storage and training completion checked per store, not assumed. Gate: offline drill passed in every pilot store and lookup p95 under 2 seconds online at Saturday peak. Phase 2 (analytics lead owns measurement; regional managers own store readiness): cluster-randomised pilot versus control stores measuring conversion, basket, lookup success, hold fulfilment and shelf-audited inventory accuracy; the 0.8-point conversion hypothesis must survive this design before any chain-wide claim is made. Phase 3 (regional operations directors own, one region at a time): staged rollout gated on inventory-accuracy thresholds and peak latency, with floor champions reporting shelf-level issues weekly and a rollback build available per region. Abort triggers: inventory-answer accuracy below threshold in shelf audits, hold fulfilment rate falling for two consecutive weeks, or app crash rate concentrated in one device model. Peak-trading readiness checks repeat before major sale events, and device-fleet refresh is budgeted as a standing cost line — at $38 per device-month loaded, pretending the fleet is a one-off purchase understates run cost by more than the entire platform bill.
+
+### Sources
+
+- [Android Developers, offline-first app architecture](https://developer.android.com/topic/architecture/data-layer/offline-first)
+- [GS1 standards (product identification and data sharing)](https://www.gs1.org/standards)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

@@ -4,6 +4,9 @@
 <title>Design Pilot-to-Production Scaling for AI Features · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-pilot-to-production-scaling-for-ai-features">Design Pilot-to-Production Scaling for AI Features</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Pilot-to-Production Scaling for AI Features</span></nav><div class='page-meta'>AI System Design · 1,794 words · ~9 min read</div><article><h1 id="design-pilot-to-production-scaling-for-ai-features">Design Pilot-to-Production Scaling for AI Features</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An AI feature works in pilot with 200 users. Design pilot-to-production scaling: load, reliability, eval drift, support readiness, cost controls and staged rollout to 2M users without quality or trust collapse.</p>
@@ -135,12 +138,47 @@
 <tr><td>Cost envelope</td><td>$0.38/user/month at GA vs $2.10 in pilot</td><td>Routing/caching must deliver the curve</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Pilot -&gt; shadow mode -&gt; 1% canary -&gt; 10% -&gt; 50% -&gt; GA
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="60" y="38" text-anchor="middle">Pilot</text>
+<line class="dg-arrow" x1="110" y1="34" x2="158" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="162" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">shadow mode</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="356" y="38" text-anchor="middle">1% canary</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="504" y="38" text-anchor="middle">10%</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">50%</text>
+<line class="dg-arrow" x1="702" y1="34" x2="750" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="754" y="14" width="92" height="40" rx="10"/>
+<text class="dg-text" x="800" y="38" text-anchor="middle">GA</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">each stage: metric gates, auto-halt on regression, flag rollback</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Load/chaos tests: provider failure, vector latency, backpressure</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">degradation modes (cached answers, smaller model, honest queue)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Drift monitoring (input mix, task success, slices) + cost controls</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Support readiness (help content, runbooks, on-call) before 10%</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Pilot -&gt; shadow mode -&gt; 1% canary -&gt; 10% -&gt; 50% -&gt; GA
   each stage: metric gates, auto-halt on regression, flag rollback
 Load/chaos tests: provider failure, vector latency, backpressure
   -&gt; degradation modes (cached answers, smaller model, honest queue)
 Drift monitoring (input mix, task success, slices) + cost controls
-Support readiness (help content, runbooks, on-call) before 10%</code></pre>
+Support readiness (help content, runbooks, on-call) before 10%</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design Pilot-to-Production Scaling for AI Features” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -179,6 +217,20 @@ Support readiness (help content, runbooks, on-call) before 10%</code></pre>
 <p><strong>Provider throttles at 50% stage?</strong> Fallback routing and queueing engage; quota escalation path pre-agreed; stage holds until headroom proven.</p>
 <p><strong>Support contacts spike but metrics green?</strong> Treat as signal: sample tickets, likely expectation or UX issue metrics miss; gate includes support rate for this reason.</p>
 <p><strong>When do you roll back vs fix forward?</strong> Predefined: safety/privacy or &gt;5-point success drop rolls back immediately; minor issues fix forward within error budget.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-unit-cost-is-a-promise-that-scale-must-keep">Sensitivity: unit cost is a promise that scale must keep</h3>
+<p>At GA the envelope is $0.38/user/month for 2M users, about $760k/month, with peak load of 1,400 req/s. At \(3\times\) (6M users) peak is roughly 4,200 req/s and the envelope \(2.28M/month; at\)10\times$ (20M users) peak is about 14,000 req/s and $7.6M/month — if the unit cost holds. It holds only through the modelled levers: routing simple tasks to a small model, 22% cache hit rate, and batching async work. Each lever is mix-dependent, and production mix at 20M users includes languages, devices and adversarial inputs the 200-user pilot never saw.</p>
+<div class="math-display">\[C_{\text{month}} = U \times c_{\text{user}},\qquad \frac{\partial C}{\partial h} \approx -U \times c_{\text{uncached}}\]</div>
+<p>Concretely, if cache hit rate falls from 22% to 12% because long-tail questions dominate, roughly a tenth of previously cached traffic returns to full-price generation; on a $7.6M/month envelope that is the difference between meeting budget and explaining an overrun. Load testing must scale too: the 2$\times$-peak, 4-hour soak becomes 8,400 req/s at $3\times$ and 28,000 req/s at $10\times$, including provider-throttling simulation, and pre-provisioning for 2$\times\(peak at\)46k/month today becomes a serious capacity negotiation rather than a line item. What breaks first is provider quota: rate limits negotiated for 1,400 req/s peak do not stretch to 14,000, and multi-provider fallback must be load-proven, not contractual. Second, human review and support scale with users while quality sampling does not need to: the weekly 2,000-task audit gives roughly \(\pm1.3\) percentage points precision near 90% success, adequate globally but useless per language slice, so slice audits multiply. Support is the quiet multiplier — every 1 contact per 1,000 users per month is 2,000 contacts at GA, 6,000 at \(3\times\) and 20,000 at \(10\times\), which must be staffed before the stage that creates them.</p>
+<h3 id="failure-drill-provider-throttling-at-the-50-stage">Failure drill: provider throttling at the 50% stage</h3>
+<p>Scenario: during the 50% rollout stage the primary provider begins returning 429s at peak; fallback routing sends traffic to a smaller model, and task success in one language slice drops 6 points while the aggregate stays within 2 points of pilot. Detection: provider error rate and p95 latency against the 2.5 s guardrail, canary-versus-control success by language/device slice, and cost-per-user drift as retries multiply. Thresholds are pre-agreed: slice success down more than 5 points, or p95 above 2.5 s for 30 minutes, halts the stage automatically. Response: rollout freezes at 50%, the affected language is gated back to the previous stage, degradation modes engage (cached answers for head queries, honest queueing for async tasks), and the quota-escalation path agreed with the provider is invoked. Rollback of the feature flag to the prior stage must complete inside 30 minutes, rehearsed. Pass criteria: halt triggered by automation rather than a human noticing, no stage advancement until two consecutive days inside thresholds including the damaged slice, and the post-incident review produces a quota headroom requirement per stage before 50% is re-attempted.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Stage 0 (SRE + ML lead): load and chaos tests at 2\(\times\) projected peak, provider quota headroom confirmed, degradation modes defined per feature, model/prompt freeze declared. Shadow mode (product + eval owner): production traffic mirrored, task-success sampling against pilot baselines, drift dashboards by slice. Canary 1% then 10% (release manager): metric gates on task success, p95 latency, error-budget burn, cost/user and support contacts per 1,000 users; support content, agent macros and on-call rota staffed before 10%, owned by support lead. Stages 50% and GA (PM + FinOps): cost envelope verified per stage, fair-use limits live, weekly 2,000-task quality audit and monthly eval refresh from production failures. Advancement requires two consecutive days within thresholds at each stage, comparing exposed versus control cohorts. Abort triggers: safety or privacy regression, or success drop over 5 points, rolls back immediately; support-rate breach holds the stage even if product metrics are green. The 12-week GA target is subordinate to gates — the schedule slips, the thresholds do not.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/canarying-releases/">Google SRE Workbook, Canarying Releases</a></li>
+<li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/">Kubernetes documentation, Horizontal Pod Autoscaling</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -191,7 +243,7 @@ Support readiness (help content, runbooks, on-call) before 10%</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Scaling is a sequence of evidence gates, not a launch date: shadow, canary, staged percentages, each with quality, latency, cost and support thresholds. Pilot success earns the right to test at scale, nothing more.</p></article><nav class='pager'><a href='0076-forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment.html'>&larr; Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment</a><a class='next' href='0078-design-a-vendor-model-selection-bake-off-system.html'>Design a Vendor / Model Selection Bake-Off System &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-unit-cost-is-a-promise-that-scale-must-keep'>Sensitivity: unit cost is a promise that scale must keep</a><a class='toc-3' href='#failure-drill-provider-throttling-at-the-50-stage'>Failure drill: provider throttling at the 50% stage</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -112,6 +112,35 @@ The portable parts are the event schema and value-model weights; keep them out o
 
 **Users say the feed feels repetitive.** Repetition penalty in re-ranking, topic-level fatigue from recent slate, and a diversity metric in the experiment guardrails; check whether exploration slots were silently squeezed by a score change.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Scaling the funnel without lying to yourself
+
+The baseline peaks at $50{,}000$ feed requests/s, retrieves 2,000 candidates, light-ranks to 500, heavy-ranks 100, and returns a slate of 30. That implies about 25M candidate feature-vector reads/s if features were fetched per candidate, 6B interaction events/day, and a 64 GB quantised embedding index for 500M videos at 128 dimensions. Tripling requests gives 150k/s, roughly 75M feature reads/s in the naive design, and 18B events/day. At ten times, requests reach 500k/s, naive feature reads 250M/s, and events 60B/day. If the catalogue also grows tenfold to 5B videos, the quantised index alone is about 640 GB per replica set before graph links, metadata, and safety tiers.
+
+The heavy ranker is where candidate policy becomes money. Scoring cost per request scales roughly as
+
+$$
+\text{cost/request} \propto N_{\text{heavy}} \times d_{\text{features}},
+$$
+
+so cutting heavy candidates from 100 to 60 saves about 40% of that stage, while raising features from 200 to 300 adds about 50% before any quality gain is proven. At 3x traffic, co-located features and batched inference break first; at 10x, event ingestion and feature freshness become equally binding because a ranker fed stale interest vectors personalises to yesterday. Exploration has its own sensitivity: giving each of 5M daily uploads 300 test impressions consumes 1.5B impressions/day. Triple uploads and the same promise consumes 4.5B impressions, squeezing exploitation unless test audiences shrink or promotion decisions get faster. Cold-start generosity is therefore a budget allocation, not a free fairness feature.
+
+### Drill: deploy a ranker whose index and features disagree
+
+In a shadow environment, pair a new heavy ranker with the previous embedding index and delay user-interest features by 30 minutes. Detection should compare shadow and production on predicted completion, report probability, slate diversity, creator concentration, p95 latency against the 150 ms budget, feature staleness, and the share of exploration slots actually served. In production, the same failure appears as watch time rising briefly while reports, hides, and repetitive-topic complaints climb. Rollback must move ranker, index, and feature schema as one versioned bundle; rolling back only the model recreates the mismatch. Degrade by serving light-ranker order, then trending-by-locale cache, while preserving safety filtering and feedback controls. A harmful viral item is handled at retrieval: tombstone the video ID across indexes, cap its exploration, and verify removal from cached slates. The drill passes if the feed never empties, latency stays inside budget, and guardrail metrics trigger rollback before the primary watch metric can declare victory.
+
+### Experiment and rollout gates
+
+Ship ranking changes through offline replay for sanity, shadow scoring for latency and distribution shift, then user-level A/B at 1%, 5%, and 25% with pre-registered minimum detectable effects. Retrieval engineering owns index versioning, ranking owns the value model, data engineering owns point-in-time features, policy owns report and borderline-content guardrails, and experimentation owns holdouts. Promote only when satisfied watch time improves without breaching reports per session, 7-day retention, creator-exposure concentration, or p95 latency. Abort if reports rise beyond the guardrail, exploration share falls silently, new-creator promotion collapses, or feature staleness exceeds its SLO. Because feedback loops compound, a change that wins a day by narrowing the catalogue can lose the quarter; the holdout, not the launch dashboard, is the arbiter.
+
+Language and region mix can break the average-case design even when global traffic is flat. A new market may have sparse creator supply, weaker embeddings, and different report norms, so retrieval returns fewer relevant candidates and exploration impressions teach the model the wrong baseline. Track candidate counts, completion, reports, and creator concentration by locale and language, and reserve exploration budget per market rather than letting large markets consume the global pool. Similarly, a format change such as longer videos alters watch-ratio distributions; recalibrate the value model before interpreting the shift as a ranking win or loss.
+
+### Sources
+
+- [TensorFlow Recommenders, Retrieval task](https://www.tensorflow.org/recommenders/api_docs/python/tfrs/tasks/Retrieval)
+- [Google Research, SOAR and ScaNN vector search](https://research.google/blog/soar-new-algorithms-for-even-faster-vector-search-with-scann/)
+
 ## Rubric
 
 Funnel architecture and latency budget 25; capacity maths 20; value model and guardrails 20; cold start and exploration 15; training bias/leakage handling 10; failure degradation 10.

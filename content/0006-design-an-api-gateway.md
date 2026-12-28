@@ -115,6 +115,35 @@ Scale horizontally behind the LB; autoscale on connections and CPU with pre-warm
 
 **What metrics page you?** Gateway-added latency p99, 5xx by upstream, circuit-breaker state changes, config version skew across nodes, connection saturation per node.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: bandwidth and sockets outrun request rate
+
+At $100{,}000$ requests/s with $2$ KB requests and $10$ KB responses, the gateway moves about $1.2$ GB/s, or $10$ Gbps. Triple traffic and throughput becomes roughly $3.6$ GB/s ($30$ Gbps); tenfold traffic needs about $12$ GB/s ($100$ Gbps) before retransmissions, TLS overhead, and AZ imbalance. Connections scale just as starkly. Two million concurrent clients across eight nodes mean $250{,}000$ sockets and about $7.5$ GB of connection state per node at $30$ KB each. Holding per-node load constant requires roughly $24$ nodes at $3\times$ and $80$ nodes at $10\times$. Keeping eight nodes instead would demand $750{,}000$ sockets per node at $3\times$ and $2.5$ million at $10\times$, colliding with file descriptors, ephemeral ports, and memory long before routing logic matters.
+
+Authentication CPU is easy to underestimate. If JWT verification costs $75$ microseconds, then
+
+$$
+C = R \times t_{\text{verify}}, \qquad 1{,}000{,}000 \times 75 \times 10^{-6} = 75\ \text{CPU-seconds/s}
+$$
+
+So signature checking alone consumes about $7.5$ cores at today's peak, $22.5$ cores at $3\times$, and $75$ cores at $10\times$, spread across the fleet. Access logs grow from $4.3$ TB/day to about $12.9$ TB/day and $43$ TB/day unless sampling improves. What breaks first at $3\times$ is likely connection churn during deploys or a hot upstream pool; at $10\times$, NIC bandwidth, conntrack tables, and log pipelines become first-class capacity items. Adding nodes helps only if the load balancer spreads long-lived connections evenly and upstream services receive matching bulkhead increases.
+
+### Drill: a config push removes auth from one route
+
+Publish a canary configuration in which a path rewrite accidentally matches a private orders route before its OAuth policy. Detection must not wait for customer reports: synthetic unauthenticated probes run every $30$ seconds, config-version skew across nodes alarms after two minutes, and any $200$ response on a route labelled private without an authenticated principal pages Security and the SRE lead. The first action is automatic rollback to the previous signed config version on the canary AZ, followed by freezing further pushes. Engineers then query access logs for the exposure window, identify whether real unauthenticated requests reached the upstream, and rotate affected API keys or tokens if evidence warrants it. If rollback itself fails, traffic shifts away from the canary nodes and the route is temporarily denied at the load balancer, preferring a visible outage over silent unauthorised access. Recovery requires CI to reject the faulty route shape in a regression test, plus a human security review before config promotion resumes. The drill is scored on time to detect and time to deny, not merely time to restore traffic.
+
+### Migrating two hundred services without a flag day
+
+The platform PM owns adoption sequencing, the SRE lead owns data-plane capacity, Security owns auth policy, developer-experience engineering owns migration tooling, and each service owner signs off on timeouts and retries for their upstream. Migration proceeds by traffic class: read-only internal routes first, then public reads, then writes with idempotency keys, and finally WebSocket or gRPC services that need connection draining. Each wave shadows configuration, canaries one AZ, and compares added latency, $5xx$ rate, retry volume, and circuit-breaker openings against the old path. Promotion requires gateway-added p99 below $10$ ms, no increase in upstream error rate beyond $0.1$ percentage points, and config rollback demonstrated in production. Abort returns DNS or load-balancer weight to the legacy entry point for that wave; because routes are versioned, rollback does not require services to redeploy. A service is not counted migrated until its dashboards, alerts, and runbook point at gateway signals rather than the old proxy.
+
+Gateway cost should be allocated back to services by requests, bytes, and connection-minutes, otherwise teams externalise chatty clients and oversized responses onto the platform. Chargeback need not be punitive; its purpose is to reveal which route shapes drive node count before the next capacity purchase is approved.
+
+### Sources
+
+- [Envoy documentation](https://www.envoyproxy.io/)
+- [RFC 7519: JSON Web Token](https://datatracker.ietf.org/doc/html/rfc7519)
+
 ## Rubric and closing
 
 Rubric: requirements and isolation properties (15), capacity/connection maths (20), auth and routing design (20), resilience — timeouts, retries, breakers, bulkheads (25), config control plane and rollout (10), failure degradation (10).

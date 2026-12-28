@@ -4,6 +4,9 @@
 <title>Design LLM Observability and Telemetry Platform · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-llm-observability-and-telemetry-platform">Design LLM Observability and Telemetry Platform</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design LLM Observability and Telemetry Platform</span></nav><div class='page-meta'>AI System Design · 1,744 words · ~9 min read</div><article><h1 id="design-llm-observability-and-telemetry-platform">Design LLM Observability and Telemetry Platform</h1>
 <blockquote>Hypothetical teaching numbers for case 52; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design observability for LLM applications: traces of prompts, tool calls, retrieval, generations; quality, latency, cost dashboards; alerting on drift and failures; debugging a bad answer in minutes. Objective: every production answer traceable to model, prompt version, retrieved chunks, and tools; cost per feature/user known daily; quality regressions alerted within an hour. Constraints: prompts contain personal/sensitive data; trace volume is large; sampling must not hide rare safety failures; teams use different frameworks and providers.</p>
@@ -151,11 +154,37 @@ metrics_1m(feature, minute, calls, errors, tokens_in, tokens_out, cost, latency_
 quality_samples(trace_id, judge_version, scores JSONB, sampled_at)</code></pre>
 <p>Payloads (prompt/response text) stored separately from index metadata, encrypted, with stricter access and shorter retention.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Apps/gateway --OpenTelemetry--&gt; ingestion (validate, PII redact,
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Apps/gateway --OpenTelemetry</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">ingestion (validate, PII redact,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">cost enrich from versioned price table)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">streaming aggregates</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Sampling: 100% metrics; traces = errors/safety/negative/high-cost</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">random sample per feature</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">hot index + payload object store</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Dashboards/alerts: latency, cost, refusal, judge-score, drift</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Apps/gateway --OpenTelemetry--&gt; ingestion (validate, PII redact,
   cost enrich from versioned price table) -&gt; streaming aggregates
 Sampling: 100% metrics; traces = errors/safety/negative/high-cost
   + random sample per feature -&gt; hot index + payload object store
-Dashboards/alerts: latency, cost, refusal, judge-score, drift</code></pre>
+Dashboards/alerts: latency, cost, refusal, judge-score, drift</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Instrumentation via OpenTelemetry with LLM semantic conventions; SDKs for major frameworks plus gateway-level capture for teams that cannot instrument (provider proxy logs calls). Ingestion pipeline validates, redacts PII (pattern plus classifier), enriches with cost from versioned price table, computes streaming aggregates, and routes traces by sampling policy: keep all errors, safety flags, negative feedback, high-cost outliers, plus random sample per feature. Storage tiers: hot columnar/search for trace index, object storage for payloads, warehouse for long-term aggregates.</p>
 <p>Product layer: feature dashboards (latency, cost, quality, drift), trace viewer showing prompt, retrieved chunks with scores, tool calls, generation, judge scores; diff view between prompt/model versions; alerting on error rate, TTFT, cost anomaly, refusal rate, judge-score drop, input distribution drift (embedding centroid shift, language mix). Feedback joins traces by id; failure mining exports candidate eval cases to the evals platform. Access control: trace payload viewing requires feature-team membership and is audit-logged; redacted view default.</p>
@@ -189,12 +218,26 @@ Dashboards/alerts: latency, cost, refusal, judge-score, drift</code></pre>
 <p><strong>Cost doubled overnight for a feature.</strong> Cost anomaly alert with breakdown by model, prompt version, user tier, tokens/call; usual causes: prompt change inflating context, retry loop, traffic mix shift.</p>
 <p><strong>Judge scores drop but feedback stable.</strong> Check judge version/drift and sample mix before declaring product regression; compare heuristic and feedback signals.</p>
 <p><strong>Privacy team asks who viewed traces.</strong> Payload access audit log by user/feature/trace; redacted default means most debugging never touches raw text.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-sampling-fractions-must-shrink-as-volume-grows">Sensitivity: sampling fractions must shrink as volume grows</h3>
+<p>At \(3\times\) the platform ingests 300M calls/day: raw traces would be 4.5 TB/day, the current policy keeps about 24M traces/day or 360 GB/day indexed, ingestion peaks near 30k spans/s, and judge sampling at 0.5% means 1.5M scored calls/day consuming roughly 2.25B judge tokens. At \(10\times\) it is 1B calls/day, 15 TB/day raw, about 80M kept traces and 1.2 TB/day indexed under unchanged fractions, 100k spans/s at peak, and 5M judge calls/day at about 7.5B tokens. Fourteen days of hot retention turns the indexed tier from roughly 1.7 TB into about 5 TB at \(3\times\) and 17 TB at \(10\times\), before replication. The arithmetic that matters is which quantities are capped absolutely rather than proportionally:</p>
+<div class="math-display">\[\text{kept traces/day} = \text{calls} \times (\text{error} + \text{safety} + \text{negative} + \text{random sample}) \approx 10^9 \times 8\% = 80\text{M}.\]</div>
+<p>Errors and safety flags must stay at 100% capture, so the random sample is the shock absorber: holding judge spend flat at \(10\times\) means the judged fraction falls from 0.5% to 0.05%, which preserves headline quality tracking but starves small features and rare language slices of signal unless sampling is stratified by feature risk. What breaks first is judge cost, then hot-index cardinality — feature × model × prompt version × tenant dimensions explode as teams multiply — then PII redaction throughput, since pattern-plus-classifier redaction runs on every payload before sampling decisions can discard it. Privacy risk also scales with kept payloads, not calls: 80M retained traces/day is a breach-impact problem even if each is individually redacted. The design response is explicit budgets per feature for kept traces and judge calls, with sampling rates computed from budget divided by volume rather than fixed percentages.</p>
+<h3 id="failure-drill-redaction-misses-a-new-pii-format">Failure drill: redaction misses a new PII format</h3>
+<p>Monthly, seed synthetic traffic containing novel personal-data formats — a new national ID pattern, card numbers split across tool-call arguments, addresses embedded in retrieved chunks — through ingestion in a test tenant, then search the hot index and payload store for the seeded values. Detection: redaction recall on the seeded set, classifier confidence distribution shifts, and canary strings appearing in any stored payload. Thresholds are strict: a single seeded identifier retrievable in clear text fails the drill; redaction recall below 99.5% on the seeded corpus blocks new feature onboarding. Response path: tighten the affected feature to metadata-only capture (no payloads) while patterns and classifier are updated, purge and reprocess the affected retention window, and notify the privacy owner with the list of traces and viewers from the access audit log. Rollback means reverting the redaction model or pattern set that regressed; degradation means payload capture off, metrics and aggregates continuing so dashboards stay alive. Pass criteria: seeded values unfindable after remediation, purge verified by rescan, access-log review completed within one business day, and the new format added permanently to the seeded corpus.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (observability team): OTel ingestion, streaming aggregates and cost attribution for the five highest-traffic features, payloads off. Phase 1 (privacy owner plus feature teams): redacted payload capture with the tiered sampling policy, trace viewer with access audit. Phase 2 (quality owner): judge sampling stratified by feature risk, drift alerts with statistical thresholds, failure-mining export to the evals platform. Phase 3 (platform team): remaining features onboarded by SDK or gateway capture, per-feature kept-trace and judge budgets enforced. Named owners: ingestion on-call, privacy/data-protection owner, cost-attribution owner for the versioned price table, quality-monitoring owner. Success gates: ingestion lag p95 under 2 minutes with freshness shown on dashboards, cost attribution reconciling to provider invoices within 2% monthly, quality alerts firing within one hour of an injected regression in game days, and zero unredacted seeded PII in monthly drills. Abort criteria: payload access audit gaps, redaction drill failure, or judge spend exceeding its budget two weeks running — each pauses payload capture expansion, not metrics.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://opentelemetry.io/docs/specs/semconv/gen-ai/">OpenTelemetry semantic conventions for generative AI</a></li>
+<li><a href="https://opentelemetry.io/docs/specs/otel/">OpenTelemetry specification</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Sampling/tiering maths 25; trace model completeness 20; privacy/redaction/access 20; quality/drift alerting 20; cost attribution 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"OpenTelemetry traces for every call, metrics aggregated for 100% of traffic, full payloads kept for errors, safety flags, negative feedback, and a per-feature random sample — roughly 8M of a hypothetical 100M daily calls — with PII redaction and access-controlled viewing. Dashboards join latency, versioned-price cost, judge-sampled quality, and drift so a regression alerts within the hour and a single bad answer opens as a complete span tree. Failure mining feeds the evals platform, closing the loop."</p></article><nav class='pager'><a href='0051-design-an-llm-evals-platform-offline-online-release-gates.html'>&larr; Design an LLM Evals Platform (Offline, Online, Release Gates)</a><a class='next' href='0053-design-llm-inference-serving-on-a-gpu-fleet-vllm.html'>Design LLM Inference Serving on a GPU Fleet (vLLM) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-sampling-fractions-must-shrink-as-volume-grows'>Sensitivity: sampling fractions must shrink as volume grows</a><a class='toc-3' href='#failure-drill-redaction-misses-a-new-pii-format'>Failure drill: redaction misses a new PII format</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -119,6 +119,35 @@ Upload spike (event-driven): object storage absorbs it; media workers autoscale 
 
 **Data residency for media?** Pin originals/derivatives to region buckets by user home region; CDN still global for public content, signed URLs region-checked for private.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: bytes punish storage, feeds punish metadata
+
+At $100$ million uploads/day and $3$ MB per original, ingest is $300$ TB/day. Derivatives add about $1.5$ MB per photo, so logical growth is $450$ TB/day and raw capacity growth is roughly $630$ TB/day after the stated $1.4\times$ overhead. Triple uploads and ingest reaches $900$ TB/day, with about $1.35$ PB/day logical growth and $1.89$ PB/day raw. Tenfold uploads mean $1$ billion photos/day, $3$ PB/day of originals alone, $4.5$ PB/day logical growth, and about $6.3$ PB/day raw. Retention and deletion policy therefore become financial architecture: keeping every derivative forever is a choice with a visible daily price, while regenerating rarely viewed sizes from originals trades compute for storage.
+
+Feed reads scale on a separate axis. Today's $400{,}000$ reads/s peak becomes $1.2$ million/s at $3\times$ and $4$ million/s at $10\times$ if daily actives and sessions grow proportionally. Metadata egress at $20$ KB per page rises from about $8$ GB/s to $24$ GB/s and $80$ GB/s. Image egress is larger still: $12.5$ PB/day, averaging roughly $1.2$ Tbps, becomes about $37.5$ PB/day at $3\times$ and $125$ PB/day at $10\times$, or approximately
+
+$$
+1.2\ \text{Tbps} \times 10 = 12\ \text{Tbps average image egress}
+$$
+
+before peak factors. Likes at $5$ billion/day average about $58{,}000$/s, rising to $174{,}000$/s and $580{,}000$/s. What breaks first depends on which driver grows: upload growth saturates derivative workers and moderation queues; viewing growth saturates feed hydration and CDN egress; a celebrity-heavy graph breaks fan-out writes. Pre-signed uploads keep app servers out of the byte path, but they do not make downstream processing free.
+
+### Drill: a stadium moment floods uploads and one celebrity post
+
+Simulate a match-winning goal: uploads triple for twenty minutes, one account with $50$ million followers posts, and derivative workers fall behind. Detection uses derivative-ready p95 above $60$ seconds, moderation queue age above five minutes, fan-out inbox writes per post spiking, feed p95 above $300$ ms, and CDN cache-hit ratio falling as new media URLs proliferate. The media lead prioritises a small feed-sized derivative and blurhash over full-resolution variants, so posts become viewable before every size exists. The feed lead lowers the celebrity pull threshold temporarily, preventing a $50$-million-row inbox write, and serves the author's recent posts from replicated cache. Ranking falls back to chronological candidates if scoring latency threatens the feed budget. Like counters aggregate less frequently and display rounded counts, shedding precision before availability. Rollback restores thresholds gradually after queues drain, then backfills missing derivatives in popularity order. The drill fails if authors cannot see their own posts promptly, even if follower feeds remain fast.
+
+### Rolling out AVIF derivatives
+
+The media PM owns quality and data-saving goals, the media infrastructure lead owns encoders, mobile leads own decoder compatibility, Trust and Safety owns moderation parity, and the SRE lead owns CDN behaviour. AVIF generation begins for $1\%$ of new uploads, with JPEG and WebP still produced so rollback never leaves a post without an image. Clients receive AVIF only when capability reporting and OS version are known to decode it correctly. Promotion requires at least $15\%$ byte savings at equivalent perceptual quality, decode-error rate below $0.1\%$, derivative p95 no worse than the current pipeline, and no rise in reported blurry images. Abort stops advertising AVIF URLs and returns clients to WebP or JPEG while encoders are investigated; already generated AVIF files can remain unused. Storage savings are counted only after old derivatives are safely expired, not when the first AVIF file is written.
+
+The financial model should show storage growth, derivative compute, and CDN egress as separate curves, since each responds to a different product lever. Shorter derivative retention saves storage, better formats save egress, and upload limits save everything, but only the first two can be changed without directly restricting creators.
+
+### Sources
+
+- [Amazon S3 presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+- [Amazon Dynamo paper](https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html)
+
 ## Rubric and closing
 
 Rubric: requirements and consistency stance (15), capacity maths — ingest, storage, egress (25), upload/media pipeline (20), hybrid fan-out (20), counters/privacy/moderation (10), failure handling (10).

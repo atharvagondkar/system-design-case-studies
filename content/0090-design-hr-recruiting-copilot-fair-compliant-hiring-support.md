@@ -98,6 +98,29 @@ AWS: Textract parsing, Bedrock in VPC, Comprehend PII controls. GCP: Document AI
 
 **How is quality-of-hire measured?** 6/12-month performance and retention correlation by source/stage, interpreted cautiously with small samples.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: recruiter minutes and audit slices are the scarce resource
+
+Baseline volume is 1,900 requisitions/year, 640k applications (9k/week at peak), 14k interviews/month, platform/inference about $27k/month, and recruiter review falling from 6 minutes to a 90-second copilot-assisted review — the stated 48k hours/year saved. The residual human load, not the saved load, is what scales:
+
+$$H_{\mathrm{review}}(k)=\frac{640{,}000k\times1.5\ \mathrm{min}}{60}=16{,}000k\ \mathrm{hours/year},\qquad P(k)\approx \$27\mathrm{k}\times k\ \mathrm{/month}$$
+
+At $3\times$: 5,700 requisitions, 1.92M applications, 27k applications/week at peak, 42k interviews/month, about $81k/month platform cost, and 48k hours/year of residual 90-second reviews. At $10\times$: 19,000 requisitions, 6.4M applications, 90k/week peak, 140k interviews/month, about $270k/month, and 160k review hours/year — roughly 80 full-time recruiters doing first-pass review alone, before sourcing, interviews or candidate care. Inference is never the bottleneck; parsing queues scale horizontally. What breaks first at $3\times$ is scheduling exception handling and hiring-manager calibration: 42k interviews/month means timezone, panel-availability and rescheduling edge cases grow faster than the happy path automation removes. At $10\times$ the binding constraint is fairness assurance per slice. Adverse-impact monitoring needs adequate sample sizes per stage, per demographic group, per jurisdiction and per job family; slicing 6.4M applications that finely still leaves small cells for senior or niche roles, so statistical power — not compute — limits how quickly a biased feature can be detected and cleared. The $120k year-one audit/legal/validation budget likewise does not scale down per application: each new jurisdiction or job family re-triggers validation, so audit cost grows with surface area while platform cost grows with volume.
+
+### Failure drill: proxy leakage quietly re-enters screening
+
+Scenario: a model or prompt update improves time-to-shortlist, but the evidence summaries begin rewarding uninterrupted career histories and prestigious-university phrasing; within one quarter the screening-stage pass rate for one demographic group falls to 0.72 of the highest group's rate, below the four-fifths screening threshold, while aggregate quality metrics look better than ever. Detection: stage pass-rate dashboards by group where lawful, computed weekly with statistical tests rather than raw ratios alone; override-rate divergence by recruiter; and quoted-span audits checking whether summaries cite job-related evidence or proxy-flavoured text. A breach sustained over two consecutive weekly computations, or any single computation with both a sub-0.8 impact ratio and statistical significance, triggers the drill path. Response: suspend the screening-summary feature for the affected job families (scheduling and structured-interview support continue), revert to the previous validated model/prompt version, and re-review applications screened during the exposure window with human-only review for those near the threshold. Candidate-facing remediation and regulator documentation follow the jurisdiction rules configured for each market; the independent bias audit is brought forward rather than waiting for the annual cycle. Pass criteria: feature suspended within one business day of confirmed breach, exposure window enumerated exactly from version logs, re-review completed with outcomes logged, and re-launch only after a validation study on historical/simulated funnels shows impact ratios back within screening bounds with adequate sample sizes.
+
+### Rollout and operating plan
+
+Phase 1 (talent-acquisition product lead owns; employment counsel and the data-protection officer co-sign): structured criteria builder with hiring-manager sign-off, evidence-quoting summaries, jurisdiction rule configuration, candidate disclosure and human-review path; gate is a validation-study design approved before any live screening. Phase 2 (recruiting operations lead owns; independent auditor engaged where law requires): pilot requisitions in a limited set of job families and jurisdictions, adverse-impact monitoring per stage from day one, recruiter training on override duties so human review is an active control. Success metrics: time-to-shortlist down toward the 40% target, quality-of-hire correlation at 6/12 months tracked cautiously, candidate complaint and human-review request rates, and impact ratios within bounds. Phase 3 (TA leadership owns scale decisions per stage, not per product): expand only stages and jurisdictions that pass fairness and quality gates; any feature breaching screening thresholds is suspended, not tuned quietly in production. Abort triggers: unexplained impact-ratio breach, candidate-review SLA misses, or a vendor/model change shipped without re-validation. Quarterly bias audits and an annual independent audit where required are standing operating costs, reported alongside cost per hire so cheap-and-biased can never present as efficiency.
+
+### Sources
+
+- [NYC Department of Consumer and Worker Protection, Local Law 144 AEDT FAQ](https://www.nyc.gov/assets/dca/downloads/pdf/about/DCWP-AEDT-FAQ.pdf)
+- [eCFR, Uniform Guidelines on Employee Selection Procedures (29 CFR Part 1607)](https://www.ecfr.gov/current/title-29/subtitle-B/chapter-XIV/part-1607)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

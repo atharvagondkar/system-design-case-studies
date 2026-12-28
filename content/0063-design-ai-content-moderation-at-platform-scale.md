@@ -100,6 +100,29 @@ AWS: S3 + Rekognition-style custom models on SageMaker endpoints, MSK for ingest
 
 **How do you stop adversaries probing thresholds?** Return coarse reason codes, jitter borderline actions with downranking, and monitor accounts whose content clusters just below thresholds.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reviewer economics dominate at every multiple
+
+At $3\times$ uploads — 144M items/day, peak ingest near 4,680 items/s — tier-1 inference costs about $57.6k/day and the 6% escalation to the large model about $51.9k/day, while the uncertain band at 1.9% sends 2.736M items/day toward review before tiering cuts. After duplicate suppression and auto-action bands, human review near 1.14M items/day at $0.55 loaded is roughly $627k/day, dwarfing both model tiers combined. At $10\times$:
+
+$$R_{10\times}=480\mathrm{M}\times1.9\%=9.12\mathrm{M\ band\ items/day},\quad \text{review}\approx3.8\mathrm{M/day}\times\$0.55\approx\$2.09\mathrm{M/day}$$
+
+Total moderation cost approaches $2.46M/day, and the cost per 1,000 items only stays near $5.10 if the band fraction and handling time hold — which is the fragile assumption. What breaks first is not GPU capacity; classifier fleets autoscale and hash checks are cheap. It is reviewer throughput in specific slices: low-resource languages among the 40, novel video formats needing frame-plus-transcript judgement, and appeal queues whose overturn data feeds training. A global 1.9% band hides a language where the band is 8% because the distilled classifier is weak there, so capacity planning must be per language-policy cell, with native-speaker reviewer supply as the long-lead item. Second break is audit statistics: a 5,000-decision daily sample estimating prevalence and false-removal across 40 languages and multiple policies yields tiny per-slice counts; at $10\times$ the sample must grow or be stratified, otherwise the guardrail metrics are noise dressed as assurance. Third, distribution-hold for novel video at 40M videos/day ($10\times$) turns storage and frame-extraction queues into a product-latency problem for creators, pressuring teams to release holds early — exactly when viral harmful formats exploit the gap.
+
+### Failure drill: viral format evades tier-1 in one language
+
+Scenario: a harmful challenge format spreads as short videos with coded captions in a low-resource language; tier-1 scores sit just below the human band, views/hour crosses the 50k re-score trigger only after significant spread, and report volume spikes. Detection: violating-impressions estimate from the audit sample sliced by language, report-rate anomaly per policy area, near-duplicate cluster growth from confirmed cases, and score-distribution drift (PSI above 0.2) in that language slice. Thresholds are slice-level because platform-wide prevalence can stay under 0.5 per 1,000 views while one community is flooded. Containment: Trust & Safety Policy ships a temporary rule plus cluster-hash suppression from confirmed examples within hours, distribution for the cluster is held or downranked pending large-model/human review, and reviewer queues reprioritise by expected harm (reach velocity times severity) while low-severity queues degrade to downrank-only. Rollback means withdrawing the temporary rule and restoring prior thresholds once the retrained classifier passes the frozen gold set for that language, with appeal fast-track for creators caught by the blunt interim rule and overturns fed back as labelled data within 24 hours. Pass criteria: time from first confirmed case to cluster suppression under 6 hours in the drill, violating impressions in the affected slice back under guardrail within 48 hours, false-removal rate for the slice stays under 0.3% of actions, and no other language slice regresses more than 20% relative on overturn rate.
+
+### Rollout and operating plan
+
+This extends the phased plan already sketched with ownership and abort rules. Phase 1 (shadow tier-1 plus hash matching): ML Platform owns latency and cost per 1,000 items, Policy owns gold-set construction per language; gate is recall at least 0.92 on zero-tolerance classes at precision at least 0.98, measured per slice. Phase 2 (auto-action for zero-tolerance and spam only): Trust & Safety Operations owns reviewer capacity planning per language-policy cell, Creator Product owns appeal experience and strike communication; abort expansion if appeal overturns double in any slice. Phase 3 (harassment/misinformation auto-action where precision exceeds 98% in audit): Policy and Legal own threshold sign-off by jurisdiction, Data team owns prevalence estimation and drift alarms. Phase 4 (reinvest reviewer savings into low-resource coverage and handling-time tooling): Finance tracks cost per 1,000 items jointly with violating-impressions rate so savings are never booked by quietly widening the auto-allow band. Weekly operating review reads both guardrails together; a phase that improves prevalence by breaching false-removal does not advance, however good the headline looks.
+
+### Sources
+
+- [Microsoft PhotoDNA FAQ](https://www.microsoft.com/en-us/PhotoDNA/FAQ)
+- [European Commission, Digital Services Act package](https://digital-strategy.ec.europa.eu/en/policies/digital-services-act-package)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

@@ -4,6 +4,9 @@
 <title>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready">Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</span></nav><div class='page-meta'>AI System Design · 1,850 words · ~9 min read</div><article><h1 id="design-ai-migration-for-a-legacy-enterprise-mainframe-to-ai-ready">Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A legacy enterprise runs core processes on a mainframe (COBOL, batch windows, DB2/VSAM) and wants AI-ready data and services without a risky big-bang rewrite. Design the migration: strangler pattern, CDC, dual-run reconciliation and incremental AI use cases.</p>
@@ -135,13 +138,51 @@
 <tr><td>Dual-run period</td><td>2 quarters minimum for financial paths</td><td>Reconciliation tolerance zero for postings</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Mainframe DB2 --CDC log stream--&gt; Kafka -&gt; lakehouse (contracts)
+<figure class="diagram"><svg viewBox="0 0 860 572" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Mainframe DB2 --CDC log stream</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">lakehouse (contracts)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Batch extracts remain as reconciliation baseline</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Strangler facade</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">API layer</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">new services (reads first,</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">writes behind flags with mainframe fallback)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">COBOL rules</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">decision tables + golden-master replay tests</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">AI landing zone: feature/embedding stores, PII tokenised, lineage</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">Reconciliation engine: dual-run outputs compared record-by-record</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Mainframe DB2 --CDC log stream--&gt; Kafka -&gt; lakehouse (contracts)
 Batch extracts remain as reconciliation baseline
 Strangler facade -&gt; API layer -&gt; new services (reads first,
   writes behind flags with mainframe fallback)
 COBOL rules -&gt; decision tables + golden-master replay tests
 AI landing zone: feature/embedding stores, PII tokenised, lineage
-Reconciliation engine: dual-run outputs compared record-by-record</code></pre>
+Reconciliation engine: dual-run outputs compared record-by-record</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design AI Migration for a Legacy Enterprise (Mainframe to AI-Ready)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -180,6 +221,20 @@ Reconciliation engine: dual-run outputs compared record-by-record</code></pre>
 <p><strong>Key COBOL SME retires mid-programme?</strong> Rules capture and golden-master tests front-loaded for their domains; pair programming and recorded walkthroughs as insurance.</p>
 <p><strong>Real-time AI needs data fresher than batch?</strong> CDC streaming path for that domain with freshness SLA and staleness flags in features; batch remains reconciliation truth.</p>
 <p><strong>Regulator asks for lineage of an AI decision?</strong> End-to-end lineage from source table through transforms to feature/model version, exportable per decision.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-batch-window-breaks-before-the-lakehouse-does">Sensitivity: the batch window breaks before the lakehouse does</h3>
+<p>Scale here means transaction growth against a fixed estate. Daily change volume rises from 240 GB to 720 GB at \(3\times\) and 2.4 TB at \(10\times\); the CDC peak at batch close grows from 38k changes/s to roughly 114k/s and 380k/s. Kafka buffering and lakehouse ingestion absorb that with partitions and compute — the $95k/month platform line might reach $200–300k/month at \(10\times\), still small beside dual-run MIPS. The core database growing from 18 TB toward 54 TB or 180 TB is a storage and snapshot problem, solvable with money.</p>
+<div class="math-display">\[H = 6\text{ h} \times (1-0.87) = 0.78\text{ h of headroom}\]</div>
+<p>The binding constraint is that headroom: the 23:00–05:00 window is already 87% utilised by 380 batch jobs, so even 15% growth in batch work — not \(3\times\) — breaches the window unless jobs are re-sequenced, parallelised or moved to CDC-fed incremental processing. CDC capture itself adds overhead on the source: change-data tables and log reads consume the same sysplex capacity the batch needs, so capture for additional tables must be budgeted against the 0.78 h. Second to break is reconciliation throughput: record-by-record comparison of counts, sums and hashes must finish before the next business day; at \(10\times\) change volume the nightly compare becomes a distributed job with its own window, and sampling-based reconciliation for non-financial domains becomes necessary while postings keep zero-tolerance full comparison. Third is people: rules extraction from 4.2M lines of COBOL is SME-bound and does not scale with transaction volume at all — it scales with domains migrated, so a \(10\times\) business with the same estate mainly needs the programme finished before the few COBOL experts retire. AI value scales better: document-intake savings of $140k/month at today's volumes become roughly $420k and $1.4M/month if document volume tracks transactions, which can fund accelerating the migration — but decommission savings still count only after gates pass.</p>
+<h3 id="failure-drill-cdc-lag-plus-a-packed-decimal-transform-bug">Failure drill: CDC lag plus a packed-decimal transform bug</h3>
+<p>Scenario: during month-end batch close, CDC lag grows past the freshness SLA and, simultaneously, reconciliation flags systematic diffs in a payments domain — a packed-decimal sign nibble is being decoded wrongly for negative amounts. Detection: CDC lag per table against batch milestones, reconciliation hash-mismatch rate above the 0.01% unexplained-diff halt threshold, and feature-freshness flags turning stale in the fraud model. Response: that domain's cutover halts automatically; the strangler facade routes reads and writes for the domain back to the mainframe path (the rehearsed rollback), AI features for the domain are quarantined so models fall back to batch-fresh values with staleness flags, and the transform is fixed and replayed from the retained log offset over the affected window. Other domains continue migrating — blast radius by design. Pass criteria: rollback executed within the rehearsal-proven time, replayed data reconciles to zero unexplained diffs for postings, 12 months of golden-master replay passes with the corrected transform, and a negative-amount test pack joins the copybook transform suite before the domain re-enters dual-run.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (data-platform lead + mainframe DBA): CDC from DB2 logs to Kafka and lakehouse with schema contracts, semantic layer for customer/account/claim, reconciliation engine against batch truth; gate is reconciliation pass rate and batch-window headroom never below 10%. Phase 2 (integration lead + COBOL SMEs): API facade, read paths migrated, rules extraction with golden-master replay for priority domains, SME knowledge capture front-loaded for retirement-risk areas. Phase 3 (domain owners + AI product lead): document intake, call summarisation and fraud features on governed replicated data, then write-path migration domain by domain behind flags. Each domain cutover requires reconciliation pass, rollback rehearsal and a freeze check against peak business periods such as year-end. Success gates: three AI use cases live within nine months, zero unreconciled financial discrepancies, batch window never breached. Abort triggers: unexplained diffs above 0.01% halt that domain; window headroom under 5% freezes new capture tables. The programme board reviews MIPS overlap cost monthly, because 18 months of dual-run is the real budget line.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://debezium.io/documentation/reference/3.5/connectors/db2.html">Debezium documentation, connector for Db2 (log-based CDC and change-data tables)</a></li>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -192,7 +247,7 @@ Reconciliation engine: dual-run outputs compared record-by-record</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Strangle, replicate, reconcile, then cut over domain by domain. AI value arrives early on governed replicated data while the ledger stays safe; decommission is earned through reconciliation gates, not announced by programme plan.</p></article><nav class='pager'><a href='0074-design-human-in-the-loop-review-operations-for-ai-decisions.html'>&larr; Design Human-in-the-Loop Review Operations for AI Decisions</a><a class='next' href='0076-forward-deployed-discovery-to-rollout-of-an-enterprise-ai-deployment.html'>Forward-Deployed: Discovery to Rollout of an Enterprise AI Deployment &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-batch-window-breaks-before-the-lakehouse-does'>Sensitivity: the batch window breaks before the lakehouse does</a><a class='toc-3' href='#failure-drill-cdc-lag-plus-a-packed-decimal-transform-bug'>Failure drill: CDC lag plus a packed-decimal transform bug</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

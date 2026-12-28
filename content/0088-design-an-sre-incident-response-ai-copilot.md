@@ -98,6 +98,29 @@ AWS: CloudWatch/AMP, EKS, Bedrock, Systems Manager runbooks. GCP: Cloud Monitori
 
 **How do you prove MTTR impact?** Matched incident-class comparison and replay suite, not raw MTTR trend confounded by incident mix.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: incident storms, not average months, size this system
+
+Baseline demand is 1,450 incidents/month (87 Sev1/2 at 6%), 92k alerts/month before correlation, 38 TB of logs/day, 2.1M metric series, and about $19k/month of inference and telemetry-query cost. The value side was 87 Sev1/2 incidents times a 25% cut on a 74-minute median, about 27 incident-hours/month avoided. Scaling incident volume by $k$ while keeping the Sev mix and MTTR effect fixed:
+
+$$I(k)=1{,}450k,\qquad A(k)=92{,}000k\ \mathrm{alerts/month},\qquad V(k)\approx 27k\ \mathrm{incident\!-\!hours/month\ avoided}$$
+
+At $3\times$: 4,350 incidents/month (261 Sev1/2), 276k alerts, 114 TB logs/day, 6.3M series, roughly $57k/month inference if query patterns per incident are unchanged, and about 81 incident-hours/month avoided. At $10\times$: 14,500 incidents/month (870 Sev1/2, about 29 per day), 920k alerts, 380 TB/day, 21M series, roughly $190k/month, and about 270 incident-hours/month avoided. The averages mislead in two places. First, telemetry cost is driven by cardinality and query concurrency during a storm, not by monthly log volume: $10\times$ series count makes context-builder queries compete with the very dashboards responders are watching, so summarised views and query budgets per incident become mandatory rather than polite. Second, correlation quality degrades non-linearly: with 920k alerts/month, topology-based grouping increasingly merges two genuinely distinct failures that share a dependency, producing one confident but wrong incident. What breaks first at $3\times$ is human approval throughput for the 14 allowlisted actions — responders either rubber-stamp or queue — followed by runbook freshness, because more services onboarded means more stale runbooks cited. At $10\times$ the first hard break is on-call attention itself: 29 Sev1/2 per day means the copilot is effectively always in a major incident, game-day and postmortem-review capacity must scale with it, and the 99.9% copilot availability target needs per-region deployment so one region's outage cannot kill its own helper.
+
+### Failure drill: copilot confidently merges two outages into one
+
+Scenario: a deploy regression in checkout and an unrelated saturation failure in a shared database land within four minutes; correlation folds both into a single incident, the planner ranks rollback as the leading hypothesis with high stated confidence, and the team spends 20 minutes rolling back while the database continues to saturate. Detection metrics: hypothesis falsification checks must run before any mutation approval — if the rollback's predicted symptom (error rate on the new version) does not improve within a pre-declared 5-minute window, the incident automatically re-splits and the second hypothesis is promoted; alert-cluster purity is sampled in postmortems with a target that fewer than 2% of Sev1/2 incidents contain two independent root causes. Degradation path: the incident commander can force a split with one action, the copilot drops to read-only evidence mode for that incident, and comms drafts are frozen until a human re-approves the corrected timeline. Rollback of the copilot change itself means disabling the correlation rule that merged across the database boundary, behind a feature flag, without losing alert ingestion. Pass criteria in game day: re-split occurs within 5 minutes of the failed falsification check, no second unapproved mutation is proposed, the status page never states the wrong single cause as fact, and the postmortem draft records the copilot's misleading hypothesis explicitly rather than quietly rewriting history.
+
+### Rollout and operating plan
+
+Phase 1 (SRE platform lead owns; service owners for the top 10 services co-sign): correlation, evidence packs and freshness-flagged runbook retrieval in read-only mode; gate is replay performance on the 300 historical incidents — time-to-correct-hypothesis under 5 minutes median for known classes and false-lead rate reported, not hidden. Phase 2 (incident-response lead owns): diagnostic planner executing read-only checks and comms drafting, exercised in monthly game days; success metrics are suggestion acceptance rate, comms edit distance, and zero status drafts sent without human approval. Phase 3 (each service owner owns their allowlist entries): reversible actions with blast-radius limits, expanded one action at a time only with incident evidence; abort trigger for any action is a single execution outside its blast radius or approval recorded after execution. Standing operations: publish copilot performance after every Sev1 (hypotheses offered, which proved correct), review runbook staleness weekly with owners, and re-run the replay suite on every model or prompt change. If MTTR by incident class does not improve on matched comparisons after two quarters, autonomy expansion stops and investment shifts back to runbook quality, which the data usually indicts first.
+
+### Sources
+
+- [Google SRE Book (incident management, postmortems, SLO practice)](https://sre.google/sre-book/table-of-contents/)
+- [OpenTelemetry documentation (vendor-neutral traces, metrics and logs)](https://opentelemetry.io/docs/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

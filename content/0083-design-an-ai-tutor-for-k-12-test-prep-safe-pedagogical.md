@@ -99,6 +99,31 @@ AWS: Bedrock/SageMaker, DynamoDB learner state, CloudFront content. GCP: Agent P
 
 **Teacher disagrees with mastery estimate?** Show evidence items behind estimate, allow override that feeds calibration.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the after-school spike sets the unit economics
+
+Baseline is 480k MAU, 95k concurrent at the after-school peak, and 1.6M sessions/day averaging 22 dialogue turns — about 35.2M turns/day. At \$0.11/session, gross inference is \$176k/day, or roughly \$79k/day after the stated 55% saving from small-model hints and cached explanations. Scaling learners proportionally:
+
+$$T_{\mathrm{day}} = 1.6\mathrm{M\ sessions} \times 22\ \mathrm{turns}, \qquad C_{\mathrm{net}} \approx 0.45 \times \$0.11 \times S_{\mathrm{sessions}}$$
+
+At $3\times$: 1.44M MAU, 285k concurrent, 4.8M sessions, 105.6M turns and about \$238k/day net inference. At $10\times$: 4.8M MAU, 950k concurrent, 16M sessions, 352M turns and roughly \$792k/day net — near \$23.8M/month, or about \$4.95 per MAU per month in inference alone at any scale, since nothing in the maths gets cheaper per learner. That constant is the sensitivity: unless routing, caching of head-item explanations and hint-length discipline improve with scale, subscription or school-licence price must clear roughly five dollars per learner-month before content, safeguarding or support costs are counted.
+
+What breaks first is not throughput — inference autoscales — but the human systems around it. Educator review of sampled dialogues, safeguarding escalation handling and generated-item verification all scale with turns and items, and they cannot be autoscaled at 16:00 on a school day. A fixed sampling rate that was thorough at 35M turns/day becomes a rounding error at 352M unless review is risk-stratified by subject, language and distress-signal score. The second break is temporal concentration: 95k concurrent from 480k MAU is already a 20% concurrency ratio compressed into 15:00–20:00 local time; growth within one timezone sharpens that spike, while growth across timezones flattens it — so the same $10\times$ MAU is either a capacity crisis or a non-event depending on geography. Content, by contrast, is sublinear: the 120k-item bank needs depth per misconception, not ten copies, which is precisely why quality review, not item count, rations expansion into new grades and languages.
+
+### Failure drill: a generated item teaches a wrong rule
+
+Scenario: an AI-generated variant on adding fractions passes solver verification because the solver shares the generator's flawed template, and the hint ladder confidently teaches students to add denominators. Detection: item-response telemetry shows an anomalous success pattern — students who saw this item do worse on held-out fraction items than a matched cohort — educator sampling flags the dialogue, and hint-dependence for the skill rises instead of falling. Response: quarantine the item and every variant from the same template within one hour, revert that skill to human-authored items only, and push a corrective worked example to learners who received the wrong hint, flagged to their teachers. Degradation path: generated variants are disabled per-skill, not globally, so unaffected subjects keep their coverage. Pass criteria: quarantine completes within one hour of the flag in the drill, affected learners are enumerated exactly from item-exposure logs, mastery estimates for the skill are recomputed excluding the poisoned item, and template-level solver independence (a verifier that does not share the generator's method) is demonstrated before variants re-enter the bank.
+
+### Rollout and operating plan
+
+Phase 1 (maths and reading, grades 4–10, one curriculum): learning-science owner accountable for the misconception taxonomy and hint policy, child-safety owner for adversarial testing and distress-escalation protocol; gate is zero unsafe-content escapes in red-teaming and educator sign-off on sampled dialogues. Phase 2 (pilot cohort with held-out assessment): efficacy owner runs the pre/post study; expansion requires a measured learning-gain effect with confidence intervals, and hint-dependence falling over time — engagement alone never opens the gate. Abort criteria: any safeguarding escalation mishandled, or mastery gains that vanish on held-out items, stops rollout pending review. Phase 3 (new grades, subjects, languages): each language repeats safety and pedagogy evals before launch, because filters and reading-level adaptation do not transfer by translation. Standing operation: weekly educator review board, monthly cost-per-active-learner reported next to learning gain, and parent/teacher dashboards audited to ensure they show mastery and effort rather than drifting into verbatim surveillance.
+
+### Sources
+
+- [U.S. Federal Trade Commission, Complying with COPPA: Frequently Asked Questions](https://www.ftc.gov/business-guidance/resources/complying-coppa-frequently-asked-questions)
+- [U.S. Department of Education, FERPA (Student Privacy Policy Office)](https://studentprivacy.ed.gov/ferpa)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

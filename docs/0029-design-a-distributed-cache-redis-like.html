@@ -4,6 +4,9 @@
 <title>Design a Distributed Cache (Redis-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-distributed-cache-redis-like">Design a Distributed Cache (Redis-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Distributed Cache (Redis-like)</span></nav><div class='page-meta'>Core System Design · 1,783 words · ~9 min read</div><article><h1 id="design-a-distributed-cache-redis-like">Design a Distributed Cache (Redis-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>In-memory key-value cache with data structures (string, hash, list, set, sorted set), TTL expiry, eviction under memory pressure, replication for availability, persistence optional (RDB snapshots/AOF), clustering/sharding for scale beyond one node. Clients expect sub-millisecond latency, atomic operations (INCR, Lua scripts), pub/sub as bonus. Consistency: cache semantics — stale reads acceptable within replication lag; it is not the source of truth (state this boundary; some users will treat it as DB anyway).</p>
@@ -125,10 +128,27 @@
 <p>Network: 5M ops/s × 1 KB = 5 GB/s aggregate, ~156 MB/s (~1.25 Gbit/s) per primary at 32 shards, before replication traffic. Hot key: one key at 500k ops/s exceeds a shard; needs key splitting/replication reads.</p>
 <p>Persistence cost: AOF fsync every second, fork for snapshot copy-on-write can approach double memory transiently if most pages are touched — provision headroom or replicas snapshot instead.</p>
 <h2 id="api-and-data-model">API and data model</h2>
-<pre><code>GET/SET key value EX ttl NX|XX ; DEL ; INCR ; EXPIRE/TTL
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="API and data model" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">GET/SET key value EX ttl NX|XX ; DEL ; INCR ; EXPIRE/TTL</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">HSET/HGETALL, LPUSH/LPOP, SADD/SMEMBERS, ZADD/ZRANGE (sorted sets)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">MULTI/EXEC transactions; EVAL Lua script (atomic); pipeline batches</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Cluster: hash slot = CRC16(key) mod 16384; slot</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">node mapping; MOVED/ASK redirects</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>GET/SET key value EX ttl NX|XX ; DEL ; INCR ; EXPIRE/TTL
 HSET/HGETALL, LPUSH/LPOP, SADD/SMEMBERS, ZADD/ZRANGE (sorted sets)
 MULTI/EXEC transactions; EVAL Lua script (atomic); pipeline batches
-Cluster: hash slot = CRC16(key) mod 16384; slot -&gt; node mapping; MOVED/ASK redirects</code></pre>
+Cluster: hash slot = CRC16(key) mod 16384; slot -&gt; node mapping; MOVED/ASK redirects</code></pre></details></figure>
 <pre><code>Entry: key, value (typed encoding: int, embstr, raw; ziplist/listpack for small collections)
 Metadata: expiry time, LRU/LFU clock, refcount/encoding
 Replication: primary -&gt; replicas async stream of commands; replica offset tracking
@@ -148,7 +168,15 @@ Proxy option for non-cluster clients (Twemproxy/Envoy) at latency cost</code></p
 <p><strong>Cache usage patterns.</strong> Cache-aside (app reads cache, miss → DB → populate) default; write-through/write-behind for specific cases. Stampede protection: request coalescing/locking per key, stale-while-revalidate (serve stale, one refresher), probabilistic early expiry. Negative caching for missing keys with short TTL. Hot key mitigation: local in-process cache tier (seconds TTL) in app, key replication/splitting for counters (sharded INCR summed on read).</p>
 <p><strong>Data structures as features.</strong> Sorted sets → leaderboards/rate limits; streams → lightweight queue; HyperLogLog → uniques; bitmaps → presence; Lua → atomic compound ops (rate limiter). Each structure's complexity documented; <code>KEYS *</code> and giant <code>SMEMBERS</code> banned in production (SCAN cursor instead) because single-threaded node blocks for everyone.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code> App clients (cluster-aware, cache-aside)
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">slots 0-...  |  cluster bus   | slots ...</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">1-thread loop|  gossip/elect  | 1-thread loop</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>App clients (cluster-aware, cache-aside)
         |  slot = CRC16(key) mod 16384
         v
  +--------------+   MOVED/ASK    +--------------+
@@ -161,7 +189,7 @@ Proxy option for non-cluster clients (Twemproxy/Envoy) at latency cost</code></p
  [Replica AZ-2]                   [Replica AZ-3]
  RDB/AOF from primary/replica --&gt; object-storage backup
  Miss: app --&gt; DB (coalesced) --&gt; SET key EX ttl+jitter
- Hot key: local app cache / split key; evict: sampled LFU</code></pre>
+ Hot key: local app cache / split key; evict: sampled LFU</code></pre></details></figure>
 <h2 id="alternates-and-trade-offs">Alternates and trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Approach</th><th>Wins when</th><th>Loses when</th></tr></thead><tbody>
 <tr><td>Redis-like in-memory (chosen)</td><td>Latency, structures, ecosystem</td><td>Memory cost; durability limits</td></tr>
@@ -195,11 +223,27 @@ Proxy option for non-cluster clients (Twemproxy/Envoy) at latency cost</code></p
 <p><strong>Cache invalidation strategy?</strong> TTL default; explicit delete on write (cache-aside), versioned keys for config-like data, pub/sub invalidation for local tiers.</p>
 <p><strong>Memory cost optimisation?</strong> Smaller values (compression for &gt;1 KB), listpack thresholds, LFU eviction, tiered RAM+SSD for colder data (verify current product names/limits in vendor docs).</p>
 <p><strong>Pub/sub reliability?</strong> Fire-and-forget; use streams with consumer groups when delivery matters.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-memory-command-cpu-and-the-hot-shard">Sensitivity: memory, command CPU and the hot shard</h3>
+<p>Start from a 1 TB working set, about 1B keys at 1 KB, 5M ops/s, and 32 primaries with 32 replicas (\(32+32=64\) nodes). Each primary then holds roughly 31 GB and serves about 156k ops/s, already close to the assumed 150k simple-ops ceiling for one command thread. If both data and traffic triple, the fleet needs about 96 primaries and 96 replicas to preserve the same per-node load; aggregate value traffic rises from 5 GB/s to 15 GB/s before replication. At ten times, the equivalent design is roughly 320 primaries plus 320 replicas, 10 TB of working set, 50M ops/s, and 50 GB/s of client value traffic. That is operable only with automated slot balancing, because manual resharding and gossip-driven failure detection become the product.</p>
+<p>The sizing rule is a maximum, not a sum:</p>
+<div class="math-display">\[N_{\text{primary}}=\max\left(\left\lceil\frac{\text{working set}}{50\ \text{GB}}\right\rceil,\left\lceil\frac{\text{ops/s}}{150{,}000}\right\rceil\right).\]</div>
+<p>Value size changes the answer sharply. If average values fall from 1 KB to 50 B while key count stays at 1B, payload drops to 50 GB but 70-100 B of per-key overhead still implies roughly 120-150 GB resident, so a naive payload calculation under-provisions by about 3x. Conversely, 10 KB values make network and replication bandwidth bind before command CPU. What breaks first at 3x is therefore the hottest primary, especially a 500k ops/s hot key that no amount of average fleet capacity fixes. At 10x, snapshot fork memory, AOF rewrite, replica full-sync bandwidth, and slot-migration time break next; a replica catching up on 31 GB is routine, while hundreds doing so after an AZ event can saturate the network that clients need.</p>
+<h3 id="drill-kill-a-primary-during-a-popular-key-expiry">Drill: kill a primary during a popular-key expiry</h3>
+<p>In staging, expire a synthetic hot key, kill its primary, and replay cache-aside traffic at twice normal miss rate. Watch failover time against the 30-second target, hit ratio, <code>evicted_keys</code>, replica offset lag, p99 latency, MOVED/ASK rate, and database queries generated by misses. A healthy response promotes a replica, clients back off with jitter, request coalescing allows one loader per key, and stale-while-revalidate serves the previous value for a bounded window. Degradation levers are explicit: enable the local in-process tier for the hot key, split a counter key, pause slot migration and snapshot jobs, and rate-limit miss traffic to the database even if some requests receive stale data. Rollback means returning traffic to the prior slot map only if the promoted replica is unhealthy; otherwise, do not flap ownership back during the incident. Abort the drill if database load exceeds its agreed ceiling or p99 stays above 2 ms for five minutes after failover.</p>
+<h3 id="rollout-and-migration-discipline">Rollout and migration discipline</h3>
+<p>Introduce a new eviction policy, encoding threshold, or cluster topology on one shard group, then migrate hash slots in small batches during low traffic with replication lag checked before each batch. The cache-platform team owns slot movement and failover, application owners own TTL jitter and stampede protection, database owners set the miss-load ceiling, and SRE owns AZ placement. Success requires hit ratio within 2 percentage points of baseline, p99 under 1 ms intra-AZ, no sustained eviction spike, and replica lag returning to near zero after migration. Stop migration if p99 exceeds 2 ms, hit ratio falls more than 2 points, memory fragmentation pushes resident memory above the safe watermark, or clients show a rising redirect loop. Because this is a cache, the acceptable rollback is usually to discard and rewarm; that option disappears for queues or rate-limit state, which must be labelled and migrated as data, not cache.</p>
+<p>Replication choice also changes the bill. Moving from one replica to two for the hottest shard groups raises node count by about 16 nodes at baseline, 48 at 3x, and 160 at 10x if applied everywhere. Apply that insurance selectively to shards whose loss would stampede a fragile database, not uniformly to keys that can be rebuilt cheaply from a primary store.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/operate/rs/7.8/databases/durability-ha/">Redis, Durability and high availability</a></li>
+<li><a href="https://valkey.io/">Valkey project</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/consistency boundary (15), memory/overhead/throughput maths (25), sharding/replication/failover (20), eviction/expiry (20), usage patterns/stampede (15), failure handling (5).</p>
 <p>Closing: "Shard by hash slot across single-threaded nodes — atomicity without locks — replicate asynchronously across AZs, and let sampled LFU eviction plus TTLs manage memory. Per-key overhead decides real capacity, so small-collection encodings and value-size discipline matter as much as node count. Clients use cache-aside with coalescing and TTL jitter to prevent stampedes, hot keys get local tiers or splitting, and failover trades a few lost writes for thirty-second recovery, which is the right bargain for a cache."</p></article><nav class='pager'><a href='0028-design-a-wallet-upi-style-instant-payments.html'>&larr; Design a Wallet / UPI-Style Instant Payments</a><a class='next' href='0030-design-a-distributed-key-value-store-dynamo-style.html'>Design a Distributed Key-Value Store (Dynamo-style) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-memory-command-cpu-and-the-hot-shard'>Sensitivity: memory, command CPU and the hot shard</a><a class='toc-3' href='#drill-kill-a-primary-during-a-popular-key-expiry'>Drill: kill a primary during a popular-key expiry</a><a class='toc-3' href='#rollout-and-migration-discipline'>Rollout and migration discipline</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

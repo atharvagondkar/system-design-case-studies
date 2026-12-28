@@ -4,6 +4,9 @@
 <title>Design Insurance Claims AI (FNOL to Settlement Support) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-insurance-claims-ai-fnol-to-settlement-support">Design Insurance Claims AI (FNOL to Settlement Support)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Insurance Claims AI (FNOL to Settlement Support)</span></nav><div class='page-meta'>AI System Design · 1,880 words · ~9 min read</div><article><h1 id="design-insurance-claims-ai-fnol-to-settlement-support">Design Insurance Claims AI (FNOL to Settlement Support)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An insurer wants AI support from first notice of loss (FNOL) to settlement: intake across app/phone/email, coverage verification, damage assessment from photos, fraud scoring, reserving support and adjuster copiloting. Regulated decisions and claimant trust set the limits.</p>
@@ -135,12 +138,47 @@
 <tr><td>Adjuster queue</td><td>Remaining 8,680/day</td><td>Copilot summary cuts handling 38 min to 24 min</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>FNOL (app/call/email) -&gt; structured intake + missing-info prompts
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">FNOL (app/call/email)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">structured intake + missing-info prompts</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">coverage engine (deterministic rules decide; LLM explains)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">damage vision (confidence per panel) + fraud score (rules+GBM)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">clean + under threshold</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">auto-approve (audit-sampled)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">else</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">adjuster copilot queue (never auto-deny on fraud)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="458" text-anchor="middle">Reserve recommender</text>
+<line class="dg-arrow" x1="258" y1="454" x2="306" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">adjuster confirms</text>
+<line class="dg-arrow" x1="554" y1="454" x2="602" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="458" text-anchor="middle">payment via core system</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>FNOL (app/call/email) -&gt; structured intake + missing-info prompts
   -&gt; coverage engine (deterministic rules decide; LLM explains)
   -&gt; damage vision (confidence per panel) + fraud score (rules+GBM)
      |- clean + under threshold -&gt; auto-approve (audit-sampled)
      |- else -&gt; adjuster copilot queue (never auto-deny on fraud)
-Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code></pre>
+Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design Insurance Claims AI (FNOL to Settlement Support)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -155,7 +193,7 @@ Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline: damage estimate MAPE &lt;18% on held-out settled claims; fraud model AUC and precision@referral-capacity; coverage-rule test suite of 2,000 scenarios must pass 100%. Online: leakage audits on 3% of auto-approved claims, cycle time, complaint rate, overturned decisions. Fairness slices by region, age band and channel; pricing-adjacent features reviewed for proxy discrimination.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Inference and vision ~$0.95/claim x 14k = $13.3k/day. Adjuster time saved 14 min x 8,680 x $0.85/min = $103k/day. Leakage control is the swing factor: 1% leakage on $18M daily claim payments = $180k/day, dwarfing AI cost — hence audit sampling and threshold discipline before expanding auto-approval.</p>
+<p>Inference and vision ~\(0.95/claim x 14k =\)13.3k/day. Adjuster time saved 14 min x 8,680 x \(0.85/min =\)103k/day. Leakage control is the swing factor: 1% leakage on \(18M daily claim payments =\)180k/day, dwarfing AI cost — hence audit sampling and threshold discipline before expanding auto-approval.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Begin with motor claims: structured FNOL, deterministic coverage, photo damage estimation, auto-approve under $1,500 with 3% leakage audit. Phase 1: shadow scoring on closed claims to validate damage MAPE and fraud precision at referral capacity. Phase 2: live auto-approval for the clean segment; gate on leakage audit and complaint rate, not cycle time alone. Phase 3: home contents and higher thresholds only if leakage stays at or below baseline for a full quarter including a storm event. Denials remain human-decided throughout, with rule-trace explanations.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +217,21 @@ Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code>
 <p><strong>How do you explain a coverage decision?</strong> Rule trace rendered in plain language with policy clause references; adjuster approves wording for adverse outcomes.</p>
 <p><strong>What if the fraud model drifts after a storm?</strong> Segment metrics by event vs attritional claims; thresholds frozen during declared events, reviewed after.</p>
 <p><strong>How are vulnerable claimants handled?</strong> Vulnerability signals switch to human-led path, longer deadlines, no automated chasing messages.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-leakage-and-adjuster-hours-dwarf-inference-at-any-scale">Sensitivity: leakage and adjuster hours dwarf inference at any scale</h3>
+<p>Hold the mix constant — 62% motor, 6.2 photos per claim, 38% auto-approved under the $1,500 threshold, $0.95 inference per claim — and scale intake. At \(3\times\) the insurer sees 42,000 claims/day, about 261,000 photos/day, 15,960 straight-through approvals and 26,040 claims/day entering the adjuster queue. At \(10\times\): 140,000 claims/day, roughly 870,000 photos/day, 53,200 auto-approvals and 86,800 queued claims. Inference grows politely, to about $39.9k/day and $133k/day. The adjuster queue does not: at the copilot-assisted 24 minutes per queued claim,</p>
+<div class="math-display">\[\text{adjuster-hours/day}=\frac{\text{queued claims}\times24}{60}\]</div>
+<p>which is already about 3,472 hours/day at baseline, roughly 10,416 at \(3\times\) and 34,720 at \(10\times\). No hiring plan closes that gap; the only levers are raising the auto-approve threshold or share, deflecting missing-information chasing, or accepting cycle-time blowout — and each lever trades directly against leakage.</p>
+<p>Leakage is the real sensitivity. Daily claim payments of $18M at baseline imply about $54M at \(3\times\) and $180M at \(10\times\) if average severity holds, so each 1% of leakage costs roughly $540k/day and $1.8M/day respectively, versus inference bills an order of magnitude smaller. A threshold increase that lifts auto-approval from 38% to, say, 50% relieves the queue but puts more payment volume beyond pre-payment human eyes, so the 3% leakage audit sample must grow in absolute terms and stay stratified by repairer, region and claim type. Fraud referral capacity breaks in parallel: precision \(\ge 0.60\) at referral capacity is meaningless if SIU can only work a fixed number of referrals while scored volume rises tenfold, because either the referral threshold rises (missing fraud) or the queue ages (paying first, investigating later). Vision throughput, by contrast, is a purchasable commodity: 870,000 images/day at a 4-second budget is about 967 image-seconds per second of wall time, an autoscaling problem, not a staffing one. Storm surge compounds everything, since the \(5\times\) regional spike now lands on a much larger base.</p>
+<h3 id="failure-drill-recycled-photos-pass-during-a-storm-surge">Failure drill: recycled photos pass during a storm surge</h3>
+<p>Scenario: during a declared storm event, an organised group resubmits damage photos from prior claims with cropped borders and stripped EXIF, timed to coincide with the surge when thresholds are frozen and adjusters are triaging by habitability. Detection signals: perceptual-hash near-duplicates against the prior-claims corpus, damage-geometry inconsistency with the claimed vehicle panel, velocity clustering by bank account, device and repairer, and a sudden rise in auto-approval rate within the affected postcodes relative to the event baseline. The drill seeds recycled-photo claims into a simulated surge and measures time-to-flag. Response: auto-approval is suspended for the implicated segment only (postcode cluster plus repairer network), those claims route to SIU with the hash evidence attached, claimants receive a neutral request for additional photos rather than an accusation, and payments already released enter post-payment recovery review. The rest of the storm queue keeps flowing so genuine claimants are not punished for the attack. Pass criteria: at least 95% of seeded recycled sets flagged before payment, false-flag rate on genuine storm claims under 2%, segment suspension executed within one hour of confirmation, and no automated denial issued at any point.</p>
+<h3 id="operating-plan-threshold-changes-are-capital-decisions">Operating plan: threshold changes are capital decisions</h3>
+<p>The claims director owns auto-approve thresholds and cycle-time targets; the chief actuary owns reserving and leakage measurement; SIU owns fraud referral capacity and precision; the ML platform lead owns damage/fraud model versions; compliance owns denial wording and vulnerable-claimant handling. Sequence expansion by line and threshold step, never both at once: motor first, then home contents, then threshold increases in small increments, each held for a full quarter including a storm event before the next step. Gates: leakage audit at or below baseline, damage MAPE under 18% on settled claims, fraud precision at least \(0.60\) at actual SIU capacity, complaint and overturn rates not worse than the human-only baseline, fairness slices by region, age band and channel within tolerance. Abort and roll back the last threshold step if leakage exceeds baseline for two consecutive audit cycles, if reserve strengthening traces to copilot recommendations, or if complaint rates rise in any vulnerability segment. Weekly operations review reports cycle time and leakage together; reporting speed without leakage is treated as a reporting defect.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://content.naic.org/insurance-topics/artificial-intelligence">National Association of Insurance Commissioners, Artificial Intelligence topic page</a></li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +244,7 @@ Reserve recommender -&gt; adjuster confirms -&gt; payment via core system</code>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Rules decide coverage, models estimate and prioritise, humans own denials and complex settlements. The economics hinge on leakage and cycle time, not inference cost, so audit sampling and threshold governance are first-class parts of the architecture.</p></article><nav class='pager'><a href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>&larr; Design Legal Contract AI (Review, Redlines, Clause Library)</a><a class='next' href='0067-design-customer-vpc-private-ai-deployment-restricted-egress.html'>Design Customer-VPC / Private AI Deployment (Restricted Egress) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-leakage-and-adjuster-hours-dwarf-inference-at-any-scale'>Sensitivity: leakage and adjuster hours dwarf inference at any scale</a><a class='toc-3' href='#failure-drill-recycled-photos-pass-during-a-storm-surge'>Failure drill: recycled photos pass during a storm surge</a><a class='toc-3' href='#operating-plan-threshold-changes-are-capital-decisions'>Operating plan: threshold changes are capital decisions</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

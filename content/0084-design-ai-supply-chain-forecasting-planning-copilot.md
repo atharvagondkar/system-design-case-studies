@@ -98,6 +98,35 @@ AWS: S3 lakehouse, SageMaker forecasting, QuickSight planner views. GCP: BigQuer
 
 **New product launch with no history?** Analogue-based forecast with wide quantiles, rapid weekly reforecast as sales land, launch inventory staged.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: series multiply, planners do not
+
+The assortment maths is 85k SKUs across 420 locations, giving 35.7M SKU-location series, of which 61% — about 21.8M series — sell less than once a week. A daily forecast over the 12-week horizon means roughly
+
+$$P_{\mathrm{cycle}} = 35.7\mathrm{M\ series} \times 84\ \mathrm{days} \approx 3.0\mathrm{B\ forecast\ points}$$
+
+per planning cycle. Grow the business $3\times$ (more locations, wider assortment, or both) and that becomes 107M series and about 9.0B points; at $10\times$ it is 357M series and 30B points, with the sparse long tail alone reaching roughly 218M series. Compute at \$74k/month extrapolates to \$222k and \$740k, but that is the easy part: hierarchical reconciliation across SKU, category, region and location must still close exactly, and reconciliation cost grows with the number of hierarchy nodes and constraints, not just leaf series. Safety stock is where errors turn into cash:
+
+$$SS = z_{\alpha}\,\sigma_{\mathrm{demand\ over\ lead\ time}}$$
+
+so a 10% overestimate of $\sigma$ inflates safety stock by 10% on every series it touches; against \$640M of working capital, each 1% of inventory is \$6.4M, and at $10\times$ scale the same percentage error is \$64M of trapped cash.
+
+The first break is human, again: the exception queue is targeted below 800/day, and if the exception rate per series merely stays constant, $3\times$ growth produces about 2,400 exceptions/day and $10\times$ about 8,000 — an order of magnitude beyond planner review capacity. Exception ranking by margin impact must therefore get sharper as scale grows, or planners rubber-stamp and override quality collapses. The second break is data latency: promo, price and weather joins at location-day grain must remain point-in-time correct across 357M series, and a single late ERP feed silently poisons a whole category's vintage. Forecast accuracy itself is comparatively scale-robust — WMAPE on dense head SKUs may even improve with more data — which is why the sensitivity story is queue capacity and working-capital exposure, not model quality.
+
+### Failure drill: a duplicated promo flag doubles a category forecast
+
+Scenario: an ERP interface replay duplicates promotion flags for a beverage category across all 420 locations, and the uplift model reads a double promotion where none exists; the weekly forecast for the category jumps 38% and replenishment recommendations follow. Detection: forecast-vintage diffing alerts when any category's week-1 forecast moves more than 15% versus the prior vintage without a corresponding price or distribution change; promo-flag counts per category breach their historical envelope; inventory simulation shows cover weeks breaching category maxima. Response: freeze auto-replenishment for the category, revert planning to the previous forecast vintage, and require planner approval for orders above the value threshold until the feed is reconciled. Degradation is surgical — other categories keep the new vintage. Pass criteria: alert before purchase orders are released in the drill, zero auto-orders placed against the poisoned vintage, root cause identified to the specific interface replay, and a point-in-time data-quality check on promo flags added to the ingestion contract before the category unfreezes.
+
+### Rollout and operating plan
+
+Phase 1 (data platform and backtests): data-engineering owner accountable for point-in-time promo/price history; demand-planning lead owns rolling-origin backtests across promo and holiday periods. Gate: WMAPE and bias reported by category and location tier, including the sparse tail, not just head SKUs. Phase 2 (pilot categories with planner copilot): category planners own override reason codes; inventory simulation must show stockout reduction without inventory value rising before any live order uses the recommendations. Abort: override value-add persistently negative (planners beating the model and being ignored), or exception queue above 800/day sustained, pauses expansion. Phase 3 (auto-replenish stable C-class, S&OP integration): supply-chain VP owns service-level targets per category, finance verifies working-capital release; auto-replenish expands only where forecast bias stays within tolerance for a full quarter. Standing operation: monthly override-bias review by category, quarterly lead-time and service-level recalibration, and forecast vintages retained so every order can be traced to the exact forecast that justified it.
+
+### Sources
+
+- [Hyndman & Athanasopoulos, Forecasting: Principles and Practice (3rd ed.)](https://otexts.com/fpp3/)
+- [Croston (1972), Forecasting and stock control for intermittent demands](https://doi.org/10.1057/jors.1972.47)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

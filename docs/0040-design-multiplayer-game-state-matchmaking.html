@@ -4,6 +4,9 @@
 <title>Design Multiplayer Game State &amp; Matchmaking · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-multiplayer-game-state-matchmaking">Design Multiplayer Game State &amp; Matchmaking</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Multiplayer Game State &amp; Matchmaking</span></nav><div class='page-meta'>Core System Design · 1,897 words · ~9 min read</div><article><h1 id="design-multiplayer-game-state-matchmaking">Design Multiplayer Game State &amp; Matchmaking</h1>
 <blockquote>Hypothetical teaching numbers for case 40; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design matchmaking and authoritative game state for a 5v5 competitive game: queue, form fair matches quickly, run matches at fixed tick rate, handle disconnects/reconnects, ranked ratings, anti-cheat signals. Objective: p95 queue time under 60 s for median skill, server tick 64 Hz with simulation budget inside 15.6 ms, reconnect within 30 s without losing match state. Constraints: skill distribution is bell-shaped so top/bottom players wait longest; regions matter (ping over 80 ms ruins play); cheaters and smurfs poison both matches and ratings.</p>
@@ -149,12 +152,44 @@ matches(match_id, mode, region, server_id, started_at, state, result)
 match_players(match_id, player_id, team, stats JSONB, disconnects)</code></pre>
 <p>Ratings update only from server-signed results; clients never report their own outcomes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Players -&gt; matchmaking queues (region, mode, skill-indexed)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Players</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">matchmaking queues (region, mode, skill-indexed)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Matcher (1s tick): anchors + widening skill bands + ping check</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">allocator reserves game server (regional fleet)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">join tokens</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Clients send inputs only; server simulates authoritatively (64Hz)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">delta snapshots (relevance-culled)</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">clients</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Telemetry/replays</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">object storage; ratings updated post-match</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Players -&gt; matchmaking queues (region, mode, skill-indexed)
 Matcher (1s tick): anchors + widening skill bands + ping check
   -&gt; allocator reserves game server (regional fleet) -&gt; join tokens
 Clients send inputs only; server simulates authoritatively (64Hz)
   -&gt; delta snapshots (relevance-culled) -&gt; clients
-Telemetry/replays -&gt; object storage; ratings updated post-match</code></pre>
+Telemetry/replays -&gt; object storage; ratings updated post-match</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Matchmaking service maintains per-(region, mode) queues indexed by skill. A matcher runs every second: it takes longest-waiting players as anchors, searches expanding skill bands (band width grows with wait time, for example ±100 rating at 0 s to ±400 at 90 s), balances teams by rating sum and role preferences, and checks ping constraints to candidate server regions. Parties are matched as units with party-size parity preferred (a 5-stack should not face five solos). New players have high rating sigma, so they are matched with other high-sigma players and their rating moves fast; smurf detection uses performance-versus-rating divergence to accelerate placement.</p>
 <p>When a match forms, an allocator picks a game server from the regional fleet (Kubernetes/Agones-class orchestration), reserves it, and issues join tokens. Game server is authoritative: clients send inputs only, server simulates at 64 Hz, sends delta snapshots with relevance filtering (entities far or occluded update at lower rate). Client-side prediction plus server reconciliation hides latency for the local player; lag compensation rewinds hit registration by the shooter's ping, capped (for example 200 ms) to bound unfairness. Disconnect: server keeps player state, AI/backfill rules by mode, reconnect token valid for the match; repeated abandonment feeds trust score and queue penalties.</p>
@@ -188,12 +223,27 @@ Telemetry/replays -&gt; object storage; ratings updated post-match</code></pre>
 <p><strong>A region's fleet is at capacity during a tournament.</strong> Shed casual queues, spin burst capacity in adjacent region with ping warning, protect ranked; allocator priorities are policy, decided before the incident.</p>
 <p><strong>Cheating reports spike after a patch.</strong> Check server-side detection stats and replay samples, verify a validation hole did not open (new ability bypassing movement checks), ban wave with hardware signals, communicate actions taken.</p>
 <p><strong>Reconnect abuse: players disconnect to dodge losses.</strong> Abandonment counts as loss after grace period, escalating queue penalties, rating protection only for verified server-side failures.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-hosts-egress-and-the-thin-tails">Sensitivity: hosts, egress and the thin tails</h3>
+<p>Tripling concurrency to \(4.5\)M players in match means \(450{,}000\) concurrent \(5\)v\(5\) matches and, at four matches per eight-core host, about \(112{,}500\) hosts at peak. Raw snapshot egress scales from \(1.5\) Tbps to \(4.6\) Tbps, or roughly \(0.9\) Tbps after the assumed \(5\times\) delta-compression and relevance-culling gain; queue arrivals approach \(75{,}000\) players/s. Regional fleets, not the matcher algorithm, become the procurement problem, because warm capacity must exist where ping is acceptable rather than wherever hosts are cheap. At \(10\times\) — \(15\)M concurrent, \(1.5\)M matches, \(375{,}000\) hosts, \(15\) Tbps raw and about \(3\) Tbps culled — tick CPU is the binding constraint: every match must simulate inside \(15.6\) ms at \(64\) Hz, so packing more matches per host trades directly against hit-registration quality. Matchmaking also changes character. Median bands fill instantly, but the top \(0.1\%\) band grows in absolute numbers while remaining thin per region, mode and input pool; splitting queues by platform or input method can make a bigger game feel emptier at the extremes. Cost per concurrent player-hour, not DAU, is the number finance should watch.</p>
+<div class="math-display">\[Hosts_{peak} \approx \frac{Players_{concurrent}}{10 \times MatchesPerHost} = \frac{1{,}500{,}000}{40} \approx 37{,}500\]</div>
+<p>Any sensitivity that changes tick rate, players per match or matches per host moves this denominator, and with it the entire regional fleet bill.</p>
+<h3 id="failure-drill-an-az-loss-during-ranked-peak">Failure drill: an AZ loss during ranked peak</h3>
+<p>Simulate losing one availability zone holding \(20\%\) of a region's ranked matches at evening peak. Detection is immediate and specific: game-server health failures above \(2\%\) of the regional fleet in two minutes, allocator success rate below \(98\%\), and queue p95 for median skill crossing \(60\) s. Existing matches on surviving hosts continue untouched; matches on lost hosts restore from five-second snapshots onto standby capacity where state is intact, otherwise they void with no rating change and no abandonment penalty. New ranked allocation pre-empts casual warm pools, casual tick rate may drop before ranked does, and cross-region overflow is offered only with the ping consequence shown to the player. Rollback here means draining the impaired zone from allocation until host health, snapshot restore time and tick overruns return to baseline for thirty minutes. The drill passes if no player is charged a loss for a server failure, reconnect succeeds within \(30\) s for restored matches, and matchmaker shards for other regions show no queue contagion. Rating integrity is audited afterwards from server-signed results alone.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Roll netcode, matchmaking and rating changes separately, because each has a different blast radius. A new matcher policy shadows live queues first, scoring the matches it would have formed against actual wait time, skill spread and predicted win probability; then it serves one casual mode in one region, then ranked off-peak, then ranked peak. Gameplay engineering owns simulation and tick budget, matchmaking owns queue quality, live operations owns fleet capacity and incident policy, and anti-cheat owns detection thresholds and ban waves. Promotion gates: median-skill queue p95 under \(60\) s, expected win probability concentrated near \(50\%\), tick overruns below \(0.1\%\) of ticks, disconnect and reconnect success at baseline, and no rise in one-sided match rate. Abort if top-band waits double, party-versus-solo fairness complaints spike with telemetry to match, or server CPU headroom falls under \(20\%\) at peak. Seasonal resets and placement changes are announced as rating events, never smuggled in as matcher tweaks.</p>
+<p>Seasonal content releases distort every average in this plan, because a new mode splits queues while a ranked reset floods placement matches with high-uncertainty players. Capacity and matcher tuning therefore need event calendars: warm pools sized for launch weekends, placement pools monitored separately, and rating-change communications prepared before queues lengthen. Treating launch day as ordinary peak traffic guarantees that the players most eager to return meet the worst matchmaking of the season.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://agones.dev/site/docs/getting-started/create-fleet/">Agones game server fleet documentation</a></li>
+<li><a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2018/03/trueskill2.pdf">Microsoft Research, TrueSkill 2 rating system</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Matchmaking quality/wait tradeoff 25; authoritative simulation and netcode 25; fleet capacity maths 20; rating and integrity 15; failure/reconnect handling 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Separate the queueing problem from the fleet problem. Matchmaking anchors on longest-waiting players, widens skill bands with wait time, balances teams and party sizes, and respects ping caps; allocation then places the match on an authoritative 64 Hz server that takes inputs only, predicts on the client, and reconciles against server truth. At a hypothetical 150k concurrent matches, delta snapshots and relevance culling keep egress survivable. Ratings move only on server-signed results, with uncertainty-aware placement so new and smurf accounts converge fast."</p></article><nav class='pager'><a href='0039-design-an-a-b-testing-experimentation-platform.html'>&larr; Design an A/B Testing / Experimentation Platform</a><a class='next' href='0041-design-a-multi-cloud-llm-agent-platform-deployment.html'>Design a Multi-Cloud LLM / Agent Platform Deployment &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-hosts-egress-and-the-thin-tails'>Sensitivity: hosts, egress and the thin tails</a><a class='toc-3' href='#failure-drill-an-az-loss-during-ranked-peak'>Failure drill: an AZ loss during ranked peak</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

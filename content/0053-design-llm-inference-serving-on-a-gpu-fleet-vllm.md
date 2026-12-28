@@ -116,6 +116,29 @@ NCCL/tensor-parallel topology is intra-node; keep TP groups within one host unle
 
 **GPU supply halved for a month.** Protect interactive SLO: shed batch, route easy traffic to smaller model, tighten max_tokens/context quotas, burst to managed API.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: linear GPU maths, non-linear operational pain
+
+Tripling peak starts to 3,600/s at 400 output tokens each demands 1.44M output tokens/s; at the assumed 2,560 tok/s per TP=2 replica that is about 564 replicas, or 1,128 GPUs, with prefill load rising to 5.4M input tokens/s. At $10\times$ — 12,000 starts/s — the requirement is 4.8M output tokens/s, roughly 1,880 replicas and 3,760 GPUs, and 18M input tokens/s of prefill:
+
+$$\text{replicas} = \frac{\text{starts/s} \times \text{output tokens}}{\text{per-replica tok/s at SLO}} = \frac{12{,}000 \times 400}{2{,}560} \approx 1{,}880.$$
+
+The formula is linear; everything around it is not. GPU supply, power and rack networking become the first constraint — 3,760 H100-class GPUs is a datacentre programme with procurement lead times, so capacity planning replaces autoscaling as the control loop, and warm headroom of even 10% is 376 idle GPUs. Second, KV pressure depends on context mix, not starts: if p95 context drifts from 8k toward 16k as agent workloads arrive, per-request KV roughly doubles from the 623 MB average, concurrency per replica halves, and replica count doubles again without traffic changing. Third, failure rate scales with fleet size: at 1,880 replicas, node failures are a daily background event, so drain, quarantine and stream-resume paths must be fully automatic rather than operator-assisted. Fourth, the load balancer's view of queue depth and KV occupancy across thousands of replicas goes stale faster than it can be polled, pushing routing toward hierarchical or gossip-based load signals. Batch backfill also shrinks as a fraction: at $10\times$ interactive load, spare KV is scarcer relative to batch demand, and preemption storms become likelier unless batch admission is capped by absolute KV share.
+
+### Failure drill: a replica pool starts preempting under long-context surge
+
+Monthly in staging, and once per quarter as a controlled production game day on one pool, inject a surge of 32k-context requests at three times the normal long-context share while interactive traffic runs at peak shape. Detection: KV occupancy per replica, preemption rate, TTFT and inter-token latency p95 by pool, queue depth, and prefix-cache hit rate. Thresholds: inter-token p95 above 60 ms for five minutes, preemptions above 1% of running sequences per minute, or TTFT p95 above 700 ms each page the serving on-call. Response: admission control tightens for long-context requests first (429 with retry-after), batch traffic is shed entirely, long-context arrivals are steered to the dedicated pool, and if latency still breaches, max_tokens and context quotas tighten per tenant. Rollback in this context is config: scheduler parameters, chunked-prefill budget and admission thresholds revert to the last known-good set; a bad model version rolls back by traffic-weight shift to the previous replica set. Pass criteria: interactive SLOs recover within 10 minutes, no interactive request is preempted more than once, shed batch jobs resume without data loss, and the post-drill report quantifies how much long-context headroom the pool actually had.
+
+### Rollout and operating plan
+
+Phase 0 (serving team): single-pool TP=2 FP8 deployment behind admission control, shadow traffic from the incumbent path, SLO dashboards on TTFT, inter-token latency, KV occupancy and preemptions. Phase 1 (capacity owner plus product owners): interactive/batch pool split, per-tenant quotas, prefix-aware routing. Phase 2 (model release owner): weekly model rollout by replica replacement with canary weights and automatic rollback on SLO or eval regression. Phase 3 (platform team): long-context pool, speculative decoding where acceptance rates justify it, multi-region capacity with procurement-led planning. Named owners: serving on-call, capacity/procurement owner, model release owner, tenant-quota owner for abuse and fairness. Success gates: p95 TTFT under 700 ms and inter-token p95 under 60 ms at forecast peak, GPU utilisation above 60% at peak without SLO breach, preemption rate below 0.1% of sequences, and cost per million output tokens within 10% of plan. Abort criteria: SLO breach sustained 30 minutes during a rollout step, KV-exhaustion errors reaching interactive tenants, or a model version failing eval gates — each halts traffic shift and returns weight to the previous version.
+
+### Sources
+
+- [Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+- [vLLM documentation](https://docs.vllm.ai/en/latest/)
+
 ## Rubric
 
 KV/throughput maths 30; scheduler/admission design 25; routing and prefix cache 15; rollout/failure handling 15; quantisation/parallelism choices 15.

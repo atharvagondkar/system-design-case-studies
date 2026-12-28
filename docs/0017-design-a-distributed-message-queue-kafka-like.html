@@ -4,6 +4,9 @@
 <title>Design a Distributed Message Queue (Kafka-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-distributed-message-queue-kafka-like">Design a Distributed Message Queue (Kafka-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Distributed Message Queue (Kafka-like)</span></nav><div class='page-meta'>Core System Design · 1,766 words · ~9 min read</div><article><h1 id="design-a-distributed-message-queue-kafka-like">Design a Distributed Message Queue (Kafka-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Publish/subscribe log: producers append messages to topics; consumers read in order per partition, at their own pace, with replay from any offset within retention. Consumer groups: each group gets every message, partitions split among group members. Durability: acknowledged messages survive broker loss. Throughput over per-message latency; ordering per key (same key → same partition → ordered). Out of scope: per-message routing/filtering, transactions across topics (mention exactly-once semantics), request-reply.</p>
@@ -133,11 +136,37 @@ Offset index: sparse (offset -&gt; file position); time index: timestamp -&gt; o
 __consumer_offsets: group -&gt; partition -&gt; committed offset (compacted topic)
 Metadata: controller quorum (KRaft/Raft) holds topic/partition/leader state</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producers --batch, hash(key)--&gt; partition leaders (brokers)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Producers --batch, hash(key)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">partition leaders (brokers)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Leaders append segment log; followers fetch-replicate; ISR set</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">acks=all</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">ack after ISR replication (min.insync.replicas=2)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Consumers fetch + commit offsets; controller (Raft): elections</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Old segments</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">tiered object storage; brokers keep hot tail</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producers --batch, hash(key)--&gt; partition leaders (brokers)
 Leaders append segment log; followers fetch-replicate; ISR set
 acks=all -&gt; ack after ISR replication (min.insync.replicas=2)
 Consumers fetch + commit offsets; controller (Raft): elections
-Old segments -&gt; tiered object storage; brokers keep hot tail</code></pre>
+Old segments -&gt; tiered object storage; brokers keep hot tail</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Producers --batch, partition by hash(key)--&gt; partition leaders (brokers)
 Leaders append to segment log; followers replicate (fetch); ISR tracks in-sync set
@@ -184,11 +213,29 @@ Tiered storage: old segments -&gt; object storage, brokers keep hot tail</code><
 <p><strong>Schema evolution?</strong> Registry with compatibility checks (backward/forward), Avro/Protobuf; producers/consumers deploy independently.</p>
 <p><strong>Multi-region replication?</strong> Async mirroring (MirrorMaker-style) with offset translation; active-active same-topic writes conflict on ordering — prefer region-local topics + aggregation.</p>
 <p><strong>Consumer poison message?</strong> Skip after N failures to DLQ topic with original headers; partition must not stall forever on one record.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="throughput-is-a-disk-and-network-budget">Throughput is a disk and network budget</h3>
+<p>At \(10\) million messages/s of \(1\) KB, ingress is \(10\) GB/s, replication factor three makes \(30\) GB/s of writes, seven days is about \(6\) PB logical and \(18\) PB replicated before compression, and five consumer groups can pull \(50\) GB/s. Roughly \(60\) brokers cover ingest at \(500\) MB/s each; about \(150\) are provisioned for egress, rebuilds and failure. Triple ingest to \(30\) million messages/s and those become \(30\) GB/s in, \(90\) GB/s replicated, \(18\) PB logical retention, \(54\) PB replicated, and perhaps \(150\) GB/s of consumer egress. Broker count for ingest alone rises toward \(180\), with a realistic fleet near \(450\). Compression at \(3\)–\(5\times\) rescues storage and network only if producers actually batch; small unbatched records from chatty clients quietly remove that assumption.</p>
+<p>At \(10\times\):</p>
+<div class="math-display">\[100\mathrm{M\ msg/s}\times1\ \mathrm{KB}=100\ \mathrm{GB/s},\qquad
+100\times3=300\ \mathrm{GB/s\ replicated\ writes}\]</div>
+<p>Seven-day retention reaches about \(60\) PB logical and \(180\) PB replicated before compression, while consumer fan-out could demand \(500\) GB/s. Around \(600\) brokers would be needed for ingest arithmetic and perhaps \(1{,}500\) provisioned. What breaks first is not a single broker's NVMe; it is partition leadership balance, controller metadata for hundreds of thousands of partitions, and rebuild traffic after failures. A dead broker's partitions must re-replicate while live traffic continues, so headroom is a durability feature. Tiered storage changes the retention bill, moving sealed segments to object storage, but the hot tail, page cache and leader network still size the fleet. Hot keys remain immune to cluster size: one partition has one leader, however many brokers watch.</p>
+<h3 id="drill-an-availability-zone-disappears-during-peak-produce">Drill: an availability zone disappears during peak produce</h3>
+<p>Remove one AZ carrying a third of partition leaders while producers use <code>acks=all</code> and <code>min.insync.replicas=2</code>. Detection is immediate and specific: under-replicated partitions spike, ISR shrink events surge, produce p99 crosses \(50\) ms, and consumer high watermarks stall on partitions electing new leaders. The streaming SRE confirms elections choose only in-sync replicas, refuses unclean leader election as a shortcut, and throttles partition reassignment so rebuild traffic does not strangle surviving leaders. Producers with insufficient ISR receive explicit errors and back off with jitter rather than retrying in lockstep. Consumers keep reading committed data up to the high watermark; lag alerts fire on growth rate, not merely absolute lag. Recovery is declared when under-replicated partitions return to zero, ISR sizes are restored, and an offset audit shows no acknowledged message missing. Only then are reassignment throttles relaxed.</p>
+<h3 id="rolling-out-tiered-storage-without-losing-replay">Rolling out tiered storage without losing replay</h3>
+<p>Streaming platform owns broker and tiering configuration; topic owners classify retention and replay needs; SRE owns rebuild throttles; data governance approves object-storage residency. Begin with a high-volume, low-criticality topic, tiering sealed segments while keeping the hot window on broker disks. Verify consumer replay from old offsets, segment deletion after retention, and restore behaviour when object storage is slow. Success requires produce p99 still under \(50\) ms, replay throughput meeting incident-recovery needs, broker disk headroom above \(30\%\), and cost per retained terabyte falling as modelled. Abort if remote reads stall consumer groups during a replay drill, if compaction topics behave unexpectedly across tiers, or if deletion lags create compliance risk. Expansion proceeds topic class by topic class; a flag day across \(200{,}000\) partitions is how a storage saving becomes an outage.</p>
+<h3 id="consumer-lag-is-a-business-signal">Consumer lag is a business signal</h3>
+<p>Lag in messages is an engineering number; lag in time is the one product teams understand. A group \(10\) million messages behind on a topic producing \(1\) million/s is ten seconds stale, while the same count on a slow topic may mean hours. Report both, with the age of the oldest unprocessed message and the catch-up rate at current consumer throughput. That framing prevents two opposite errors: paging for harmless backlog on an analytics topic, and calmly watching a fraud-detection consumer drift minutes behind payments.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://docs.confluent.io/kafka/design/replication.html">Confluent documentation, replication and in-sync replicas</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/ordering scope (15), capacity incl. replication/retention maths (25), log/segment/zero-copy design (20), ISR durability semantics (20), consumer groups/offsets (10), failure/scaling (10).</p>
 <p>Closing: "Topics split into partitioned append-only logs; producers batch and partition by key, leaders append sequentially and replicate to followers, and acks=all with min.insync=2 means acknowledged messages survive a broker loss. Consumers pull at their own pace, commit offsets after processing, and replay from retention when they need to — that replay is what separates a log from a queue. Compression, page cache and zero-copy reads make 10 GB/s ingest feasible, tiered storage makes retention cheap, and idempotent producers plus transactions are available where exactly-once justifies their cost."</p></article><nav class='pager'><a href='0016-design-a-distributed-job-scheduler.html'>&larr; Design a Distributed Job Scheduler</a><a class='next' href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>Design Pub/Sub for Live Updates (Fan-out to Millions) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#throughput-is-a-disk-and-network-budget'>Throughput is a disk and network budget</a><a class='toc-3' href='#drill-an-availability-zone-disappears-during-peak-produce'>Drill: an availability zone disappears during peak produce</a><a class='toc-3' href='#rolling-out-tiered-storage-without-losing-replay'>Rolling out tiered storage without losing replay</a><a class='toc-3' href='#consumer-lag-is-a-business-signal'>Consumer lag is a business signal</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

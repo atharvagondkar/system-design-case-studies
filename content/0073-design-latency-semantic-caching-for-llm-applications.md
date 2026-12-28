@@ -98,6 +98,29 @@ AWS: ElastiCache/Redis with vector search, Bedrock embeddings. GCP: Memorystore 
 
 **Personalisation vs cache tension?** Cache the shared core answer, personalise presentation layer separately; never cache the merged result.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: hit rate is a share, false hits are a count
+
+At $3\times$ traffic the suite sees 19.5M requests/day with peak near 1,230 req/s; at $10\times$, 65M/day and about 4,100 req/s. Eligible traffic scales from 3.575M/day to 10.7M and 35.75M. If the 25% hit rate on eligible traffic held, avoided LLM calls rise from 894k/day to 2.68M and 8.94M, and gross saving at $0.012/call from $10.7k/day to roughly $32k and $107k/day. Cache infra at $2.9k/day would not scale linearly — embedding inference and ANN search do scale with lookups (eligible peak rises from ~226/s to ~2,255/s at $10\times$), so assume infra reaches perhaps $15–20k/day; the margin still widens.
+
+$$\bar{L}=(1-h_e)\,L_{\text{LLM}}+h_e\,L_{\text{cache}},\qquad h_e=0.55\times0.25\approx0.14$$
+
+That equation exposes the uncomfortable point: hits are only about 14% of all requests, so mean latency barely moves and p95 is still determined by the miss path. The p95-under-1.8s objective therefore depends on streaming, fast-model routing and context trimming for misses, not on the cache alone — at any scale. What breaks first is absolute error volume. A stale-answer rate at the 0.5% guardrail is ~4,470 wrong answers/day today; at $10\times$ the same rate is ~44,700/day, each potentially screenshot-able. Audit sampling must grow in absolute terms to keep the same confidence interval per domain, and the shadow auditor's regeneration cost stops being negligible. Second, the index: 2.1M entries at ~9 GB becomes ~21M entries and ~90 GB if distinct questions scale with traffic, forcing sharding by tenant/domain earlier and making embedding-model upgrades a multi-day dual-write. Third, invalidation fan-out: a single pricing-document update purging entries by source tag touches $10\times$ the entries, and purge lag becomes the freshness bottleneck. Hit rate itself likely falls as growth brings long-tail questions, so plan on the 8% break-even being tested from above.
+
+### Failure drill: stale pricing answers after a document update
+
+Scenario: a pricing page changes, the invalidation event is dropped by a consumer lagging during a deploy, and the semantic cache keeps serving last month's prices at cosine $\geq 0.93$ because the questions barely changed. Detection: the shadow auditor's divergence rate for the pricing domain exceeds 2% over a rolling hour (against the 0.5% stale guardrail), source-version mismatches appear in sampled hits, and hit rate for pricing jumps abnormally because fresh questions match stale entries. Response: the cache on-call purges by source-document tag, disables semantic hits for the pricing content class (exact cache and fresh generation continue), and forces re-admission only from post-update generations. Rollback is therefore per-domain and does not sacrifice the whole cache. Pass criteria: purge completes within 15 minutes of detection, auditor divergence returns under 0.5% for two consecutive hours, no cross-tenant entries are found in the post-incident sample, and the dropped-event path gains a dead-letter alarm plus a periodic source-version sweep before the domain re-enables.
+
+### Rollout and operating plan
+
+Phase 0 (ML engineer + support-domain owner): build labelled paraphrase/near-miss pairs per domain; gate is false-hit rate under 0.3% at the chosen threshold, with entity-bearing questions excluded by construction. Phase 1 (platform engineer): exact cache everywhere eligible, semantic cache in shadow — lookups logged, answers not served — for two weeks to measure would-be hit and false-hit rates on live traffic. Phase 2 (platform + product): serve semantic hits for FAQ/support domains at cosine $\geq 0.93$, pricing-class TTLs in minutes, auditor sampling at a rate sized per domain. Phase 3: loosen thresholds domain by domain only with audit evidence; precompute head questions. Success gates: p95 under 1.8s, hit rate at least 25% of eligible, stale rate under 0.5%, zero cross-tenant leakage in audits. Abort triggers: false-hit rate above 0.3% in any domain reverts that domain to shadow; a leakage finding disables semantic serving globally pending review. Owners named per domain sign threshold changes, because a global threshold is exactly the trap this design avoids.
+
+### Sources
+
+- [Bang & Feng, GPTCache: An Open-Source Semantic Cache for LLM Applications (NLP-OSS 2023)](https://aclanthology.org/2023.nlposs-1.24.pdf)
+- [Redis documentation, Vector search](https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

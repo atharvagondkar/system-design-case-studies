@@ -113,6 +113,35 @@ Keep prompt assembly, routing, and safety policy in your own services; only raw 
 
 **Long conversation must remember turn 3 exactly.** Summary plus verbatim recent turns loses detail; add retrieval over the conversation's own messages so exact recall is a search, not a hope.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### What a viral product does to the unit economics
+
+The baseline assumes $50\text{M}$ DAU, 400M messages/day, about 660B tokens/day, 25k message starts/s at peak, and roughly 560k output tokens/s while streams are in flight. Free-tier serving needs about 48 GPUs at peak and paid flagship serving about 34, before headroom, redundancy, and safety classifiers. History adds about 800 GB/day and uploads about 16 TB/day. Tripling messages gives 1.2B/day, roughly 1.98 trillion tokens/day, 75k peak starts/s, about 1.68M output tokens/s, and GPU needs near 144 free plus 102 paid on unchanged routing. At ten times, the product handles 4B messages/day, about 6.6 trillion tokens/day, 250k peak starts/s, roughly 5.6M output tokens/s, about 480 free and 340 paid GPUs before headroom, 8 TB/day of history, and 160 TB/day of uploads.
+
+The router is the economic shock absorber. If 70% of free prompts are simple and can use the smallest model at equal measured quality, free-tier GPU cost can fall by roughly half; if router accuracy degrades and complex prompts are sent small, thumbs-down and regenerations rise, creating more messages and erasing the saving. Context policy has a similar multiplier. Without summarisation, a long conversation resends growing history every turn, so cost per turn rises with conversation length and total cost grows faster than message count. A compact way to state the guardrail is
+
+$$
+\text{cost/user/day} \approx \text{messages} \times (\text{input tokens}+\text{output tokens}) \times \text{blended token cost},
+$$
+
+with tool calls and uploads added explicitly rather than hidden inside messages. At 3x, GPU supply and safety-classifier throughput break before the conversation store. At 10x, abuse farming, upload scanning, and history-list reads become first-order systems, not side pipelines.
+
+### Drill: launch spike, flagship degradation and a poisoned upload
+
+Simulate traffic tripling in an hour while flagship TTFT doubles and a set of uploaded files contains indirect prompt-injection text. Detection watches TTFT p95 against the 1-second target by tier, queue wait, router segment quality, thumbs and regeneration rate, safety cut rate, tool-call error rate, upload scan backlog, and cost per free user. Load shedding follows the promised order: queue free users with honest wait estimates, downgrade free traffic to the fast model, limit tool calls and uploads, and protect paid latency with its reserved pool. Uploaded content remains data, never instructions; tool execution stays sandboxed with no network for code and allowlisted fetch for search. Rollback targets the router threshold or model version that changed quality, while keeping the user prompt and partial assistant message persisted so reconnects do not lose work. The drill fails if paid TTFT breaches target to subsidise free traffic, injected file text triggers a tool action, or partial answers vanish on disconnect.
+
+### Rollout by tier, router segment and safety policy
+
+Release model or router changes to internal users, then a small free cohort, then paid users only after quality is proven where expectations are highest; keep thresholds as versioned config with instant rollback. Product owns tier promises, inference owns pools and queues, safety owns classifiers and cut policy, abuse owns device and account-graph signals, and privacy owns retention, deletion, and training opt-out enforcement. Promote when TTFT, answer quality by routed segment, safety precision, and cost per user stay inside budget through a peak window. Abort if simple-prompt classification drift sends hard questions to the small model, free-tier cost per user exceeds its cap, upload scanning falls behind, or deletion and opt-out checks fail. Growth that depends on silently worsening answers is churn with better marketing.
+
+Conversation-list and search behaviour also change with scale. Users with thousands of chats expect instant title search, while deleted conversations must disappear from indexes as reliably as from primary storage. Maintain a per-user index with deletion tombstones, cache only the first page, and test restore and export paths under the same load as generation; trust features fail loudly when they are needed most.
+
+### Sources
+
+- [OWASP, LLM Prompt Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- [gVisor project](https://gvisor.dev/)
+
 ## Rubric
 
 Capacity and cost-per-user maths 25; context management 20; streaming/persistence design 20; routing and tier economics 15; abuse and safety 20.

@@ -119,6 +119,38 @@ Read scaling via CDN snapshots; write scaling is per-show contention, managed by
 
 **Accessibility seats?** Inventory class with companion seats, eligibility attestation, protected from general sale until late release window.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Contention, not data volume
+
+For the stadium case, $2$ million fans in ten minutes is $3{,}300$ arrivals/s, polling every five seconds would be $400{,}000$ seat-map reads/s, and $500{,}000$ hold attempts in the first minute is about $8{,}300$/s against $60{,}000$ seats. Triple the audience and arrivals reach roughly $10{,}000$/s, naive polling $1.2$ million reads/s, and hold attempts about $25{,}000$/s. CDN snapshots make reads boring, as intended. The contest is admission: if checkout sustainably completes $2{,}000$ admissions/min, a $6$-million-person queue is mostly a fairness and communication problem, because at most $60{,}000$ people can succeed. Letting everyone hammer holds merely converts disappointment into database lock queues and payment timeouts.
+
+At $10\times$, $20$ million arrivals in ten minutes means $33{,}000$ arrivals/s and, without snapshot caching, $4$ million map reads/s:
+
+$$
+\frac{20{,}000{,}000}{600}\approx33{,}333\ \mathrm{arrivals/s},\qquad
+\frac{20{,}000{,}000}{5}=4{,}000{,}000\ \mathrm{polls/s}
+$$
+
+Hold attempts near $83{,}000$/s would be aimed at rows that can satisfy under $1\%$ of demand. What breaks first is not storage — bookings remain about $10$ GB/day at baseline volume — but trust mechanics: queue-position estimates, bot filtering, per-account limits and the payment provider's $5{,}000$/s platform peak. Seat-map deltas also grow because held seats churn as holds expire; versioned snapshots with one-to-two-second TTL keep that bounded. Dynamic pricing must freeze at hold time, otherwise a demand surge changes prices for people already paying and creates support cases no database constraint can fix.
+
+### Drill: the expiry sweeper dies at on-sale plus nine minutes
+
+Kill the sweeper just as the first eight-minute holds should return to inventory, while payment webhooks continue normally. Detection is specific: oldest expired-but-still-held seat age exceeds $60$ s, available-seat count flatlines despite abandonment, and hold success rate falls while queue admissions continue. The ticketing SRE pauses new admissions rather than admitting fans to a map full of zombie holds, restarts the sweeper in idempotent batches ordered by expiry, and extends holds with a payment attempt genuinely in progress. Seats are released only where `expires_at` has passed and no payment reference exists; a late webhook for a resold seat triggers automatic refund, never a second ticket. Recovery is declared when expired-hold age returns under $15$ s, seat-map version advances normally, and reconciliation shows every seat in exactly one of available, held, sold or blocked.
+
+### Launching a waiting room for a new venue
+
+Venue operations supplies capacity, presale rules and accessibility inventory; anti-abuse owns device and velocity signals; ticketing engineering owns admission tokens; payments owns provider limits. Start with a lower-demand show, randomising early queue positions and admitting at half the measured checkout completion rate. Raise admission only while hold p95, payment success and queue-position error stay inside agreed bands. Success means no double-sold seat, bot-flagged purchases below the venue's threshold, accessible seats protected until their release window, and fans receiving honest wait estimates. Abort to a ballot or paused sale if duplicate QR issuance appears, if admission tokens can be replayed, or if payment success drops ten points below the venue baseline. A slower sale that fans believe was fair beats a fast one they screenshot as rigged.
+
+### Accessibility and resale change the maths
+
+Not every seat is interchangeable inventory. Accessible seats with companion places, obstructed-view seats and presale allocations fragment the map, so headline capacity overstates what a general queue can buy. Protect those classes in the hold transaction itself rather than by convention in the user interface. Transfers and resale, if allowed, must reissue the QR credential and invalidate the old one atomically with the ownership change. Otherwise the system can be perfectly correct about seats and still admit two people waving screenshots of the same ticket at the gate.
+
+### Sources
+
+- [Cloudflare documentation, Waiting Room](https://developers.cloudflare.com/waiting-room/)
+- [PostgreSQL documentation, transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+
 ## Rubric and closing
 
 Rubric: requirements/fairness (15), contention maths (20), atomic hold + expiry/payment race (30), seat-map caching/deltas (15), anti-bot/queue (10), failure handling (10).

@@ -4,6 +4,9 @@
 <title>Design a Wallet / UPI-Style Instant Payments · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-wallet-upi-style-instant-payments">Design a Wallet / UPI-Style Instant Payments</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Wallet / UPI-Style Instant Payments</span></nav><div class='page-meta'>Core System Design · 2,013 words · ~10 min read</div><article><h1 id="design-a-wallet-upi-style-instant-payments">Design a Wallet / UPI-Style Instant Payments</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Users pay merchants/people instantly from bank account or wallet balance via alias (phone/VPA-style id), QR codes, collect requests; PIN/biometric authorisation; real-time confirmation to both parties; transaction history, dispute/refund flow; limits per user/bank; works on low-end phones and flaky networks. Interoperability: switch routes between payer bank, payee bank, and apps — design our PSP/app + switch-facing layer, not the national switch itself.</p>
@@ -147,7 +150,66 @@ Status enquiry + reconciliation jobs resolve pending/unknown transactions
 Wallet path: ledger debit/credit internal; load/withdraw via bank rails + escrow recon</code></pre>
 <p>Transaction state machine: initiated → auth_pending → debit_pending → credit_pending → success/failed/reversed; every transition persisted before external call (write-ahead intent) so crashes recover by enquiry, not guesswork.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Payer app] --alias/QR + idempotency key--&gt; [PSP API: auth, limits, fraud]
+<figure class="diagram"><svg viewBox="0 0 860 740" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Payer app] --alias/QR + idempotency key</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[PSP API: auth, limits, fraud]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">encrypted PIN block (never plaintext) | write-ahead txn state</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Certified PIN SDK]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">&gt; [Switch client]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">resolve VPA alias</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="374" text-anchor="middle">[Payer bank: debit]</text>
+<line class="dg-arrow" x1="258" y1="370" x2="306" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">[Switch]</text>
+<line class="dg-arrow" x1="554" y1="370" x2="602" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="374" text-anchor="middle">[Payee bank]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="458" text-anchor="middle">[Push/SMS both parties] &lt;</text>
+<line class="dg-arrow" x1="258" y1="454" x2="306" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">final status</text>
+<line class="dg-arrow" x1="554" y1="454" x2="602" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="458" text-anchor="middle">credit</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="542" text-anchor="middle">[Timeout?]</text>
+<line class="dg-arrow" x1="258" y1="538" x2="306" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">[Status enquiry by original ref]</text>
+<line class="dg-arrow" x1="554" y1="538" x2="602" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="518" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="542" text-anchor="middle">success / auto-reversal</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="626" text-anchor="middle">(never blind re-debit)</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="710" text-anchor="middle">[Wallet path]</text>
+<line class="dg-arrow" x1="258" y1="706" x2="306" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="710" text-anchor="middle">[Double-entry ledger] &lt;</text>
+<line class="dg-arrow" x1="554" y1="706" x2="602" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="686" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="710" text-anchor="middle">[Escrow float, daily recon]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Payer app] --alias/QR + idempotency key--&gt; [PSP API: auth, limits, fraud]
      | encrypted PIN block (never plaintext)        | write-ahead txn state
      v                                              v
 [Certified PIN SDK] -----------------------&gt; [Switch client]
@@ -158,7 +220,7 @@ Wallet path: ledger debit/credit internal; load/withdraw via bank rails + escrow
      [Push/SMS both parties] &lt;---- final status ----+---- credit --------+
 [Timeout?] -&gt; [Status enquiry by original ref] -&gt; success / auto-reversal
               (never blind re-debit)
-[Wallet path] -&gt; [Double-entry ledger] &lt;-&gt; [Escrow float, daily recon]</code></pre>
+[Wallet path] -&gt; [Double-entry ledger] &lt;-&gt; [Escrow float, daily recon]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Ambiguity and exactly-once money movement.</strong> Network timeout after debit request: outcome unknown. Rule: never re-debit; run status enquiry with switch/bank using original reference until definitive success/failure; auto-reversal if debit succeeded but credit failed beyond window. Idempotency key from app (per payment intent) dedupes double-tap/retry. User UX shows "processing — do not pay again" with proactive final notification; support tooling sees full hop timeline.</p>
 <p><strong>Fraud and risk.</strong> Account takeover (SIM swap, device change → cooling period/lower limits), social-engineering scams (collect-request fraud: user tricked into approving debit — clear UI distinguishing pay vs collect, warnings for first-time payee/large amount), mule accounts (velocity, fan-in/fan-out patterns), QR tampering (signed QR payloads, payee name confirmation from directory before PIN). Risk engine scores pre-debit; step-up or hold for review within regulatory timelines.</p>
@@ -199,11 +261,27 @@ Wallet path: ledger debit/credit internal; load/withdraw via bank rails + escrow
 <p><strong>Recurring payments/mandates?</strong> Mandate registration with payer auth, pre-debit notification, revocation; execution as scheduled debit with retries per scheme.</p>
 <p><strong>Feature-phone channel?</strong> USSD/IVR front-end to same transaction core, session security and limits adjusted.</p>
 <p><strong>Success-rate optimisation?</strong> Per-bank routing/health, retry only on safe failure codes, user guidance to alternate account, bank-wise decline analytics shared with partners.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="what-changes-at-three-and-ten-times-the-payment-volume">What changes at three and ten times the payment volume</h3>
+<p>The baseline is 50M payments a day, 580/s on average, 5,000/s at peak, and roughly 25k API requests/s once status checks and retries are included. Tripling volume gives 150M payments, about 1,740/s average and 15,000/s peak; the API tier must then absorb near 75k requests/s, while retained state rises from 100 GB/day to 300 GB/day. At ten times, the figures become 500M payments, 5,800/s average, 50,000/s peak, roughly 250k API requests/s, and about 1 TB/day before indexes and backups. Our stateless PSP tier is the easy part. The first hard wall is not CPU but the slowest payer banks: if their debit latency doubles under load, more transactions sit in <code>debit_pending</code>, users poll, support contacts rise, and enquiry traffic grows faster than payment traffic.</p>
+<p>Let \(m\) be the enquiry-and-retry multiplier. Peak API demand is approximately</p>
+<div class="math-display">\[Q_{\text{api}} \approx m \times Q_{\text{payments}}, \qquad 3 \le m \le 5 \text{ normally, higher in incidents.}\]</div>
+<p>At 10x with \(m=5\), that is the 250k/s above; if a major bank timeout pushes \(m\) to 8, demand reaches 400k/s even though genuine payments remain 50k/s. Cost sensitivity follows the same split: compute and storage scale near-linearly, but SMS fallback, manual dispute handling, and auto-reversal operations scale with the ambiguous-transaction rate. A rise from 0.2% to 1% ambiguous at 500M/day means 5M cases a day needing automated resolution, so enquiry automation is a cost control, not merely a user-experience feature. Wallet float is another non-linear constraint: balances, escrow funding, and daily reconciliation breaks grow with stored value, while a break that is tolerable to investigate at small float can force wallet loads to stop at large float.</p>
+<h3 id="drill-a-large-payer-bank-starts-timing-out-after-debit">Drill: a large payer bank starts timing out after debit</h3>
+<p>Simulate one bank representing 25% of peak volume returning timeouts on 30% of debit calls for 20 minutes, with some debits actually succeeding. Detection should page when that bank's technical success rate falls below 97% for five minutes, <code>debit_pending</code> older than 60 seconds exceeds 2% of its transactions, status-enquiry p95 exceeds 2 seconds, or duplicate-debit reports are non-zero. The incident lead opens that bank's circuit breaker for new attempts only where scheme rules permit fail-fast messaging, reserves enquiry capacity by shedding history and collect-request traffic, and instructs the app to show processing rather than retry. Every ambiguous transaction is enquired by original reference; confirmed debit without credit enters auto-reversal with a visible deadline. Rollback here means disabling any newly deployed routing or timeout change, restoring the previous per-bank timeout profile, and pausing a release train touching the state machine. The drill passes only if no synthetic payment is debited twice, 99% of ambiguous cases reach a terminal state inside the promised window, and enquiry traffic does not starve new payments from healthy banks.</p>
+<h3 id="rollout-ownership-and-stop-rules">Rollout, ownership and stop rules</h3>
+<p>Ship state-machine or routing changes behind a flag to internal accounts, then 1% of aliases, then one low-volume bank, and only then by bank cohorts; never change timeout, retry, and reversal logic in the same release. The PSP engineering owner controls flags and dashboards, risk owns velocity and collect-request warnings, compliance owns escrow and reporting checks, bank-partnerships owns escalation paths, and support owns user messaging for pending payments. Promote a cohort after a full peak window with technical success at least 99%, p95 completion under 5 seconds excluding bank declines, ambiguous transactions below 0.2%, and reconciliation breaks at zero. Abort and roll back on any confirmed double debit, a success-rate fall greater than 0.5 percentage points against the control cohort, reversal backlog ageing beyond its SLA, or an escrow break; those are money-safety signals, not metrics to average away.</p>
+<p>One more sensitivity deserves a number: collect requests are cheap to create but expensive when abused, so cap outstanding collects per payee and expire them aggressively. If collect volume triples while payment volume is flat, fraud-review and user-warning traffic can still overwhelm support; treat collect creation as its own rate-limited product surface with separate success and complaint metrics.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.npci.org.in/product/upi/about-upi">NPCI, About UPI</a></li>
+<li><a href="https://rbi.org.in/scripts/FS_Notification.aspx?Id=12156">Reserve Bank of India, Master Directions on Prepaid Payment Instruments</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/latency budget (15), capacity/ambiguity maths (15), state machine + enquiry/reversal (30), fraud/limits/compliance (20), wallet float/reconciliation (10), failure handling (10).</p>
 <p>Closing: "Every payment is a persisted state machine with an idempotency key; intent is written before any external hop, PIN blocks stay encrypted end to end, and timeouts resolve by status enquiry and auto-reversal — never by re-debiting. Alias resolution, per-bank circuit breakers and success-rate monitoring handle the reality that banks and switches degrade, while velocity limits, collect-request warnings and signed QRs fight fraud. Wallet money, where offered, sits in reconciled escrow behind a double-entry ledger."</p></article><nav class='pager'><a href='0027-design-a-payments-ledger-double-entry.html'>&larr; Design a Payments Ledger (Double-Entry)</a><a class='next' href='0029-design-a-distributed-cache-redis-like.html'>Design a Distributed Cache (Redis-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#what-changes-at-three-and-ten-times-the-payment-volume'>What changes at three and ten times the payment volume</a><a class='toc-3' href='#drill-a-large-payer-bank-starts-timing-out-after-debit'>Drill: a large payer bank starts timing out after debit</a><a class='toc-3' href='#rollout-ownership-and-stop-rules'>Rollout, ownership and stop rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

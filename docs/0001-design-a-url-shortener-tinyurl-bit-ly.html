@@ -4,6 +4,9 @@
 <title>Design a URL Shortener (TinyURL / bit.ly) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-url-shortener-tinyurl-bit-ly">Design a URL Shortener (TinyURL / bit.ly)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a URL Shortener (TinyURL / bit.ly)</span></nav><div class='page-meta'>Core System Design · 2,020 words · ~10 min read</div><article><h1 id="design-a-url-shortener-tinyurl-bit-ly">Design a URL Shortener (TinyURL / bit.ly)</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
 <p>Functional: create a short code for a long URL (optional custom alias, optional expiry), redirect <code>GET /{code}</code> to the destination, disable/delete a link, and report click counts by day, country and referrer. Out of scope: link-in-bio pages, QR generation (a pure client-side rendering of the code), and editing a destination after creation — allowing edits turns every shared link into a bait-and-switch risk, so a changed destination means a new code.</p>
@@ -135,11 +138,65 @@ GET  /v1/links/{code}/stats?from&amp;to -&gt; [{day, clicks, uniques, top_referr
 click_events(code, ts, country, referrer_host, ua_class)  -- append-only, in analytics store</code></pre>
 <p>Creation is idempotent via an <code>Idempotency-Key</code> header so a retried POST does not mint two codes for one intent; note I deliberately do not dedupe by long URL, because two users shortening the same URL need separate codes for separate analytics and revocation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Creator -&gt; API -&gt; code gen (random Base62) -&gt; links DB (hash shards)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="44" text-anchor="middle">Creator</text>
+<line class="dg-arrow" x1="184" y1="39" x2="232" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="44" text-anchor="middle">API</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="50" rx="10"/>
+<text class="dg-text" x="541" y="35" text-anchor="middle">code gen (random</text>
+<text class="dg-text" x="541" y="52" text-anchor="middle">Base62)</text>
+<line class="dg-arrow" x1="628" y1="39" x2="676" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="44" text-anchor="middle">links DB (hash shards)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="132" text-anchor="middle">Clicker</text>
+<line class="dg-arrow" x1="140" y1="128" x2="188" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="108" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="132" text-anchor="middle">CDN edge</text>
+<line class="dg-arrow" x1="317" y1="128" x2="365" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="108" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">redirect svc</text>
+<line class="dg-arrow" x1="495" y1="128" x2="543" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="108" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="132" text-anchor="middle">Redis hot codes</text>
+<line class="dg-arrow" x1="672" y1="128" x2="720" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="108" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="132" text-anchor="middle">DB replica</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">302 to browser (miss backfills caches)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">async click event</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">stats</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="384" text-anchor="middle">Abuse scanner</text>
+<line class="dg-arrow" x1="184" y1="380" x2="232" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="360" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="384" text-anchor="middle">blocklist check</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="384" text-anchor="middle">disable flag</text>
+<line class="dg-arrow" x1="628" y1="380" x2="676" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="360" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="384" text-anchor="middle">cache purge</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Creator -&gt; API -&gt; code gen (random Base62) -&gt; links DB (hash shards)
 Clicker -&gt; CDN edge -&gt; redirect svc -&gt; Redis hot codes -&gt; DB replica
                               | 302 to browser (miss backfills caches)
                               +-&gt; async click event -&gt; Kafka -&gt; stats
-Abuse scanner -&gt; blocklist check -&gt; disable flag -&gt; cache purge</code></pre>
+Abuse scanner -&gt; blocklist check -&gt; disable flag -&gt; cache purge</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Creator --POST--&gt; API service --&gt; code generator (random Base62 / counter+scramble)
                               --&gt; links DB (sharded by hash(code))
@@ -180,11 +237,27 @@ Abuse scanner --async--&gt; checks long_url vs blocklists --&gt; disable flag</c
 <p><strong>How do you guarantee uniqueness across regions?</strong> Random codes checked against the owning shard's primary key, or pre-allocated counter blocks per region with disjoint ranges; never "check then insert" without a unique constraint — the constraint is the guarantee, the check is an optimisation.</p>
 <p><strong>A celebrity posts a link; 500k clicks in a minute. What breaks?</strong> Nothing at origin if edge-cached; if uncached, Redis hot key and the stats counter. Mitigate with edge TTL even for tracked links (sample analytics), key sharding, and Kafka-based counting.</p>
 <p><strong>GDPR erasure of a user's links?</strong> Delete rows, purge caches, tombstone codes so they are never reissued, and drop click events by owner mapping in the analytics store within the retention window.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="what-moves-first-when-redirects-multiply">What moves first when redirects multiply</h3>
+<p>Start from the stated peak of \(20{,}000\) redirects/s, roughly \(200\) creates/s, \(6\) billion links retained over five years, and \(3\) TB of link rows. Tripling click volume gives \(60{,}000\)/s; a tenfold jump gives \(200{,}000\)/s. Creation need not follow clicks, but if both grow together it reaches only \(600\)/s and then \(2{,}000\)/s, still modest for hash-sharded writes. Retention is less forgiving: five-year storage becomes about \(9\) TB at \(3\times\) creation and \(30\) TB at \(10\times\), before replicas and indexes beyond the allowance already included. Code exhaustion is not the constraint. Occupancy rises from \(6/3500 \approx 0.17\%\) to roughly \(0.51\%\) and \(1.7\%\) of the \(62^7\) space, so random-code retries remain rare; abuse teams burning aliases will matter sooner than mathematics.</p>
+<p>The sensitive variable is cache effectiveness. If edge plus Redis together absorb \(98\%\) of clicks, origin lookups are \(400\)/s today, \(1{,}200\)/s at \(3\times\), and \(4{,}000\)/s at \(10\times\):</p>
+<div class="math-display">\[R_{\text{origin}} = R_{\text{peak}}(1-h), \qquad 200{,}000(1-0.98)=4{,}000\ \text{lookups/s}\]</div>
+<p>Let \(h\) slip to \(0.90\) during a long-tail campaign and that same \(10\times\) peak sends \(20{,}000\) lookups/s to replicas — the entire present-day redirect load, but concentrated on colder codes. Click telemetry scales similarly: at an assumed \(200\) bytes per event, peak Kafka ingress grows from \(4\) MB/s to \(12\) MB/s and \(40\) MB/s. Therefore the first break is likely a hot-code or negative-lookup surge overwhelming one Redis shard or replica, followed by analytics lag; the stateless redirect tier is comparatively easy to clone. I would pre-split celebrity codes across edge rules, keep negative-cache TTLs short but nonzero, and sample click events before ever queueing redirects behind statistics.</p>
+<h3 id="drill-a-disabled-phishing-link-keeps-resolving">Drill: a disabled phishing link keeps resolving</h3>
+<p>Inject a test code, warm it in every region, disable it, then deliberately delay the purge message to one region. Detection is specific: any \(302\) for that code more than \(60\) seconds after disablement pages Trust and Safety and the on-call SRE; purge acknowledgement below \(99.9\%\) of edge locations within five minutes, a sudden rise in \(404\) responses, or redirect p99 above \(50\) ms for ten minutes opens the incident bridge. The first mitigation is an edge deny rule for the exact code, which overrides cached mappings while engineers replay purge events and compare each region's invalidation offset. If the deny rule cannot propagate, shorten that distribution's TTL to \(30\) seconds and route its hostname through the redirect service, accepting extra origin load to regain control. Rollback means removing the emergency rule only after synthetic checks from all regions return \(410\) for fifteen consecutive minutes; the code stays tombstoned permanently. A post-drill action is to alert on disabled-code \(302\)s as a correctness signal, not merely on aggregate error rate.</p>
+<h3 id="shipping-a-new-region-without-breaking-printed-links">Shipping a new region without breaking printed links</h3>
+<p>The PM owns the launch criteria and customer communications, the SRE lead owns traffic shifting, a backend lead owns replica consistency, Trust and Safety owns blocklist parity, and the data lead owns click-event completeness. We would backfill links, run the region in shadow against sampled production codes, then send \(1\%\), \(10\%\), \(50\%\), and finally all regional traffic over separate observation windows. Promotion requires redirect p99 below \(50\) ms, cache-hit ratio within two points of the mature region, disablement visible within \(60\) seconds, and click counts reconciling within \(0.1\%\) daily. Abort and return DNS weight to the old region if \(5xx\) responses exceed \(0.1\%\) for ten minutes, replica lag exceeds \(30\) seconds, or any disabled test code resolves. Because codes are global rather than region-owned, rollback changes routing only; no link needs rewriting.</p>
+<p>Cost follows the same split: redirect compute and edge egress dominate, while creation and storage are comparatively predictable line items. I would therefore budget by cost per million redirects, alert when cache-hit ratio makes that unit cost rise faster than traffic, and negotiate edge pricing only after measuring how many requests actually leave the edge.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://developers.google.com/safe-browsing">Google Safe Browsing</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements and 301/302 reasoning (20), capacity maths (20), code generation and collision handling (20), redirect path caching and hot keys (20), abuse and revocation (10), analytics pipeline (10).</p>
 <p>Closing: "Reads outnumber writes 100:1, so I built a read-optimised system: random 7-character Base62 codes in a hash-sharded store, 302 redirects served from edge and Redis caches at 20k/s peak with the database seeing only misses, and click analytics pushed async through Kafka so counting never slows a redirect. The two decisions I would defend hardest are 302 over 301 — it keeps revocation and analytics — and never incrementing a counter synchronously.</p></article><nav class='pager'><a href='0093-design-human-feedback-annotation-data-operations.html'>&larr; Design Human Feedback &amp; Annotation Data Operations</a><a class='next' href='0002-design-a-rate-limiter.html'>Design a Rate Limiter &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#what-moves-first-when-redirects-multiply'>What moves first when redirects multiply</a><a class='toc-3' href='#drill-a-disabled-phishing-link-keeps-resolving'>Drill: a disabled phishing link keeps resolving</a><a class='toc-3' href='#shipping-a-new-region-without-breaking-printed-links'>Shipping a new region without breaking printed links</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

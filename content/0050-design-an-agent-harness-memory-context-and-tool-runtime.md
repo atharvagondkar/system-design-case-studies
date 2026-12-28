@@ -112,6 +112,29 @@ Harness code and trace format stay portable; sandbox technology is the cloud-spe
 
 **Cost per task doubled after model upgrade.** Trace diff: context size, steps, retries, routing. Usually context packing or extra steps, not token price; fix assembly before renegotiating model choice.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: tokens first, sandboxes second, memory quality third
+
+At $3\times$ the harness runs 600k tasks/day and 9M steps/day; at the stated 12k input / 800 output tokens per step that is roughly 115B tokens/day. At $10\times$ it is 2M tasks, 30M steps and about 384B tokens/day, with input context still ~94% of the total. Cost therefore scales with context-packing quality, not task count alone:
+
+$$\text{tokens/day} = \text{tasks} \times \text{steps/task} \times (\text{input} + \text{output}) = 2\text{M} \times 15 \times 12.8\text{k} \approx 384\text{B}.$$
+
+A 10% reduction in assembled context is worth more than most model-price negotiations, and it compounds: if median steps drift from 15 to 20 as harder tasks arrive, the $10\times$ token bill rises another third without any traffic change. Sandbox capacity is the next wall: 20% of steps running code for 10 s means ~210 concurrent sandboxes on average and ~1,500 at peak for $3\times$, and ~700 average / ~5,000 peak at $10\times$ — a fleet scheduling and image-warmth problem, where cold starts eat step latency. Trace storage grows from 90 GB/day to 270 GB/day and then 900 GB/day, forcing sampling of full assembled contexts while keeping hashes and step metadata complete. Memory is subtler: scaling users from 1M to 10M at 200 memories each takes the store from 200 GB to about 2 TB plus embeddings, which is affordable, but retrieval precision falls as near-duplicate and stale facts accumulate; the failure mode is the agent confidently using a superseded preference. What breaks first in practice is unit economics at $3\times$ (context cost), sandbox peak capacity next, and memory retrieval quality at $10\times$ unless deduplication, confidence decay and supersession keep pace with writes.
+
+### Failure drill: compaction silently drops the constraint that mattered
+
+Monthly, run a golden set of long tasks (60–80 steps) in which an early user constraint — a budget ceiling, a do-not-touch directory, a deadline — must survive at least two compactions and change the final answer. Inject a candidate compaction prompt that summarises aggressively, then measure constraint recall in the compacted state, task completion, and whether any tool call violates the dropped constraint. Detection in production mirrors the drill: compaction summaries are checked for preserved identifiers and open questions, replay diffs flag completion-rate changes after compaction config releases, and step traces expose context hash changes. Thresholds: constraint recall below 98% on the golden set blocks release; a completion-rate drop above 2 percentage points on replay, or any safety-constraint violation, triggers rollback. Rollback is a config pointer flip to the previous compaction version, with in-flight tasks finishing on the version they started; degradation mode raises the compaction threshold so more history stays verbatim at higher token cost. Pass criteria: rollback completes in under 15 minutes, replay identifies the regressed tasks by id, and no task in the drill executes a forbidden write.
+
+### Rollout and operating plan
+
+Phase 0 (harness team): interactive chat tasks only, read tools, strict token/step budgets, full traces. Phase 1 (sandbox owner plus security reviewer): code execution with egress denied, write tools behind approval classes, checkpoint/resume proven by worker-kill tests. Phase 2 (memory owner): long-term memory opt-in per user, visible and deletable, retrieval provenance in every trace. Phase 3 (platform owner): background jobs and team memory with ACLs, model routing by step type. Owners by role: harness on-call, sandbox/security owner, memory/data owner, eval owner for golden-task replay. Success gates per phase: cost per completed task within 10% of forecast, p95 task completion rate at or above the thin-loop baseline on golden tasks, zero cross-user memory retrievals in audit sampling, and budget overruns terminating tasks cleanly 100% of the time. Abort criteria: any sandbox egress escape, memory leakage across users, or cost per task doubling without a corresponding completion gain — each freezes the relevant phase while earlier phases keep running.
+
+### Sources
+
+- [Yao et al., ReAct: Synergising Reasoning and Acting in Language Models](https://arxiv.org/abs/2210.03629)
+- [Park et al., Generative Agents: Interactive Simulacra of Human Behaviour](https://arxiv.org/abs/2304.03442)
+
 ## Rubric
 
 Context economics and compaction 25; memory design/governance 20; tool runtime safety 20; loop budgets/recovery 20; trace/replay eval 15.

@@ -4,6 +4,9 @@
 <title>Design a Stock Price Ticker / Market Data Feed · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-stock-price-ticker-market-data-feed">Design a Stock Price Ticker / Market Data Feed</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Stock Price Ticker / Market Data Feed</span></nav><div class='page-meta'>Core System Design · 1,768 words · ~9 min read</div><article><h1 id="design-a-stock-price-ticker-market-data-feed">Design a Stock Price Ticker / Market Data Feed</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Ingest exchange feeds (trades, quotes/order book updates) for ~50k symbols, normalise, and distribute to clients: watchlists (10–100 symbols/user), charts (OHLC candles 1m–1d), last-traded price, bid/ask, day change. Latency tiers: retail delayed/real-time (sub-second), not HFT colocation. Correctness: sequence gaps detected and recovered, corporate actions/splits adjusted in historical data, market hours/halts handled. Out of scope: order placement, matching engine.</p>
@@ -128,10 +131,28 @@
 WS push {symbol, seq, ltp, bid, ask, ts_exchange, ts_server}
 REST GET /v1/candles?symbol&amp;interval=1m&amp;from&amp;to
 REST GET /v1/quote?symbol (snapshot, cacheable 1s)</code></pre>
-<pre><code>Tick: {symbol, exchange_ts, seq (per symbol/feed), price, qty, type: trade|quote}
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="API and data model" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Tick: {symbol, exchange_ts, seq (per symbol/feed), price, qty, type: trade|quote}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="128" text-anchor="middle">Quote state (in-memory): symbol</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="119" text-anchor="middle">ltp, bid/ask + sizes, open/high/low, prev_close,</text>
+<text class="dg-text" x="652" y="136" text-anchor="middle">volume</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Candle: {symbol, interval, bucket_start, o,h,l,c, volume, vwap}</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Reference data: symbols, listing exchange, tick size, lot, corporate actions, trading calendar</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Tick: {symbol, exchange_ts, seq (per symbol/feed), price, qty, type: trade|quote}
 Quote state (in-memory): symbol -&gt; ltp, bid/ask + sizes, open/high/low, prev_close, volume
 Candle: {symbol, interval, bucket_start, o,h,l,c, volume, vwap}
-Reference data: symbols, listing exchange, tick size, lot, corporate actions, trading calendar</code></pre>
+Reference data: symbols, listing exchange, tick size, lot, corporate actions, trading calendar</code></pre></details></figure>
 <p>Sequence numbers per feed channel detect gaps; exchange timestamp vs receive timestamp both carried so clients can judge staleness.</p>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Exchange feeds (FIX/ITCH-like, multicast/TCP) -&gt; feed handlers (per exchange, A/B lines)
@@ -142,7 +163,54 @@ Reference data: symbols, listing exchange, tick size, lot, corporate actions, tr
 Reference data service: symbols, calendars, corporate actions -&gt; all tiers</code></pre>
 <p>Feed handlers are exchange-specific and colocated/near exchange where licensing/latency requires; everything downstream speaks one normalised model. A/B feed arbitration: consume both lines, take first copy, dedupe by sequence.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Exchange A/B lines] -&gt; [Feed handlers: FIX/ITCH-like, seq check]
+<figure class="diagram"><svg viewBox="0 0 860 740" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Exchange A/B lines]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Feed handlers: FIX/ITCH-like, seq check]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">gap</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">retransmit/snapshot recovery</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Normaliser + bad-tick filter]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">[Latest-quote state] [Stream processor</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">1s/1m candles]</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">[Order-book builders] [Raw ticks</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">object archive]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">[Distribution: aggregated interest]</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">conflate &lt;=4 Hz/watchlist symbol</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="626" text-anchor="middle">[WS/SSE gateways] --snapshot, then deltas</text>
+<line class="dg-arrow" x1="406" y1="622" x2="454" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="626" text-anchor="middle">[10M clients]</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="710" text-anchor="middle">[Reference data: halts, splits, entitlements]</text>
+<line class="dg-arrow" x1="406" y1="706" x2="454" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="710" text-anchor="middle">&gt; [all tiers]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Exchange A/B lines] -&gt; [Feed handlers: FIX/ITCH-like, seq check]
                               | gap -&gt; retransmit/snapshot recovery
                               v
                     [Normaliser + bad-tick filter]
@@ -155,7 +223,7 @@ Reference data service: symbols, calendars, corporate actions -&gt; all tiers</c
                        | conflate &lt;=4 Hz/watchlist symbol
                        v
             [WS/SSE gateways] --snapshot, then deltas--&gt; [10M clients]
-[Reference data: halts, splits, entitlements] -----&gt; [all tiers]</code></pre>
+[Reference data: halts, splits, entitlements] -----&gt; [all tiers]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Conflation and fan-out.</strong> Distribution tier maintains latest quote per symbol; gateways pull/subscribe to symbols their clients watch (aggregated interest, as in pub/sub case) and conflate per client at 4 Hz max for watchlist, faster (10–20 Hz) for an open chart/depth view of one symbol. Snapshot-then-delta with per-symbol seq; client detecting gap requests resnapshot. Delta encoding: send changed fields, price as integer ticks.</p>
 <p><strong>Order book.</strong> For depth views, maintain book per symbol from incremental updates (price levels), snapshot on subscribe, diffs after; book building is CPU-heavy for hot symbols — dedicated book-builder processes per symbol shard, output conflated depth (top 5/20 levels) rather than every level change. Crossed/locked book and halt states flagged explicitly.</p>
@@ -194,11 +262,26 @@ Reference data service: symbols, calendars, corporate actions -&gt; all tiers</c
 <p><strong>Historical replay for backtesting?</strong> Raw tick archive + candle store with point-in-time reference data; survivorship-bias warning in API docs.</p>
 <p><strong>Multi-exchange same symbol?</strong> Consolidated quote: best bid/ask across venues (NBBO-style), per-venue breakdown on demand, venue seq spaces separate.</p>
 <p><strong>WebSocket vs SSE?</strong> WS for bidirectional subscribe changes; SSE simpler for one-way watchlists and plays well with HTTP infra — support both at gateway.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="two-different-growth-axes">Two different growth axes</h3>
+<p>Tick volume and audience size stress different tiers, so separate them. The feed baseline is \(5\)M messages/s at \(100\,\mathrm{B}\), or \(500\,\mathrm{MB/s}\) and about \(43\,\mathrm{TB/day}\) raw. Tripling market activity gives \(15\)M messages/s, \(1.5\,\mathrm{GB/s}\) and \(129\,\mathrm{TB/day}\); a tenfold options-style expansion gives \(50\)M/s, \(5\,\mathrm{GB/s}\) and \(432\,\mathrm{TB/day}\) before replication. Candle storage barely notices if the symbol count stays at \(50\)k: roughly \(1\,\mathrm{GB/day}\) for one-minute bars either way, because buckets are time-shaped rather than tick-shaped. Subscriber growth is harsher. The realistic conflated load is \(40\)M updates/s and \(4\,\mathrm{GB/s}\) egress for \(10\)M clients; at \(30\)M clients that becomes \(120\)M updates/s and \(12\,\mathrm{GB/s}\), and at \(100\)M clients \(400\)M updates/s and \(40\,\mathrm{GB/s}\):</p>
+<div class="math-display">\[E \approx N_{\text{clients}}\times 20\ \text{symbols}\times 0.2\ \text{active}\times 100\,\mathrm{B/s}\]</div>
+<p>The gateway fleet and its network interfaces break before candle storage, followed by order-book builders for the hottest symbols. The escape valves are longer conflation intervals for watchlists (\(250\,\mathrm{ms}\) toward \(1\,\mathrm{s}\)), binary delta encoding, aggregated interest so each gateway receives one copy per symbol, and reserving \(10\)–\(20\,\mathrm{Hz}\) updates for a single open chart. If tick rate and audience both grow tenfold, do not multiply naively: conflation caps per-client rate, so egress follows audience, while feed-handler CPU follows ticks.</p>
+<h3 id="drill-a-line-gap-at-market-open">Drill: A-line gap at market open</h3>
+<p>Rehearse losing one exchange line at the opening bell, when snapshot demand and tick bursts coincide. Detection is sequence-based, not vibes: any per-channel gap, heartbeat age above \(2\) seconds, symbols marked stale exceeding \(0.1\%\) of the universe, tick-to-client p95 beyond \(500\,\mathrm{ms}\), or crossed books appearing on liquid names. Market-data on-call arbitrates to the B line, requests retransmission or snapshot recovery for missing ranges, and downstream marks affected symbols stale rather than freezing last prices as if live. Gateways degrade by widening watchlist conflation to \(1\,\mathrm{s}\), pausing depth diffs while keeping last-traded price and best bid/ask, and shedding delayed-tier clients first. Rollback to normal conflation happens only after sequence continuity is proven for five minutes and candle corrections for the gap window are published; abort recovery and keep the stale banner if the exchange snapshot disagrees with rebuilt books on top symbols.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Bring a new exchange or asset class up in shadow: feed handlers consume live data, normalise and build books, but no client sees it until gap recovery and corporate-action handling pass a full trading week including a halt or expiry day. Market-data engineering owns handlers and conflation, compliance owns licensing and entitlement reporting, client platform owns stale-state display, and SRE owns pre-open capacity. Success means p95 tick-to-client under \(500\,\mathrm{ms}\), zero silent gaps in audit logs, candle query p95 under \(200\,\mathrm{ms}\) and entitlement errors at zero. Abort client exposure if delayed users can receive real-time fields, if stale banners fail to appear in drill, or if snapshot recovery exceeds the exchange's retransmission window.</p>
+<p>Options and corporate actions are the two expansions that break tidy assumptions. An options chain can hold \(100\)k contracts for one underlying, each ticking rarely but subscribing in bulk when a user opens the chain view; snapshot pagination and underlying-level conflation matter more there than raw tick rate, and Greeks computed in-stream add CPU per quote update. A stock split is a correctness event disguised as reference data: intraday prices, previous close, candle history and alert thresholds must all adjust consistently at the effective moment, or clients see a \(90\%\) crash that never happened. Alerting adds a different load shape again — millions of resting price thresholds evaluated against every tick of hot symbols — which belongs in a dedicated engine indexed by symbol and threshold, not in gateway code. Licensing audits close the loop: subscriber counts per exchange, real-time versus delayed entitlements and display versus non-display use must be reconstructable from logs months later, so entitlement decisions should be recorded with the same care as the ticks themselves.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="http://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf">Nasdaq TotalView-ITCH 5.0 specification</a></li>
+<li><a href="https://docs.aws.amazon.com/timestream/latest/developerguide/AmazonTimestreamForLiveAnalytics-availability-change.html">Amazon Timestream for LiveAnalytics availability change</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/latency tiers (15), tick/fan-out/conflation maths (30), feed handling/gap recovery (20), candles/reference data (15), entitlements/staleness honesty (10), failure handling (10).</p>
 <p>Closing: "Exchange feeds are normalised once, gap-checked by sequence, and held as latest-quote state; gateways subscribe by aggregated client interest and conflate to human speed — four updates a second per symbol — because pushing every tick to ten million watchers is bandwidth suicide. Candles aggregate in a separate stream path, raw ticks archive for audit and replay, corporate actions adjust history at query time, and entitlements decide real-time versus delayed. If a feed stalls, clients see a stale banner, never frozen prices dressed as live."</p></article><nav class='pager'><a href='0021-design-identity-auth-login-sessions-oauth-sso.html'>&larr; Design Identity &amp; Auth (Login, Sessions, OAuth/SSO)</a><a class='next' href='0023-design-food-delivery-doordash-swiggy-like.html'>Design Food Delivery (DoorDash / Swiggy-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#two-different-growth-axes'>Two different growth axes</a><a class='toc-3' href='#drill-a-line-gap-at-market-open'>Drill: A-line gap at market open</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

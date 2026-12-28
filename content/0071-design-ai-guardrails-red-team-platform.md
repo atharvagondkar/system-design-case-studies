@@ -98,6 +98,31 @@ AWS: Bedrock Guardrails as one layer plus custom classifiers on SageMaker, WAF f
 
 **Multilingual gap found — launch block?** Per-language gates; a language failing bypass or false-refusal thresholds launches with stricter tiers or not at all.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reviewers and the borderline band break before classifiers
+
+Hold the layered design fixed — fast classifiers on everything, judge model on the borderline band, deterministic rules, $0.0018$ guardrail inference per request, 120 ms added-p95 budget. At $3\times$, traffic is 36M requests/day peaking near 1,860 req/s and inference costs about \$64.8k/day; at $10\times$, 120M requests/day, roughly 6,200 req/s peak and about \$216k/day. Stateless classifier fleets absorb that with money. Human review does not: sampling 0.3% of blocks plus all appeals already implies about 4,500 reviews/day, so proportional scaling means roughly 13,500/day at $3\times$ and 45,000/day at $10\times$, against a review cost line of only \$3.8k/day today — either reviewer headcount grows tenfold or the sampling fraction falls, and falling sampling quietly weakens the precision measurement that justifies threshold changes. The honest scaling move is stratified sampling by severity, language and category, holding absolute sample sizes per slice rather than a fixed percentage of a growing total.
+
+False refusals scale into a product problem:
+
+$$\text{false refusals/day}=\text{requests/day}\times\text{false-refusal rate}$$
+
+At the 2% guardrail ceiling that is 240k/day at baseline, 720k at $3\times$ and 2.4M/day at $10\times$; even the case's illustrative 1% becomes 1.2M frustrated requests/day at $10\times$, generating appeals that feed the same review queue. The borderline band is the latency risk: if a viral jailbreak or a threshold change pushes more traffic into judge-model review, judge capacity — sized for a band, not for everything — saturates, and the degradation rule (safe-completion or refusal for high-severity categories, never silent allow) converts a capacity problem into a false-refusal spike. Corpus growth compounds release gating: 85k adversarial plus 60k benign cases must finish inside two hours to gate releases, requiring over 20 cases/second end-to-end including judging; as categories, languages and multi-turn strategies multiply the corpus toward, say, 500k cases, the same two-hour gate needs roughly 70 cases/second, so eval parallelism and judge cost per case become release-velocity constraints. Multilingual slices break statistically first: a language with 1% of traffic needs its own bypass and false-refusal samples, which global averages will happily hide.
+
+### Failure drill: indirect injection arrives through retrieved documents
+
+Scenario: a set of poisoned documents enters a retrieval corpus; when users ask ordinary questions, retrieved chunks instruct the model to exfiltrate conversation context and ignore policy, and because the user prompt is benign, input screening passes everything. Detection: tool/retrieved-content sanitiser flags instruction-like payloads with provenance tags, canary attack traffic injected hourly verifies the sanitiser path is alive, output screening watches for context-leakage patterns, and block/appeal telemetry sliced by retrieval source shows a sudden cluster tied to one corpus. In the drill, seeded poisoned documents must be neutralised at the sanitiser or caught at output screening, with the successful-bypass path auto-filing regression cases. Response: quarantine the implicated corpus segment, tighten the sanitiser rule for instruction-like retrieved content via expedited policy release with an eval diff attached, and re-run the full adversarial suite — including the new indirect-injection cases — before the fix is declared shipped. If judge capacity saturates during the incident, high-severity borderline traffic degrades to safe-completion, never to silent allow. Pass criteria: seeded exfiltration attempts blocked at a rate consistent with the under-0.1% critical-bypass gate, benign near-boundary false refusals stay under 2% after the tightening, detection-to-quarantine completes within four hours, and every production block during the incident carries policy version and appeal path.
+
+### Operating plan: policy as code, gates per language and category
+
+Trust and safety owns policy text and severity tiers; the guardrails platform lead owns classifiers, judge routing and latency budget; the red-team lead owns corpus coverage across the 14 categories and quarterly external engagements; product owners own appeal handling and verified-researcher tiers. Expand by surface and language, not globally: input screening first, then tool-result sanitisation, then output screening, with each new language launching only when its own bypass and false-refusal slices pass. Gates for any policy or model change: eval diff showing bypass and false-refusal movement by category and language, critical bypass under 0.1% on the adversarial suite, false refusals under 2% on benign near-boundary sets, added p95 latency under 120 ms, suite runtime under two hours. Abort or roll back a change if a fix for one category doubles false refusals elsewhere, if judge-human agreement drops enough to require re-labelling, or if canary attacks reveal silent guardrail failure. Weekly operations review triages production bypass reports inside the 24-hour target and tracks corpus growth against eval capacity, so the regression suite never becomes the reason a safety fix ships late.
+
+### Sources
+
+- [OWASP Top 10 for Large Language Model Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

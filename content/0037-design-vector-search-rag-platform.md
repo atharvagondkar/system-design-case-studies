@@ -111,6 +111,31 @@ The segment format and ACL model are the lock-in points; keep them documented an
 
 **How do citations stay accurate?** Chunk stores doc_id, ordinal, and character offsets; the answer layer cites chunk_ids, and a verifier checks quoted spans exist in the cited chunk before display.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: where the memory bill bends
+
+Tripling corpus and traffic together gives $600$M chunks and $15{,}000$ queries/s. Int8 vectors alone grow from $205$ GB to about $615$ GB per replica, HNSW links from $13$ GB to $38$ GB, while binary codes stay near $75$ GB before rescoring originals on SSD. Distance work rises to $30$–$75$M computations/s at $efSearch=128$, implying roughly $60$–$120$ search nodes rather than $20$–$40$, and ingestion reaches $48$M embeddings/day, still only a few GPU-hours but now burst-shaped around tenant bulk loads. The first component to break is not ANN traversal; it is the cross-encoder, asked to score $15{,}000 \times 50 = 750{,}000$ pairs/s inside an $80$ ms budget. At $10\times$ — $2$B chunks, $50{,}000$ queries/s, $2.5$M rerank pairs/s — int8 RAM is $2.05$ TB plus $130$ GB of graph per replica, so shard count, replica placement and merge I/O dominate. Binary quantisation with rescoring becomes mandatory for cold collections, dedicated shards stop being a premium tier for the largest tenant, and ACL bitmap intersection over $2$B chunks needs per-collection partitioning rather than one shared filter structure. Cost therefore scales worse than linearly if recall is defended by raising $efSearch$, because every extra candidate also pays fusion, ACL checks and reranking.
+
+$$RAM_{replica} \approx N(d \cdot b + 64\ \mathrm{bytes})$$
+
+Here $N$ is chunk count, $d=1{,}024$ dimensions and $b$ bytes per dimension; moving $b$ from $1$ to $1/8$ is the $8\times$ lever, bought only if labelled recall@10 survives.
+
+### Failure drill: a segment publishes with stale ACL bitmaps
+
+Quarterly, inject a segment whose vectors are correct but whose group bitmaps lag one directory sync, in a staging collection cloned from the $40$M-chunk tenant. Detection must fire from three independent signals: synthetic canary queries for a revoked group returning any hit (threshold: one hit pages), segment publish checks comparing bitmap hash against the ACL snapshot (any mismatch blocks publish), and recall probes dropping more than $2$ points from the seven-day baseline. The on-call search engineer freezes segment publication for that collection, pins queries to the previous segment generation, and purges query-result and reranker caches keyed to the bad generation. Degradation is explicit: freshness SLO is sacrificed, searches keep serving the last verified generation, and bulk ingestion continues into quarantine segments. Rollback is a generation pointer flip, not a rebuild; the suspect segment is rebuilt from the chunk store and only re-published after canary, checksum and recall gates pass. Success means detection under five minutes and zero canary leaks after the flip; if either fails, ACL-bearing collections move to synchronous bitmap verification before any publish, accepting slower freshness.
+
+### Rollout and ownership
+
+Ship quantisation or chunking changes collection by collection: offline replay on labelled queries, shadow traffic at $1\%$ with results discarded, then $10\%$, $50\%$ and full cutover, each step held for one peak cycle. The platform team owns segment lifecycle and recall SLOs, tenant-facing engineers own chunking overrides and labelled sets, and security owns ACL canaries and delete-propagation evidence. Promotion requires recall@10 at or above $0.90$, p95 search under $200$ ms excluding generation, delete visibility under one hour, and no tenant-isolation canary hits. Abort and roll back if recall falls $2$ points, p95 exceeds $260$ ms for fifteen minutes, merge backlog pushes segment count above the fan-out budget, or cost per thousand queries rises $20\%$ without a recall gain. Embedding-model migrations follow the same gates on the dual index, cutting over only past $99\%$ coverage and keeping the old generation until a full delete cycle has been observed.
+
+One further sensitivity deserves its own line in capacity reviews: overlap. Raising chunk overlap from $80$ to $160$ tokens on $500$-token chunks inflates chunk count and index size by roughly a fifth without adding documents, while sometimes buying recall that reranking would have bought cheaper. Chunking, quantisation and $efSearch$ therefore share one experiment budget, reviewed together whenever a tenant requests a quality tier, so local tuning cannot silently multiply the fleet.
+
+### Sources
+
+- [Malkov and Yashunin, HNSW graph search](https://arxiv.org/abs/1603.09320)
+- [OpenSearch k-NN vector documentation](https://docs.opensearch.org/latest/mappings/supported-field-types/knn-vector/)
+
 ## Rubric
 
 Hybrid retrieval design 25; capacity/memory maths 20; ACL-correct filtering 20; ingestion freshness and segment lifecycle 20; migration and recall monitoring 15.

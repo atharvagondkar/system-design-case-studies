@@ -133,6 +133,35 @@ Scheme check: NPCI describes UPI participants as payer/payee PSPs and remitter/b
 
 **Success-rate optimisation?** Per-bank routing/health, retry only on safe failure codes, user guidance to alternate account, bank-wise decline analytics shared with partners.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### What changes at three and ten times the payment volume
+
+The baseline is 50M payments a day, 580/s on average, 5,000/s at peak, and roughly 25k API requests/s once status checks and retries are included. Tripling volume gives 150M payments, about 1,740/s average and 15,000/s peak; the API tier must then absorb near 75k requests/s, while retained state rises from 100 GB/day to 300 GB/day. At ten times, the figures become 500M payments, 5,800/s average, 50,000/s peak, roughly 250k API requests/s, and about 1 TB/day before indexes and backups. Our stateless PSP tier is the easy part. The first hard wall is not CPU but the slowest payer banks: if their debit latency doubles under load, more transactions sit in `debit_pending`, users poll, support contacts rise, and enquiry traffic grows faster than payment traffic.
+
+Let $m$ be the enquiry-and-retry multiplier. Peak API demand is approximately
+
+$$
+Q_{\text{api}} \approx m \times Q_{\text{payments}}, \qquad 3 \le m \le 5 \text{ normally, higher in incidents.}
+$$
+
+At 10x with $m=5$, that is the 250k/s above; if a major bank timeout pushes $m$ to 8, demand reaches 400k/s even though genuine payments remain 50k/s. Cost sensitivity follows the same split: compute and storage scale near-linearly, but SMS fallback, manual dispute handling, and auto-reversal operations scale with the ambiguous-transaction rate. A rise from 0.2% to 1% ambiguous at 500M/day means 5M cases a day needing automated resolution, so enquiry automation is a cost control, not merely a user-experience feature. Wallet float is another non-linear constraint: balances, escrow funding, and daily reconciliation breaks grow with stored value, while a break that is tolerable to investigate at small float can force wallet loads to stop at large float.
+
+### Drill: a large payer bank starts timing out after debit
+
+Simulate one bank representing 25% of peak volume returning timeouts on 30% of debit calls for 20 minutes, with some debits actually succeeding. Detection should page when that bank's technical success rate falls below 97% for five minutes, `debit_pending` older than 60 seconds exceeds 2% of its transactions, status-enquiry p95 exceeds 2 seconds, or duplicate-debit reports are non-zero. The incident lead opens that bank's circuit breaker for new attempts only where scheme rules permit fail-fast messaging, reserves enquiry capacity by shedding history and collect-request traffic, and instructs the app to show processing rather than retry. Every ambiguous transaction is enquired by original reference; confirmed debit without credit enters auto-reversal with a visible deadline. Rollback here means disabling any newly deployed routing or timeout change, restoring the previous per-bank timeout profile, and pausing a release train touching the state machine. The drill passes only if no synthetic payment is debited twice, 99% of ambiguous cases reach a terminal state inside the promised window, and enquiry traffic does not starve new payments from healthy banks.
+
+### Rollout, ownership and stop rules
+
+Ship state-machine or routing changes behind a flag to internal accounts, then 1% of aliases, then one low-volume bank, and only then by bank cohorts; never change timeout, retry, and reversal logic in the same release. The PSP engineering owner controls flags and dashboards, risk owns velocity and collect-request warnings, compliance owns escrow and reporting checks, bank-partnerships owns escalation paths, and support owns user messaging for pending payments. Promote a cohort after a full peak window with technical success at least 99%, p95 completion under 5 seconds excluding bank declines, ambiguous transactions below 0.2%, and reconciliation breaks at zero. Abort and roll back on any confirmed double debit, a success-rate fall greater than 0.5 percentage points against the control cohort, reversal backlog ageing beyond its SLA, or an escrow break; those are money-safety signals, not metrics to average away.
+
+One more sensitivity deserves a number: collect requests are cheap to create but expensive when abused, so cap outstanding collects per payee and expire them aggressively. If collect volume triples while payment volume is flat, fraud-review and user-warning traffic can still overwhelm support; treat collect creation as its own rate-limited product surface with separate success and complaint metrics.
+
+### Sources
+
+- [NPCI, About UPI](https://www.npci.org.in/product/upi/about-upi)
+- [Reserve Bank of India, Master Directions on Prepaid Payment Instruments](https://rbi.org.in/scripts/FS_Notification.aspx?Id=12156)
+
 ## Rubric and closing
 
 Rubric: requirements/latency budget (15), capacity/ambiguity maths (15), state machine + enquiry/reversal (30), fraud/limits/compliance (20), wallet float/reconciliation (10), failure handling (10).

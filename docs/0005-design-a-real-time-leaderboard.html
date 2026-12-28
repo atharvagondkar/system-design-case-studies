@@ -4,6 +4,9 @@
 <title>Design a Real-Time Leaderboard · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-real-time-leaderboard">Design a Real-Time Leaderboard</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Real-Time Leaderboard</span></nav><div class='page-meta'>Core System Design · 1,790 words · ~9 min read</div><article><h1 id="design-a-real-time-leaderboard">Design a Real-Time Leaderboard</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Show top 100 players globally and per region/friend group, plus "your rank" and neighbours (±5) for any player, updated within ~1 second of a score change. Scores only increase within a season (points/XP); seasons reset monthly with archived final standings. Ties need a deterministic rule — earlier achievement ranks higher.</p>
@@ -135,12 +138,56 @@ Postgres    score_events(event_id PK, player_id, delta, ts)  -- durable log, ded
             seasons(id, starts_at, ends_at, status)</code></pre>
 <p>Tie-breaking inside a sorted set: members with equal score sort lexicographically, which is arbitrary. Encode score as <code>points * 10^7 + (10^7 - seconds_into_season / 100)</code>-style composite so earlier achievement wins — check float64 precision: integers up to 2^53 are exact, so points up to ~10^8 with 7 tie-break digits is safe.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Game servers -&gt; Kafka (by player) -&gt; score writer (dedupe event_id)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Game servers</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Kafka (by player)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">score writer (dedupe event_id)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Postgres event log</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">Redis sorted sets (ZINCRBY)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">API</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">top-100 from cache (1s TTL)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">my rank: ZREVRANK + neighbours</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">friends: pipelined ZSCORE, sort in API</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="458" text-anchor="middle">Season end</text>
+<line class="dg-arrow" x1="184" y1="454" x2="232" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="434" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="458" text-anchor="middle">snapshot job</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="458" text-anchor="middle">object-storage archive</text>
+<line class="dg-arrow" x1="628" y1="454" x2="676" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="434" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="458" text-anchor="middle">new boards</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Game servers -&gt; Kafka (by player) -&gt; score writer (dedupe event_id)
   -&gt; Postgres event log -&gt; Redis sorted sets (ZINCRBY)
 Client -&gt; API --+-- top-100 from cache (1s TTL)
                 +-- my rank: ZREVRANK + neighbours
                 +-- friends: pipelined ZSCORE, sort in API
-Season end -&gt; snapshot job -&gt; object-storage archive -&gt; new boards</code></pre>
+Season end -&gt; snapshot job -&gt; object-storage archive -&gt; new boards</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Game servers --score events--&gt; Kafka (partitioned by player_id)
    --&gt; score writer (dedupe by event_id) --&gt; Postgres event log
@@ -185,11 +232,27 @@ Season end --&gt; snapshot job --&gt; archive to object storage --&gt; new empty
 <p><strong>Percentile ("top 2%")?</strong> <code>ZREVRANK / ZCARD</code>; cheap and often what the UI actually needs for mid-ranked players.</p>
 <p><strong>Multiple score types (weekly, all-time, per-mode)?</strong> One sorted set per board; writes fan out to each (3–5 ZINCRBYs per event, still fine at 10k/s). Beyond ~20 boards, derive secondary boards from the event log in batch.</p>
 <p><strong>Memory cost concern at 50M members?</strong> ~6.5 GB per board in Redis; prune inactive players (no event in 30 days) to a cold store and re-add on return — their rank is recomputed from stored score.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-memory-grows-with-players-pain-grows-with-finals">Sensitivity: memory grows with players, pain grows with finals</h3>
+<p>A \(50\)-million-player board occupies about \(6.5\) GB in a Redis sorted set at roughly \(130\) bytes per member. Triple the player base to \(150\) million and one global board needs about \(19.5\) GB; at \(500\) million players it needs roughly \(65\) GB, before replicas, regional boards, fragmentation, or fork overhead during persistence. Score writes tell a different story. Normal peak is \(10{,}000\)/s and a tournament final may reach \(100{,}000\)/s. If events per player stay constant, \(3\times\) growth means \(30{,}000\)/s normally and \(300{,}000\)/s in a final; \(10\times\) means \(100{,}000\)/s normally and about \(1\) million/s during the spike. Rank reads rise from \(5{,}000\)/s peak to \(15{,}000\)/s and \(50{,}000\)/s, although cached top-100 responses should not reach Redis at that rate.</p>
+<p>Each event may update several boards — global, regional, weekly, and mode-specific. With four boards, write operations are</p>
+<div class="math-display">\[W = E \times B, \qquad W_{10\times,\text{final}} = 1{,}000{,}000 \times 4 = 4{,}000{,}000\ \text{ZINCRBY/s}\]</div>
+<p>That is the number that forces sharding, not the headline player count alone. Exact rank across \(S\) shards requires summing counts above the player's score on every shard, so read cost grows with shard count even though each partial query is logarithmic. At \(3\times\), a larger primary plus replicas may survive if finals are brief and friend boards are shed. At \(10\times\), the first break is single-threaded sorted-set write throughput and memory bandwidth on the global board, followed by Postgres event-log insert rate if dedupe checks are not partitioned. Approximate percentile boards would relieve pressure, but they change the product promise and must not be smuggled in as an optimisation.</p>
+<h3 id="drill-the-primary-dies-ninety-seconds-before-prizes">Drill: the primary dies ninety seconds before prizes</h3>
+<p>During a simulated final, kill the Redis primary while score events arrive at \(100{,}000\)/s and Kafka lag is rising. Detection thresholds are explicit: writer lag above ten seconds, <code>ZINCRBY</code> p99 above \(20\) ms, replica offset gap above \(100{,}000\) events, or rank-read errors above \(0.5\%\). The live-ops lead freezes prize awarding immediately, while the SRE lead promotes the healthiest replica and stops friend-board computation to preserve capacity for score writes and personal rank. Writers replay Kafka from the last durably acknowledged offset; event-id dedupe in Postgres makes replay safe, and any score whose event is absent from the log is not invented to fill the gap. Clients see a brief updating state rather than a false final table. Rollback here means returning to the old primary only if it rejoins as a replica and its data is discarded in favour of the replayed log. The season snapshot is taken after lag reaches zero and a checksum over sampled player scores matches the event log.</p>
+<h3 id="migrating-to-sharded-boards-between-seasons">Migrating to sharded boards between seasons</h3>
+<p>The game PM owns player communication, the backend lead owns dual-write correctness, the SRE lead owns cutover, anti-cheat owns score validation, and live ops owns the season calendar. Migration starts in shadow: every event writes to the existing board and to player-hash shards, while a comparator samples ranks and top-100 lists without serving shard results. Next, \(1\%\) of rank reads use shards, then \(10\%\) and \(50\%\), with automatic fallback if mismatch exceeds \(0.01\%\) or p99 rank latency passes \(50\) ms. Writes switch only during a season boundary or a scheduled maintenance window, because changing rank semantics mid-prize-period invites disputes. Success requires exact agreement on sampled ranks, replay rebuilding a shard from the event log, and final-spike load tests at twice forecast. Abort returns reads to the unsharded board; dual writes continue until engineers understand the discrepancy, so no score history is lost.</p>
+<p>Memory is the visible bill, but replica count and snapshot retention decide whether the board is affordable across many regions and modes. I would report cost per active player per season for each board, and retire secondary boards whose prize or engagement value cannot justify another replicated sorted set.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/develop/data-types/sorted-sets/">Redis sorted sets</a></li>
+<li><a href="https://redis.io/docs/latest/commands/zincrby/">Redis ZINCRBY</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements incl. tie-breaks/seasons (15), capacity and memory maths (20), sorted-set operations mapping (25), sharding and exact-rank cost (15), durability/replay and anti-cheat (15), caching/freshness (10).</p>
 <p>Closing: "The hard operation is not top-100, it is exact rank for any of 50M players, so the core is a Redis sorted set per board — ZINCRBY for updates, ZREVRANK for rank, both O(log N) — fed by a deduped, durable event log in Postgres via Kafka so Redis can always be rebuilt by replay. Tie-breaks are encoded into the score, top-100 is cached for one second, friend boards are computed on read, and seasons snapshot before prizes are awarded.</p></article><nav class='pager'><a href='0004-design-a-notification-system.html'>&larr; Design a Notification System</a><a class='next' href='0006-design-an-api-gateway.html'>Design an API Gateway &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-memory-grows-with-players-pain-grows-with-finals'>Sensitivity: memory grows with players, pain grows with finals</a><a class='toc-3' href='#drill-the-primary-dies-ninety-seconds-before-prizes'>Drill: the primary dies ninety seconds before prizes</a><a class='toc-3' href='#migrating-to-sharded-boards-between-seasons'>Migrating to sharded boards between seasons</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

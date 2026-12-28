@@ -112,6 +112,31 @@ Identity integration quality (group sync, conditional access) often decides the 
 
 **Legal asks what an answer was based on last March.** Query traces store cited chunk ids and document versions; chunks are versioned with valid_from/to so historical answers are reproducible.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: ACL churn outgrows query load
+
+Tripling the estate gives $15$M documents and $90$M chunks, about $90$ GB of int8 vectors and $360$ GB of BM25 index before the second replica, while queries rise to $600{,}000$/day with peaks near $45$/s and LLM output around $2{,}250$ tokens/s. Embedding updates reach $1.8$M chunks/day and ACL memberships $6$M, with perhaps $15{,}000$ group changes/day that must land inside the fifteen-minute revocation window. Retrieval hardware is still modest; connector fidelity is not, because twelve sources become more sources, each with its own group semantics, deletion behaviour and change-feed reliability. At $10\times$ — $50$M documents, $300$M chunks, $300$ GB of vectors and roughly $1.2$ TB of lexical index per replica set, $2$M queries/day peaking at $150$/s and $7{,}500$ output tokens/s, $20$M memberships and $50{,}000$ group changes/day — the first break is permission propagation and eval coverage, not generation. A $1{,}000$-question labelled set cannot represent fifty million documents across departments, and citation verification on every claim becomes a material inference cost that must be budgeted beside answer generation.
+
+$$Context_{tokens} = Passages \times TokensPerPassage = 8 \times 500 = 4{,}000$$
+
+Input context, reranking depth and verifier calls multiply per query; at $150$ queries/s peak, small per-answer choices become fleet decisions.
+
+### Failure drill: revocation lag exposes a restricted collection
+
+Drill the incident everyone fears: an employee leaves a sensitive project, group removal succeeds in the IdP, but one connector's ACL sync stalls and answers keep citing project documents. Detection relies on access canaries — synthetic users removed from test groups whose queries must return nothing from the collection — plus ACL sync lag alarms at five minutes for sensitive sources and fifteen for the rest, and trace sampling that flags citations whose chunk ACL hash no longer intersects the asker's groups. Response is fail-closed for the affected collection: kill switch on, cached answers for that ACL hash purged, traces audited to establish who received what, and the connector kept down until revocation replay is proven. Other collections keep serving, with a stale-source notice where freshness is affected. Rollback means re-enabling only after canaries pass, the root cause is classified as directory, connector or filter logic, and legal or security owners accept the exposure report. The drill passes if detection comes from canaries rather than a user complaint and if refusal responses during the outage reveal nothing about restricted documents.
+
+### Rollout and ownership
+
+Launch source by source, starting where ACLs are cleanest and owners are responsive, not where document volume is largest. Each connector passes permission tests, deletion tests and freshness checks before its content answers questions; sensitive HR and legal collections join last, with stricter logging and no cross-user answer caching. Knowledge-platform engineering owns ingestion, index and verifier; identity engineering owns group sync and revocation SLOs; source-system owners own ACL quality and stale-content cleanup; department champions own eval questions. Promotion gates are labelled-set accuracy with citation correctness reported separately, zero canary leaks, revocation inside fifteen minutes, coverage dashboards showing indexed share by source, and p95 answer start under two seconds. Abort a source launch if its ACL model cannot be represented without post-filtering, if contradictory authoritative documents have no owner to resolve them, or if feedback shows users trusting citations that verification cannot support. Weekly human review of sampled answers continues after launch, because accuracy drift follows organisational change.
+
+Answer-cache sensitivity cuts both ways. Caching by question plus ACL hash saves generation cost on repeated policy questions, but a stale cached answer can outlive the document correction that should have replaced it, so cache entries carry cited document versions and invalidate when those versions change. Hit rate is reported beside citation freshness, preventing an efficiency metric from quietly defeating the trust the system was built to earn.
+
+### Sources
+
+- [Microsoft Azure AI Search document-level access control](https://learn.microsoft.com/en-us/azure/search/search-document-level-access-overview)
+- [OpenSearch k-NN vector documentation](https://docs.opensearch.org/latest/mappings/supported-field-types/knn-vector/)
+
 ## Rubric
 
 Permission architecture 30; retrieval and citation verification 25; freshness/ACL propagation 20; eval and quality loop 15; capacity realism 10.

@@ -97,6 +97,31 @@ AWS: HealthLake FHIR APIs, Transcribe Medical, Bedrock in a HIPAA-eligible VPC. 
 
 **How do you prove time saved?** EHR audit logs measure note-open to sign time, compared in a stepped-wedge rollout across clinics, not self-reported surveys.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: nurse queues saturate before GPUs do
+
+Hold visit length, the $0.42$ inference unit cost and the 6% red-flag prevalence fixed, and scale only volume. At $3\times$ the service handles 66,000 visits/day with a 10,200 visits/hour mid-morning peak, $462$ GB/day of compressed audio, about 15,400 audio-hours/day and roughly $192$ peak transcription GPUs, against 64 today. Inference rises to about \$27.7k/day. At $10\times$ those figures become 220,000 visits/day, 34,000 visits/hour at peak, $1.54$ TB/day of audio ($46$ TB for the 30-day hot window), 51,330 audio-hours/day, roughly 640 peak GPUs and \$92.4k/day of inference. None of that is architecturally frightening: ASR streams shard by clinic, audio is append-only, and the gross documentation saving also scales, from \$188k/day toward \$1.88M/day if the 4.5 minutes saved per visit survives.
+
+Triage is the non-linear part, because prevalence is not the flagged volume. With sensitivity $0.98$ and specificity $0.80$ on 9,000 intakes/day:
+
+$$\text{flagged}=9000\,[0.06\times0.98+0.94\times0.20]\approx2{,}221\text{ flags/day}$$
+
+Only about 529 are true red flags; roughly 1,692 are false alarms a nurse must still clear within the 5-second flagging promise's downstream queue. At $3\times$ that is about 6,663 flags/day and at $10\times$ about 22,210/day, of which some 16,920 are false. GPU capacity can be bought in a quarter; experienced triage nurses cannot, and alarm fatigue quietly lowers effective recall below the model's measured $0.98$ long before the fleet saturates. The second break is audit capacity: a fixed 500-note clinician sample that can bound a 1% statement-error rate at 22,000 visits/day becomes a far thinner slice at 220,000, and slice-level WER checks by accent, age and specialty need samples per slice, not one global sample. So the scaling order is: raise specificity or tier flags by rules-versus-score agreement before adding clinics, stratify audit sampling with visit volume, and only then treat GPUs as the constraint. Cost per visit stays near \$0.42 plus amortised platform; cost per *safely cleared flag* is what explodes.
+
+### Failure drill: a drug-name ASR regression reaches signed notes
+
+Scenario: a vocabulary update improves overall WER but starts transcribing one anticoagulant as a similarly named drug in noisy urgent-care rooms, and the note generator faithfully grounds the wrong name to the wrong transcript span. Detection cannot rely on aggregate WER. The drill injects this regression into staging, then watches three production signals in the live exercise: ungrounded-or-mismatched medication blocks at signing, clinician edit-distance concentrated in the medication section rather than the whole note, and per-drug mention rates shifting more than 3 standard deviations from the trailing 28-day baseline for the same specialty. Any confirmed wrong-drug statement in a signed note, or a medication-section edit rate doubling for two consecutive hours, freezes the model version automatically. Rollback pins ASR and note generation to the previous signed bundle, switches affected clinics to dictation-plus-template, and queues every note drafted since deployment for clinician re-review, prioritised by whether it mentions the implicated drug class. Triage stays up in rules-only mode so the safety path is not collateral damage. The drill passes only if detection fires within 30 minutes of injection, rollback completes without losing queued audio, the re-review list is provably complete against encounter IDs, and no drill note can be signed while the freeze banner is active.
+
+### Operating plan: expand by slice, not by clinic count
+
+The clinical safety officer owns go/no-go per specialty and language; the EHR integration lead owns FHIR write-back and downtime sync; the ML platform lead owns ASR/note versions and freeze mechanics; clinic operations owns consent, pause-button training and nurse-queue staffing ratios. Roll out in waves of clinics only where the incoming wave's accent, age and noise mix has passed WER and note-audit gates in shadow mode for at least two full clinic weeks. Success gates per wave: documentation minutes down at least 25% in EHR audit logs (not surveys), factual-error rate under 1% of audited statements, zero ungrounded medications in audit, red-flag recall at least $0.98$ on adjudicated intakes, and median nurse flag-clearance time inside the staffing model. Abort or pause expansion if any wave breaches the medication or recall gate, if flag volume per nurse-hour exceeds the rostered ceiling for three consecutive days, or if draft-ready p95 exceeds 60 seconds at peak. Weekly operations review slices every metric by specialty, language, accent proxy and clinic; a green global average with a red slice counts as red.
+
+### Sources
+
+- [HL7 FHIR Release 4 specification](https://hl7.org/fhir/R4/)
+- [U.S. Department of Health and Human Services, HIPAA guidance](https://www.hhs.gov/hipaa/index.html)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

@@ -4,6 +4,9 @@
 <title>Design Legal Contract AI (Review, Redlines, Clause Library) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-legal-contract-ai-review-redlines-clause-library">Design Legal Contract AI (Review, Redlines, Clause Library)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Legal Contract AI (Review, Redlines, Clause Library)</span></nav><div class='page-meta'>AI System Design · 1,863 words · ~9 min read</div><article><h1 id="design-legal-contract-ai-review-redlines-clause-library">Design Legal Contract AI (Review, Redlines, Clause Library)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A law firm and in-house teams want AI review of commercial contracts: extract clauses, compare against a negotiation playbook, propose redlines, and answer questions with citations to exact clause text. Privilege, confidentiality walls and lawyer accountability dominate.</p>
@@ -135,11 +138,37 @@
 <tr><td>Matter isolation</td><td>~600 active matters</td><td>Per-matter encryption keys and ACLs</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Contract -&gt; parse to clause tree (anchors, definitions, x-refs)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Contract</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">parse to clause tree (anchors, definitions, x-refs)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">clause classifier + key-value extraction (caps, notice, carve-outs)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">playbook engine (preferred/fallback/walk-away)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">deviations</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">redline generator (tracked changes + rationale)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">lawyer check</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Matter vault: per-matter index, keys, ethical walls; audit everything</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Contract -&gt; parse to clause tree (anchors, definitions, x-refs)
   -&gt; clause classifier + key-value extraction (caps, notice, carve-outs)
   -&gt; playbook engine (preferred/fallback/walk-away) -&gt; deviations
   -&gt; redline generator (tracked changes + rationale) -&gt; lawyer check
-Matter vault: per-matter index, keys, ethical walls; audit everything</code></pre>
+Matter vault: per-matter index, keys, ethical walls; audit everything</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Read the “Design Legal Contract AI (Review, Redlines, Clause Library)” design as a flow: intake, decision, action, audit. Anything that cannot be audited does not ship.</p>
 <ul>
@@ -154,7 +183,7 @@ Matter vault: per-matter index, keys, ethical walls; audit everything</code></pr
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Gold set: 400 lawyer-annotated contracts; gates are extraction F1 &gt;=0.95, deviation-detection recall &gt;=0.97 for walk-away items, citation accuracy &gt;=0.99 on sampled assertions. Adversarial set includes scanned, reordered and defined-term-trap contracts. Online: lawyer accept/edit/reject rates per clause type; a clause type with &gt;30% redline rejection gets playbook or prompt review before more rollout.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Inference ~$1.85/contract (extraction + comparison + redlines) x 1,800 = $3.3k/month; platform and security review amortised far exceed inference. Value: 4,950 h x $180 blended rate = $891k/month capacity released. The honest ROI question is utilisation of freed hours, so report realised matters completed, not theoretical savings.</p>
+<p>Inference ~\(1.85/contract (extraction + comparison + redlines) x 1,800 =\)3.3k/month; platform and security review amortised far exceed inference. Value: 4,950 h x \(180 blended rate =\)891k/month capacity released. The honest ROI question is utilisation of freed hours, so report realised matters completed, not theoretical savings.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Start with NDAs and MSAs for two practice groups, clause-graph extraction plus playbook comparison, redlines as drafts only. Phase 1: gold-set validation on 400 annotated contracts; gate extraction F1 and walk-away recall before any lawyer sees output. Phase 2: supervised use on live matters with accept/edit/reject telemetry per clause type. Phase 3: DPAs and additional clients, each with its own playbook intake and shadow run. Matter isolation and citation verification are launch blockers, not fast-follows. Expand contract types only where deviation-detection recall holds; a type that fails stays extraction-only.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -178,6 +207,21 @@ Matter vault: per-matter index, keys, ethical walls; audit everything</code></pr
 <p><strong>How do you handle privilege?</strong> Matter-level ACLs, no cross-matter retrieval, retention and legal-hold controls, and privilege legends preserved in exports.</p>
 <p><strong>A redline changes legal meaning subtly — controls?</strong> Diff-level review UI, numeric-value checker (caps, periods, percentages) that blocks silent changes, and second-lawyer approval for walk-away deviations.</p>
 <p><strong>How do you onboard a new client's playbook?</strong> Structured intake workshop converts positions to rules plus 30 example contracts; shadow-run against historical reviews before go-live.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-lawyer-attention-not-tokens-is-the-scarce-resource">Sensitivity: lawyer attention, not tokens, is the scarce resource</h3>
+<p>Scale contract volume while holding the median 24 pages, roughly 38k tokens per contract, $1.85 inference cost and 45-minute lawyer check constant. Monthly token throughput is then:</p>
+<div class="math-display">\[\text{tokens/month}=\text{contracts}\times38{,}000\]</div>
+<p>At \(3\times\), 5,400 contracts/month and a 480/day quarter-end peak mean about 205M tokens/month and roughly $10.0k/month of inference. At \(10\times\), 18,000 contracts/month, a 1,600/day peak, about 684M tokens/month and roughly $33.3k/month. Even the larger inference bill is trivial beside the labour numbers: the 45-minute check consumes 4,050 lawyer-hours/month at \(3\times\) and 13,500 hours/month at \(10\times\), while released capacity versus 3.5-hour manual review grows from 4,950 hours to about 14,850 and 49,500 hours respectively. The claimed $891k/month of released capacity becomes $2.67M or $8.91M only if those hours are redeployed onto billable matters; otherwise scale manufactures a review queue, not profit.</p>
+<p>What breaks first is therefore not extraction throughput, which parallelises per contract, but three human-and-governance surfaces. First, playbook onboarding: 600 active matters scaling toward 1,800 or 6,000 means per-matter keys, indexes and ethical walls multiply, and each new client's preferred/fallback/walk-away positions need the structured intake plus roughly 30 example contracts — that workshop, not the model, sets the onboarding rate. Second, gold-set maintenance: 400 annotated contracts can validate the original NDA/MSA mix, but at \(10\times\) volume the contract-type and counterparty-paper mix widens, so extraction F1 \(\ge 0.95\) and walk-away recall \(\ge 0.97\) must be re-proven per type with fresh annotation, which is senior-lawyer time. Third, deadline triage: a 1,600/day peak with 45-minute checks needs about 1,200 lawyer-hours on that single day, so severity-and-deadline ordering stops being a nicety and becomes the product. Citation accuracy \(\ge 0.99\) also gets harder to <em>demonstrate</em> as volume grows, because sampled assertion audits must grow with clause-type diversity, not stay fixed.</p>
+<h3 id="failure-drill-a-silent-numeric-change-in-a-liability-cap">Failure drill: a silent numeric change in a liability cap</h3>
+<p>Scenario: on counterparty paper with broken numbering, the redline generator proposes changing a liability cap from \(2\times\) fees to \(12\times\) fees while the rationale cites the correct playbook section, so a skim-reading lawyer sees a plausible justification attached to a materially different number. Detection layers are exercised deliberately: the numeric-value checker diffs every cap multiple, notice period and percentage between source, playbook and proposed redline and blocks signing-off on unexplained deltas; citation verification re-reads the anchor and checks entailment; and telemetry watches accept/edit/reject rates by clause type, with rejection above 30% triggering review. In the drill, seeded contracts with transposed digits, moved decimal points and carve-outs separated from their caps must all be blocked before the lawyer-approval step. If one escapes in production, the response is to disable generative redlines for that clause type (extraction-only mode, clearly labelled), recall every draft produced by the implicated model/prompt version from the audit log, and require second-lawyer approval for walk-away deviations until revalidation. Pass criteria: 100% of seeded numeric traps blocked, recall list reconciles exactly with matter audit records, and no external send is possible without a named approver at any point during degradation.</p>
+<h3 id="operating-plan-practice-group-waves-with-playbook-gates">Operating plan: practice-group waves with playbook gates</h3>
+<p>The responsible partner for each practice group owns playbook positions and walk-away authority; legal operations owns intake, deadline triage and realised-hours reporting; the platform/security lead owns matter isolation, per-matter keys and audit completeness; the ML lead owns gold sets and citation verification. Expand one practice group or contract type at a time, each starting with shadow runs against historical reviews before any lawyer relies on live output. Gates to widen: extraction F1 and walk-away recall at target on that type's own gold set, citation accuracy at least \(0.99\) on sampled assertions, zero cross-matter retrieval in ethical-wall penetration tests, and median first-pass time at or under 45 minutes measured in the document system. Abort expansion — and revert the affected type to extraction-only — if walk-away recall dips below \(0.97\), if any cross-client leakage is confirmed, or if lawyer rejection for a clause type stays above 30% after one playbook/prompt revision. Monthly reporting shows matters completed and hours actually redeployed, never theoretical savings alone.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.americanbar.org/groups/professional_responsibility/publications/model_rules_of_professional_conduct/">American Bar Association, Model Rules of Professional Conduct</a></li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Scope</td><td>Clarifying answers converted into hard constraints</td></tr>
@@ -190,7 +234,7 @@ Matter vault: per-matter index, keys, ethical walls; audit everything</code></pr
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>The system is a clause-graph plus playbook engine with an LLM at the edges, not a chatbot over PDFs. Citations, matter isolation and deterministic numeric checks make it defensible; time saved per contract, measured in the document system, is the metric that decides expansion.</p></article><nav class='pager'><a href='0064-design-regulated-healthcare-ai-clinical-documentation-triage-support.html'>&larr; Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</a><a class='next' href='0066-design-insurance-claims-ai-fnol-to-settlement-support.html'>Design Insurance Claims AI (FNOL to Settlement Support) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-lawyer-attention-not-tokens-is-the-scarce-resource'>Sensitivity: lawyer attention, not tokens, is the scarce resource</a><a class='toc-3' href='#failure-drill-a-silent-numeric-change-in-a-liability-cap'>Failure drill: a silent numeric change in a liability cap</a><a class='toc-3' href='#operating-plan-practice-group-waves-with-playbook-gates'>Operating plan: practice-group waves with playbook gates</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

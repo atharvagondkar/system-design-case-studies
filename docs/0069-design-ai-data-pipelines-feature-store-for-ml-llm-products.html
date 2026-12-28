@@ -4,6 +4,9 @@
 <title>Design AI Data Pipelines &amp; Feature Store for ML/LLM Products · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ai-data-pipelines-feature-store-for-ml-llm-products">Design AI Data Pipelines &amp; Feature Store for ML/LLM Products</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design AI Data Pipelines &amp; Feature Store for ML/LLM Products</span></nav><div class='page-meta'>AI System Design · 1,721 words · ~9 min read</div><article><h1 id="design-ai-data-pipelines-feature-store-for-ml-llm-products">Design AI Data Pipelines &amp; Feature Store for ML/LLM Products</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>ML and LLM products need data pipelines and a feature store: batch and streaming features, embeddings, labels, lineage and point-in-time correctness so training matches serving. Teams currently hand-roll pipelines and ship leakage bugs.</p>
@@ -135,12 +138,36 @@
 <tr><td>Embedding corpus</td><td>120M documents, 1,024-dim</td><td>~0.5 TB vectors plus index overhead</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sources -&gt; Kafka/Kinesis + schema registry (contracts at publish)
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">Sources</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">Kafka/Kinesis + schema registry (contracts at</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">publish)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">stream processing (windowed features, watermarks, late policy)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">offline lakehouse (Iceberg/Delta, time-travel) for training</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">online KV (Redis/DynamoDB-style, TTL = freshness SLA)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Feature registry: definitions as code, owners, PII tags, lineage</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Embedding pipeline: versioned model/chunking, dual-index backfill</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sources -&gt; Kafka/Kinesis + schema registry (contracts at publish)
   -&gt; stream processing (windowed features, watermarks, late policy)
   -&gt; offline lakehouse (Iceberg/Delta, time-travel) for training
   -&gt; online KV (Redis/DynamoDB-style, TTL = freshness SLA)
 Feature registry: definitions as code, owners, PII tags, lineage
-Embedding pipeline: versioned model/chunking, dual-index backfill</code></pre>
+Embedding pipeline: versioned model/chunking, dual-index backfill</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design AI Data Pipelines &amp; Feature Store for ML/LLM Products” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -155,7 +182,7 @@ Embedding pipeline: versioned model/chunking, dual-index backfill</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Data quality: per-feature freshness, null-rate, distribution drift (PSI) and volume anomaly checks gate promotion to production. Train/serve skew detector compares offline vs online feature distributions daily; divergence beyond threshold pages the feature owner. Backfill correctness tested by replaying a known day and diffing outputs. Consumer model metrics sliced by feature freshness to prove SLA value.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Streaming compute ~$38k/month, online KV $22k/month, lakehouse storage/compute $31k/month, embedding inference $14k/month at steady state (hypothetical). The avoided cost: one leakage-driven model rollback and retrain cycle historically burns ~6 engineer-weeks; platform team of 4 supports 11 product teams versus each hand-rolling pipelines.</p>
+<p>Streaming compute ~\(38k/month, online KV\)22k/month, lakehouse storage/compute \(31k/month, embedding inference\)14k/month at steady state (hypothetical). The avoided cost: one leakage-driven model rollback and retrain cycle historically burns ~6 engineer-weeks; platform team of 4 supports 11 product teams versus each hand-rolling pipelines.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Platformise features for fraud, recommendations and embeddings first, with registry, lineage and freshness SLAs. Phase 1: migrate 200 highest-value features with point-in-time join tests and skew detection. Phase 2: streaming feature groups with watermark/late-data policies; gate on freshness SLA and backfill replay diffs. Phase 3: self-serve feature onboarding with CI leakage checks and cost showback. Deprecate ownerless features aggressively. Success is zero train/serve skew incidents and freshness SLA attainment, reported per consuming model.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +206,21 @@ Embedding pipeline: versioned model/chunking, dual-index backfill</code></pre>
 <p><strong>Streaming job falls behind — who knows?</strong> Freshness SLA alerts route to feature owner with consumer impact list from lineage; models fall back to default values with flags.</p>
 <p><strong>How are schema changes rolled out?</strong> Backward-compatible first, dual-write, consumer migration window, then contract enforcement.</p>
 <p><strong>Cost per feature team?</strong> Meter compute/storage by feature group; monthly showback, unused features deprecated after two quarters.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-state-hot-keys-and-re-embedding-not-raw-event-count">Sensitivity: state, hot keys and re-embedding — not raw event count</h3>
+<p>Scale traffic while holding 40 features per online request, the 15 ms p95 fetch budget and 1,024-dimension embeddings. Baseline streaming is 2.1B events/day peaking at 85k events/second; online reads peak at 9,000 req/s, i.e. about 360k feature reads/second. At \(3\times\) those become 6.3B events/day, 255k events/second peak, 27,000 req/s and roughly 1.08M feature reads/second. At \(10\times\): 21B events/day, 850k events/second, 90,000 req/s and about 3.6M feature reads/second, all still inside a 15 ms p95 budget that does not scale with volume — it is set by the consuming model's latency envelope. Vector storage follows the corpus:</p>
+<div class="math-display">\[\text{vector bytes}=\text{documents}\times1024\times4\ \text{bytes}\]</div>
+<p>for float32, giving roughly 0.49 TB at 120M documents (matching the case's ~0.5 TB before index overhead), about 1.5 TB at 360M and 4.9 TB at 1.2B, with index overhead and dual-index backfill headroom multiplying the provisioned figure. Steady-state platform cost of about $105k/month across streaming, online KV, lakehouse and embedding inference would naively reach $315k/month at \(3\times\) and about $1.05M/month at \(10\times\), but the real curve is lumpier.</p>
+<p>What breaks first is partitioning. Windowed streaming features keep state per entity key, so a viral item or attacked account concentrates load on one partition while the fleet average looks calm; salting and approximate counters stop being optimisations and become prerequisites, and watermark/late-data policy decides whether freshness SLA or completeness wins under backlog. Online KV reads at 3.6M feature reads/second are shardable by entity hash, but p95 tail latency across 40 features per request is set by the slowest shard touched, so fan-out tail amplification, not throughput, is the risk. The quiet breaker is change cost: re-embedding a 1.2B-document corpus for a model upgrade, or backfilling a corrected feature definition over 21B events/day of history, competes with production freshness for the same compute, and the rule that SLA traffic pre-empts reprocessing means backfill completion time stretches exactly when a leakage fix is most urgent. Feature count is a separate axis: 1,450 features across 38 groups growing toward several thousand makes ownership, lineage and deprecation discipline — not compute — the scaling limit.</p>
+<h3 id="failure-drill-a-schema-change-silently-corrupts-a-fraud-feature">Failure drill: a schema change silently corrupts a fraud feature</h3>
+<p>Scenario: an upstream team renames a transaction amount field and changes its unit from cents to dollars in the same release; the schema registry accepts it as backward-compatible because the type is unchanged, and a velocity feature begins emitting values \(100\times\) too small, so fraud scores sag without any job failing. Detection must be statistical, not just operational: per-feature null-rate, volume and distribution-drift (PSI) checks, freshness SLA monitors, and the daily train/serve skew comparison all watch the same feature from different angles; the drill asserts that a \(100\times\) unit shift trips drift alerting within one streaming window and pages the feature owner named in the registry, with the lineage-derived list of consuming models attached. Response: the feature is pinned to its last known-good version, consuming models fall back to default values with an explicit missingness flag rather than consuming corrupted values, the upstream contract is rolled back, and a throttled backfill recomputes the affected window with replay-diff verification against a known-good day. Training snapshots that ingested the corrupted window are marked tainted in the dataset card so no model trains on them unknowingly. Pass criteria: detection inside 15 minutes of injection, zero production predictions served from the corrupted version after pinning, backfill diff clean, and a new CI contract test that would have caught the unit change is merged before the drill closes.</p>
+<h3 id="operating-plan-migrate-by-consumer-risk-deprecate-without-sentiment">Operating plan: migrate by consumer risk, deprecate without sentiment</h3>
+<p>The data platform lead owns ingestion, streaming and online-store SLAs; each feature-group owner owns definitions, quality checks and drift response; consuming model owners (fraud, recommendations, retrieval) own freshness requirements and fallback behaviour; the privacy owner owns PII purpose tags and the 72-hour deletion propagation audit. Migrate consumers in risk order — fraud first, where leakage and staleness cost money, then recommendations, then embeddings — with each feature group passing point-in-time join tests and backfill replay diffs before cutover. Gates: freshness SLA attainment at least 99% (streaming under 5 minutes, batch by 06:00), online fetch p95 under 15 ms at peak, zero known train/serve skew incidents per quarter, every production feature carrying owner, lineage and quality checks. Abort a migration wave if skew detection fires on migrated features, if deletion propagation misses the 72-hour window in audit, or if backfills cannot complete without threatening production freshness. Monthly cost showback by feature group, with ownerless or unused features deprecated after two quarters, keeps the registry from becoming a museum; a feature nobody will own is deleted, not grandfathered.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://iceberg.apache.org/spec/">Apache Iceberg table format specification</a></li>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +233,7 @@ Embedding pipeline: versioned model/chunking, dual-index backfill</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>The platform sells correctness: point-in-time joins, freshness SLAs, lineage and skew detection. Compute is cheap relative to one leakage incident or a quarter of silent model decay, and the registry makes ownership unavoidable.</p></article><nav class='pager'><a href='0068-design-a-multi-cloud-llm-gateway-routing-fallback-governance.html'>&larr; Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance)</a><a class='next' href='0070-design-a-fine-tuning-preference-learning-rlhf-dpo-platform.html'>Design a Fine-Tuning &amp; Preference-Learning (RLHF/DPO) Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-state-hot-keys-and-re-embedding-not-raw-event-count'>Sensitivity: state, hot keys and re-embedding — not raw event count</a><a class='toc-3' href='#failure-drill-a-schema-change-silently-corrupts-a-fraud-feature'>Failure drill: a schema change silently corrupts a fraud feature</a><a class='toc-3' href='#operating-plan-migrate-by-consumer-risk-deprecate-without-sentiment'>Operating plan: migrate by consumer risk, deprecate without sentiment</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

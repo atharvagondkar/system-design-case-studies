@@ -112,6 +112,35 @@ Suggest servers are stateless apart from the loaded snapshot; a new snapshot is 
 
 **What if QPS doubles overnight?** Edge cache hit-rate rises with concentration; autoscale suggest replicas; shed load by raising minimum prefix length from 2 to 3 characters (cuts requests sharply) before dropping the feature.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: keystrokes, not searches, set the bill
+
+One billion searches a day becomes $4$ billion prefix requests because each search generates about four debounced lookups: $46{,}000$/s on average and $150{,}000$/s at peak. Triple search volume and the suggest tier sees roughly $138{,}000$/s average, $450{,}000$/s peak. Tenfold growth implies $460{,}000$/s average and about $1.5$ million/s peak. Client behaviour can hurt as much as audience growth: if a mobile release weakens debouncing so requests per search rise from four to eight, load doubles without one extra user. Conversely, raising the minimum prefix from two characters to three is a powerful shed lever because it removes the broadest, most cacheable but also most numerous early keystrokes.
+
+Corpus size behaves differently. The $200$ million filtered phrases and naive $40$ GB of top-ten pointers do not automatically grow tenfold with traffic; they grow when languages, regions, or the distinct-user threshold change. If the threshold were lowered and the corpus reached $600$ million phrases, snapshot build time, memory per shard, and safety-review load would rise before request serving did. Edge caching changes origin arithmetic:
+
+$$
+R_{\text{origin}} = R_{\text{peak}}(1-h_{\text{edge}}), \qquad 1{,}500{,}000(1-0.5)=750{,}000\ \text{lookups/s at }10\times
+$$
+
+That assumes half of peak traffic is absorbed by popular-prefix caching. A breaking-news event can lower $h_{\text{edge}}$ precisely when volume spikes, because new prefixes are cold. What breaks first at $3\times$ is probably a hot prefix shard such as `a` or `how`; at $10\times$, snapshot distribution and per-language replication become operational bottlenecks alongside raw lookup capacity. Replicating head prefixes and splitting shards by the second character buys time, but only if routing can move a prefix without rebuilding the whole trie.
+
+### Drill: yesterday's snapshot is safe, today's is poisoned
+
+Publish a candidate snapshot containing a coordinated set of injected phrases that passed the distinct-user threshold through bot searches. Detection combines a spike in suggestions containing newly admitted phrases, suggestion click-through falling more than $5\%$ against the control cohort, blocklist-match rate rising, and integrity signals showing many source accounts created within one hour. The ranking on-call immediately pins serving to the previous signed snapshot; because suggest servers keep old and new tries side by side, rollback is an atomic pointer change rather than a restart. The trending overlay is disabled next, since it can reintroduce the same phrases within minutes, and a runtime kill-list blocks exact strings while investigators identify the admission path. Personal-history suggestions continue, but shared-corpus additions freeze. Restoration requires a rebuilt snapshot with the bot cohort excluded, a diff report listing the largest ranking changes, and thirty minutes of canary traffic with no blocklist hits and click-through within $1\%$ of baseline. Latency alone must never declare this incident over; a fast harmful suggestion is still a failure.
+
+### Launching a new language trie
+
+The search PM owns quality goals, an i18n lead owns tokenisation and transliteration rules, ranking engineering owns scoring, Trust and Safety owns blocklists, and the SRE lead owns snapshot rollout. We would first replay thirty days of anonymised query logs offline, inspect the top thousand prefixes manually with native speakers, and verify that private or rare queries cannot cross the aggregation threshold. Production begins with $1\%$ of eligible users, comparing suggestion CTR, keystrokes saved, zero-result searches, and p99 latency against the existing experience. Promotion to $10\%$, $50\%$, and $100\%$ requires CTR no worse than control, p99 under $20$ ms server-side, and zero confirmed disallowed suggestions in sampled audits. Abort means pinning the prior snapshot and disabling the language overlay if harmful suggestions appear, CTR falls more than $3\%$, or snapshot load time threatens the daily refresh window.
+
+Unit economics should be tracked as cost per thousand suggestion requests and cost per successful search, because cheaper suggestions that send users to poor results are false economy. A ranking change that saves trie memory but increases reformulated queries has moved cost downstream into full search, where each request is far more expensive.
+
+### Sources
+
+- [Elasticsearch completion suggester](https://www.elastic.co/guide/en/elasticsearch/reference/7.2/search-suggesters-completion.html)
+- [SymSpell](https://github.com/wolfgarbe/SymSpell)
+
 ## Rubric and closing
 
 Rubric: requirements and latency budget (15), capacity maths incl. 4x keystroke multiplier (20), trie design and top-k precomputation (25), ranking/freshness/privacy (20), client behaviour (10), failure degradation (10).

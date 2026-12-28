@@ -4,6 +4,9 @@
 <title>Design Chat / Messaging (WhatsApp-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-chat-messaging-whatsapp-like">Design Chat / Messaging (WhatsApp-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Chat / Messaging (WhatsApp-like)</span></nav><div class='page-meta'>Core System Design · 1,746 words · ~9 min read</div><article><h1 id="design-chat-messaging-whatsapp-like">Design Chat / Messaging (WhatsApp-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>1:1 and group chat (up to 1,024 members), text/media/voice notes, delivery + read receipts, typing/presence, offline delivery, multi-device sync, end-to-end encryption (E2EE) for message content. Ordering within a conversation must be consistent for all participants; duplicates must not display twice. Out of scope: voice/video calls (separate media plane), channels/broadcast (pub/sub case).</p>
@@ -134,11 +137,48 @@ devices(user_id, device_id, push_token, identity_key)  -- E2EE keys, per device
 group_members(group_id, user_id, role, joined_seq)</code></pre>
 <p><code>client_msg_id</code> (UUID from sender) makes sends idempotent; <code>seq</code> is a per-conversation sequence assigned by the server shard owning the conversation, giving total order per conversation without global ordering.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --WSS--&gt; connection gateway (socket, auth, heartbeat)
+<figure class="diagram"><svg viewBox="0 0 860 424" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client --WSS</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">connection gateway (socket, auth, heartbeat)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="119" text-anchor="middle">chat svc (shard by conv): assign</text>
+<text class="dg-text" x="134" y="136" text-anchor="middle">seq</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="128" text-anchor="middle">persist</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="128" text-anchor="middle">ack sender</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">fan-out: online? recipient gateway : store + push notify</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="281" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="306" text-anchor="middle">Media</text>
+<line class="dg-arrow" x1="258" y1="301" x2="306" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="281" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="306" text-anchor="middle">presigned upload</text>
+<line class="dg-arrow" x1="554" y1="301" x2="602" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="297" text-anchor="middle">object store/CDN (key+hash in</text>
+<text class="dg-text" x="726" y="314" text-anchor="middle">message)</text>
+<line class="dg-arrow" x1="430" y1="330" x2="430" y2="364" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="394" text-anchor="middle">Presence/typing</text>
+<line class="dg-arrow" x1="406" y1="390" x2="454" y2="390" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="394" text-anchor="middle">ephemeral pub/sub (never persisted)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --WSS--&gt; connection gateway (socket, auth, heartbeat)
   -&gt; chat svc (shard by conv): assign seq -&gt; persist -&gt; ack sender
   -&gt; fan-out: online? recipient gateway : store + push notify
 Media -&gt; presigned upload -&gt; object store/CDN (key+hash in message)
-Presence/typing -&gt; ephemeral pub/sub (never persisted)</code></pre>
+Presence/typing -&gt; ephemeral pub/sub (never persisted)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Client --WSS--&gt; connection gateway (holds socket, auth, heartbeat)
    -&gt; chat service (sharded by conv_id): assign seq, persist, ack sender
@@ -181,11 +221,27 @@ Presence/typing: ephemeral pub/sub, never persisted</code></pre>
 <p><strong>Backup/restore with E2EE?</strong> Client-encrypted backup to cloud storage with user-held key/password-derived key; server cannot restore for you — the support cost of E2EE.</p>
 <p><strong>How do you shard groups vs 1:1 uniformly?</strong> Both are conversations with member lists; 1:1 is a group of two with special UX. One code path.</p>
 <p><strong>Exactly-once delivery?</strong> Impossible end-to-end; at-least-once transport + idempotent dedupe by msg_id + seq gives effectively-once display.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-deliveries-multiply-faster-than-messages">Sensitivity: deliveries multiply faster than messages</h3>
+<p>The baseline is \(100\) billion messages/day: about \(1.16\) million/s average and \(3\) million/s at peak. Triple message volume and the chat service must sequence roughly \(3.5\) million/s on average, \(9\) million/s at peak. Tenfold volume implies \(1\) trillion messages/day, about \(11.6\) million/s average and \(30\) million/s peak. Storage follows the retention policy. At \(500\) bytes stored per message before replication, one day is \(50\) TB, or \(150\) TB replicated three ways. That becomes \(150\) TB/day logical and \(450\) TB/day replicated at \(3\times\), then \(500\) TB/day logical and \(1.5\) PB/day replicated at \(10\times\), unless delivered messages are deleted sooner.</p>
+<p>Connections impose a different ceiling. Two hundred million concurrent sockets across roughly \(600\) provisioned gateways is about \(333{,}000\) sockets per gateway in normal operation, leaving headroom below the \(500{,}000\)–\(1\) million a tuned server might hold. If concurrency triples to \(600\) million, the same headroom needs about \(1{,}800\) gateways; at \(2\) billion concurrent sockets it needs roughly \(6{,}000\), plus regional imbalance. Media grows from \(3\) PB/day to \(9\) PB/day and \(30\) PB/day. Fan-out is the hidden multiplier:</p>
+<div class="math-display">\[D = M \times \bar{r}, \qquad 100\ \text{billion} \times 3 = 300\ \text{billion deliveries/day}\]</div>
+<p>At \(10\times\) messages with the same average recipients, deliveries reach \(3\) trillion/day. Larger groups make this worse without any increase in sends. What breaks first is likely gateway reconnect capacity and per-conversation sequencing for hot groups, then push-notification quotas for offline users. Presence must remain derived from sockets; turning heartbeats into database writes would fail long before message storage does.</p>
+<h3 id="drill-an-az-loss-triggers-a-reconnect-storm">Drill: an AZ loss triggers a reconnect storm</h3>
+<p>Terminate gateways holding \(30\) million sockets and watch clients reconnect while message sends continue. Alarms fire when connection attempts exceed twice forecast for three minutes, send-to-ack p95 passes \(500\) ms for online recipients, sequence-gap sync requests spike, or push backlog age exceeds two minutes. The SRE lead enforces jittered reconnect backoff at the load balancer and temporarily sheds typing indicators, presence updates, and read-receipt fan-out in large groups. Message sends, delivery receipts for 1:1 chats, and offline sync keep priority. Conversation shards whose sequencer was in the lost AZ fail over only after the old writer is fenced, preventing two servers from assigning the same sequence number. Clients dedupe by message id and buffer out-of-order arrivals until gaps fill. Rollback returns traffic to the recovered AZ in slices, watching socket churn and ack latency at each step. The drill passes only if no acknowledged message is lost and duplicate displays stay at zero in sampled clients.</p>
+<h3 id="raising-the-group-limit-beyond-1-024">Raising the group limit beyond 1,024</h3>
+<p>The messaging PM owns the product promise, the cryptography lead owns sender-key distribution, the SRE lead owns fan-out capacity, mobile leads own sync behaviour, and Abuse owns spam controls for very large groups. Rollout starts with internal groups, then \(1\%\) of eligible communities, measuring delivery latency by group size, receipt volume, key-rotation failures, and report rates. Sender-key rotation on member removal is tested explicitly, because a departed member retaining future keys would be a security failure rather than a performance bug. Promotion requires send-to-delivered p95 under \(500\) ms for online members, no rise in decryption failures, and fan-out workers keeping lag below thirty seconds during peak. Abort caps new joins at the old limit and disables receipt aggregation changes if delivery lag or abuse reports climb. Existing oversized groups are grandfathered read-only for announcements rather than silently split, and rollback never weakens encryption to regain performance.</p>
+<p>Cost reporting should distinguish socket fleet, message sequencing, media storage, and push wake-ups, because each scales with a different user behaviour. A rise in group size can increase delivery work sharply even when message count is flat, so finance and capacity reviews need deliveries, not sends alone, as their denominator.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://signal.org/docs/specifications/doubleratchet/">Signal Double Ratchet specification</a></li>
+<li><a href="https://signal.org/docs/specifications/x3dh/">Signal X3DH specification</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/receipt semantics (15), capacity — messages, sockets, fan-out (25), sequencing/idempotency (20), E2EE and its consequences (20), presence/offline sync (10), failure handling (10).</p>
 <p>Closing: "Conversations are sharded so each has a single sequencer; senders get an ack only after durable storage, and delivery/read ticks map to real device events. Gateways hold 200M sockets and route via a Redis table, media bypasses chat servers entirely, and presence is derived from live sockets instead of heartbeat writes. Content is end-to-end encrypted with per-device keys and sender-keys for groups, which buys privacy at the honest cost of server search and recovery. Duplicates are absorbed by client message ids, so the user sees effectively-once, in-order chat."</p></article><nav class='pager'><a href='0008-design-photo-sharing-instagram-like-upload-feed-media.html'>&larr; Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</a><a class='next' href='0010-design-a-social-news-feed.html'>Design a Social News Feed &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-deliveries-multiply-faster-than-messages'>Sensitivity: deliveries multiply faster than messages</a><a class='toc-3' href='#drill-an-az-loss-triggers-a-reconnect-storm'>Drill: an AZ loss triggers a reconnect storm</a><a class='toc-3' href='#raising-the-group-limit-beyond-1-024'>Raising the group limit beyond 1,024</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

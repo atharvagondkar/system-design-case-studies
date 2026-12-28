@@ -4,6 +4,9 @@
 <title>Design Real-Time Fraud &amp; Risk AI for Fintech Payments · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-real-time-fraud-risk-ai-for-fintech-payments">Design Real-Time Fraud &amp; Risk AI for Fintech Payments</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Real-Time Fraud &amp; Risk AI for Fintech Payments</span></nav><div class='page-meta'>AI System Design · 1,926 words · ~10 min read</div><article><h1 id="design-real-time-fraud-risk-ai-for-fintech-payments">Design Real-Time Fraud &amp; Risk AI for Fintech Payments</h1>
 <blockquote>Hypothetical teaching numbers for case 56; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design AI fraud and risk for a fintech: account opening (KYC/synthetic identity), payments, card spending, account takeover, money-mule detection, with real-time decisions and analyst case management. Objective: fraud losses under 10 bps of volume, good-user friction (challenges/declines) under 1%, decisions in 150 ms p99 for payments, every adverse decision explainable. Constraints: attackers use AI-generated documents and deepfake liveness bypass attempts; labels delayed and partial; regulators require fair-lending-style bias testing even for fraud models; growth team wants instant onboarding.</p>
@@ -140,11 +143,32 @@ Review capacity: analysts 40, cases 15/day each = 600 cases/day;
   alert generation must prioritise by expected loss, not score alone</code></pre>
 <p>Analyst capacity is a hard constraint in the design: alert thresholds are set so expected-loss-ranked cases fit 600/day, with auto-actions for the clear tail.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/risk/evaluate {event_type, user_id, device_id, amount, payee_id, context}
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/risk/evaluate {event_type, user_id, device_id, amount, payee_id, context}</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">{decision: allow|challenge|review|block, score, reason_codes[], case_id?}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="203" text-anchor="middle">POST /v1/onboarding/verify {documents[],</text>
+<text class="dg-text" x="208" y="220" text-anchor="middle">liveness_ref, device_id}</text>
+<line class="dg-arrow" x1="406" y1="207" x2="454" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="187" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="212" text-anchor="middle">risk tier</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">GET /v1/cases?queue=&amp;priority= POST /v1/cases/{id}/disposition {label, action}</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">POST /v1/labels {entity, label, source, ts} -- chargebacks, analyst, law-enforcement</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/risk/evaluate {event_type, user_id, device_id, amount, payee_id, context}
   -&gt; {decision: allow|challenge|review|block, score, reason_codes[], case_id?}
 POST /v1/onboarding/verify {documents[], liveness_ref, device_id} -&gt; risk tier
 GET  /v1/cases?queue=&amp;priority=   POST /v1/cases/{id}/disposition {label, action}
-POST /v1/labels {entity, label, source, ts}  -- chargebacks, analyst, law-enforcement</code></pre>
+POST /v1/labels {entity, label, source, ts}  -- chargebacks, analyst, law-enforcement</code></pre></details></figure>
 <pre><code>risk_events(event_id, user_id, type, amount_minor, score, decision, reasons, ts)
 entities(user_id, kyc_tier, account_age_days, risk_tier, device_ids[], status)
 graph_edges(src_type, src_id, dst_type, dst_id, relation, first_seen, last_seen, count)
@@ -152,11 +176,44 @@ cases(case_id, entity, priority_expected_loss, state, assignee, disposition, sla
 labels(entity_type, entity_id, label, source, labelled_at)</code></pre>
 <p>Reason codes are generated from top contributing features mapped to plain language, stored with the decision for support and regulators.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Onboarding: doc/liveness checks + identity graph -&gt; risk-tier limits
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Onboarding: doc/liveness checks + identity graph</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">risk-tier limits</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Session: device/behaviour signals</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">step-up auth when risky</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="212" text-anchor="middle">Payment</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="203" text-anchor="middle">feature store (velocity, payee</text>
+<text class="dg-text" x="430" y="220" text-anchor="middle">age)</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="212" text-anchor="middle">rules + ML score</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">allow / challenge / review / block (expected-loss policy)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">Graph stream: fan-in, pass-through, dormancy-burst</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">analyst cases</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Onboarding: doc/liveness checks + identity graph -&gt; risk-tier limits
 Session: device/behaviour signals -&gt; step-up auth when risky
 Payment -&gt; feature store (velocity, payee age) -&gt; rules + ML score
   -&gt; allow / challenge / review / block (expected-loss policy)
-Graph stream: fan-in, pass-through, dormancy-burst -&gt; analyst cases</code></pre>
+Graph stream: fan-in, pass-through, dormancy-burst -&gt; analyst cases</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Layered defence by decision point. Onboarding: document authenticity (template/forgery models), liveness with deepfake detection, identity graph checks (same document/device/address across accounts), bureau/watchlist screening, risk-tiered limits for new accounts (low initial caps rising with good behaviour). Session risk: device fingerprint, behavioural biometrics, impossible travel, credential-stuffing signals feed step-up auth. Payment risk: real-time feature store (velocity, payee age, amount anomaly versus user history), gradient-boosted model plus rules for known attack patterns, policy layer converting score/amount/tier to allow/challenge/review/block using expected-loss maths.</p>
 <p>Mule/AML detection is graph-and-behaviour: streaming features for fan-in from many senders, rapid pass-through (in-out within minutes, balance near zero), dormancy then burst; cases generated with network visualisation for analysts, account restrictions graduated (limit, freeze, exit) with due-process notices. Model lifecycle: training on matured labels, champion/challenger, drift and bias monitoring by segment (age, region, device class) with fairness reports; adversarial testing with synthetic attack simulations quarterly.</p>
@@ -191,12 +248,26 @@ Graph stream: fan-in, pass-through, dormancy-burst -&gt; analyst cases</code></p
 <p><strong>Challenge rate doubled after model release.</strong> Segment by reason codes and user cohort; check feature pipeline break versus true risk; rollback challenger if friction without loss benefit.</p>
 <p><strong>Regulator asks why a user was blocked.</strong> Reason codes, feature snapshot, model version, and case notes reconstruct the decision; appeal path with human review exists.</p>
 <p><strong>Growth wants onboarding under 2 minutes for all.</strong> Risk-tiered: low-risk instant with limits, grey zone step-up/review; show loss/friction trade-off by tier with experiment data.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-analysts-and-the-identity-graph-break-before-scoring">Sensitivity: analysts and the identity graph break before scoring</h3>
+<p>Scoring is the easy axis. At \(3\times\) volume — 6M payments/day, 150k openings/day — peak scoring rises from 300/s to about 900/s and the roughly 60 feature reads per payment become 54k reads/s; at \(10\times\) those figures are 20M payments/day, 3,000/s peak and 180k reads/s. Stateless scorers and sharded in-memory features absorb that, provided hot payees and velocity counters are partitioned by user rather than by payee, otherwise a viral merchant or mule hub creates a single-key hotspot. Money at risk scales linearly if mix is unchanged:</p>
+<div class="math-display">\[L_{10\times}=20\mathrm{M}\times \$60\times 0.0014=\$1.68\mathrm{M/day\ at\ 14\ bps},\quad \text{target saving}= \$480\mathrm{k/day}\]</div>
+<p>At \(3\times\), daily value is $360M, 14 bps is $504k/day, and hitting 10 bps saves $144k/day versus $48k/day in the base case. Friction scales just as unkindly: challenging 1% of good payments with 30% abandonment loses 18k payments/day at \(3\times\) and 60k/day at \(10\times\), so a threshold that looks cheap in bps can still destroy more margin than it saves. The first hard break is human capacity. If alert rates hold, 600 reviewable cases/day becomes 1,800 at \(3\times\) and 6,000 at \(10\times\) — 120 and 400 analysts respectively at 15 cases/day, before supervision, QA and language coverage. Hiring cannot be the scaling plan; expected-loss ranking must get sharper, cluster-level disposition must clear whole mule networks in one action, and auto-restriction bands must widen only where precision is audited. Second break is graph state: 40M edges becomes roughly 120M and 400M, and fan-in/pass-through features for hub accounts stop being cheap streaming aggregates. Pre-aggregate per entity with decayed counters, sample low-value edges for visualisation, and keep exact traversal for investigations. Onboarding document/liveness at 500k/day (\(10\times\)) is a vendor-capacity and unit-cost problem, not a latency one, because 5–20 s async checks parallelise.</p>
+<h3 id="failure-drill-a-mule-farm-rides-a-feature-store-outage">Failure drill: a mule farm rides a feature-store outage</h3>
+<p>Scenario: on a payday peak, the velocity feature store lags by 12 minutes while a farm opens accounts and fans funds through them; scores look artificially clean because fan-in and pass-through features are stale. Detection: feature-freshness p99 above 60 s, new-account payment approval rate up more than 3 percentage points versus the trailing 7-day same-hour baseline, and median time-to-first-outbound-transfer for accounts under 24 hours old halving. Any two firing pages the risk on-call and freezes threshold auto-tuning. Degradation path, in order: (1) switch new accounts to the pre-approved low-limit tier and require step-up for first payee addition; (2) fall back to rules plus account-age/amount limits for payments above a set value while trusted-payee small payments continue; (3) bulk-hold the suspicious cluster identified by shared device/document signals for analyst review, with customer notices that state a review is under way without tipping off detection logic. Rollback is not model rollback here — the model is fine, its inputs are not — so the drill explicitly forbids retraining or threshold loosening during the incident. Pass criteria: drill traffic (synthetic mule pattern injected in shadow, then a capped live canary segment) is contained within 30 minutes, good-user challenge rate stays under 2% during degradation, no payment decision exceeds the 150 ms p99 budget by more than 20%, and every held account has reason codes an analyst can reconstruct afterwards.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (shadow, 4 weeks): score onboarding and payments without acting; Risk Analytics owns loss/friction backtesting on matured labels, ML Engineering owns feature-freshness SLOs. Gate: shadow decisions would have held fraud at or below 10 bps with challenges under 1%. Phase 1 (onboarding tiers only, 10% of openings): Product and Compliance jointly own limit tiers and adverse-action wording; abort if manual-review queue exceeds 600 cases/day for three consecutive days or bias monitoring shows a segment challenge-rate gap that cannot be explained by risk features. Phase 2 (payment policy, 1% then 25% then 100% of traffic): Payments Engineering owns the 150 ms budget, Fraud Operations owns analyst staffing against expected-loss queues. Success gates per step: fraud bps, challenge rate, abandonment, case SLA and appeal overturn rate all inside guardrails for two weeks; any gate breach returns traffic to the previous percentage, not to zero, so learning continues. Steady state: weekly threshold review with Growth present, quarterly adversarial simulation, and a standing rule that analyst capacity is budgeted as a product constraint, not discovered as a surprise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.federalreserve.gov/newsevents/pressreleases/other20190709a.htm">Federal Reserve, synthetic identity payments fraud white paper announcement</a></li>
+<li><a href="https://pages.nist.gov/800-63-3/sp800-63b.html">NIST SP 800-63B, Digital Identity Guidelines — Authentication and Lifecycle Management</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Layered defence across lifecycle 25; expected-loss policy and friction maths 20; graph/mule detection 20; case capacity prioritisation 15; explainability/bias governance 20.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Defence in layers: onboarding document, liveness, and identity-graph checks with risk-tiered limits; session and payment scoring over in-memory velocity features inside 150 ms; graph behaviour for mule networks; and case management prioritised by expected loss to fit analyst capacity. Policy converts score and amount into allow, challenge, review, or block, counting friction cost alongside fraud loss — at a hypothetical $120M a day, moving 14 to 10 bps is worth $48k daily, but only if good-user challenges stay under 1%."</p></article><nav class='pager'><a href='0055-design-multimodal-document-ai-invoices-forms-contracts.html'>&larr; Design Multimodal Document AI (Invoices, Forms, Contracts)</a><a class='next' href='0057-design-a-payments-ai-assistant-merchant-consumer.html'>Design a Payments AI Assistant (Merchant &amp; Consumer) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-analysts-and-the-identity-graph-break-before-scoring'>Sensitivity: analysts and the identity graph break before scoring</a><a class='toc-3' href='#failure-drill-a-mule-farm-rides-a-feature-store-outage'>Failure drill: a mule farm rides a feature-store outage</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

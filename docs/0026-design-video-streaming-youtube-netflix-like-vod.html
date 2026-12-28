@@ -4,6 +4,9 @@
 <title>Design Video Streaming (YouTube / Netflix-like VOD) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-video-streaming-youtube-netflix-like-vod">Design Video Streaming (YouTube / Netflix-like VOD)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Video Streaming (YouTube / Netflix-like VOD)</span></nav><div class='page-meta'>Core System Design · 1,840 words · ~9 min read</div><article><h1 id="design-video-streaming-youtube-netflix-like-vod">Design Video Streaming (YouTube / Netflix-like VOD)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Upload videos, transcode to adaptive bitrate ladder, stream VOD to web/mobile/TV with instant start, seek, resume across devices; browse/search/recommendations surface; captions, thumbnails, content moderation/copyright matching. Live streaming is a separate case. Out of scope: creator monetisation depth, DRM specifics beyond licensing flow.</p>
@@ -146,7 +149,42 @@ Discovery: metadata/search index, recommendation candidates, home feed service
 Progress/events -&gt; Kafka -&gt; history, analytics, recommendations features</code></pre>
 <p>Per-title encoding: analyse complexity, choose ladder per video (animation needs lower bitrate than sports); AV1/VP9 save 30–50% bandwidth vs H.264 at higher encode cost — encode AV1 for popular/predicted-popular, H.264 for everything (compatibility), VP9 middle.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Creator upload: resumable chunks] -&gt; [Object storage: originals]
+<figure class="diagram"><svg viewBox="0 0 860 656" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Creator upload: resumable chunks]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Object storage: originals]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Probe</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">GOP-aligned chunk split]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Parallel transcode ladder] [Thumbnails + ASR captions]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">[360p preview first; AV1 [Moderation + copyright</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">only if popularity pays] fingerprint match]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">[HLS/DASH manifests, versioned]</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">[Player: ABR per segment] &lt;- [CDN edge &lt;- origin shield &lt;- segments]</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="626" text-anchor="middle">[Watch events]</text>
+<line class="dg-arrow" x1="406" y1="622" x2="454" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="626" text-anchor="middle">[History/resume, recommendations, view counting]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Creator upload: resumable chunks] -&gt; [Object storage: originals]
                                             |
                                             v
                               [Probe -&gt; GOP-aligned chunk split]
@@ -161,7 +199,7 @@ Progress/events -&gt; Kafka -&gt; history, analytics, recommendations features</
                               [HLS/DASH manifests, versioned]
                                             |
 [Player: ABR per segment] &lt;- [CDN edge &lt;- origin shield &lt;- segments]
-[Watch events] -&gt; [History/resume, recommendations, view counting]</code></pre>
+[Watch events] -&gt; [History/resume, recommendations, view counting]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Adaptive streaming.</strong> HLS/DASH segments 2–6 s; player ABR algorithm balances throughput estimate, buffer health, switch smoothness; start at conservative rendition for fast start, ramp up. Low-latency vs stability trade-off by segment duration. CDN cache key per segment; range requests for seek. Signed URLs/cookies for paid/private content; DRM (Widevine/FairPlay/PlayReady) license service for premium catalogue.</p>
 <p><strong>Processing pipeline.</strong> DAG workflow with retries per chunk; priority queues (creator with large audience / predicted viral first, preview rendition 360p first so video is watchable fast). Thumbnail extraction + selection, sprite sheets for seek preview, ASR captions + translation, loudness normalisation. Copyright fingerprint matching against reference database before publish (block/monetise/track policies); moderation classifiers + human review queue for borderline.</p>
@@ -200,11 +238,26 @@ Progress/events -&gt; Kafka -&gt; history, analytics, recommendations features</
 <p><strong>Shorts vertical feed?</strong> Prefetch next videos' first segments, aggressive cache, ranking by completion; same pipeline, different player economics.</p>
 <p><strong>Creator analytics freshness?</strong> Stream aggregation minute-level for views/watch time, batch finalisation; revenue numbers labelled estimates until settled.</p>
 <p><strong>4K HDR premium tier?</strong> Higher ladder + DRM + device capability checks; bandwidth cost priced into plan.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-egress-hit-ratio-encode-queue">Sensitivity: egress, hit ratio, encode queue</h3>
+<p>Watching dominates. At \(500\)M daily viewers for one hour at \(5\,\mathrm{Mbps}\), egress is about \(1.1\,\mathrm{EB/day}\), \(104\,\mathrm{Tbps}\) average and \(250\,\mathrm{Tbps}\) peak. Triple viewing and those become \(3.3\,\mathrm{EB/day}\), \(312\,\mathrm{Tbps}\) average and \(750\,\mathrm{Tbps}\) peak; tenfold viewing is \(11\,\mathrm{EB/day}\), roughly \(1.0\,\mathrm{Pbps}\) average and \(2.5\,\mathrm{Pbps}\) peak:</p>
+<div class="math-display">\[E_{\text{day}}=N_{\text{viewers}}\times3{,}600\,\mathrm{s}\times5\,\mathrm{Mbps}/8\]</div>
+<p>Uploads scale separately: \(100\)k videos/day at \(500\,\mathrm{MB}\) is \(50\,\mathrm{TB/day}\) of originals and perhaps \(75\,\mathrm{TB/day}\) of derivatives, becoming \(150\)/\(225\,\mathrm{TB/day}\) at \(3\times\) and \(500\)/\(750\,\mathrm{TB/day}\) at \(10\times\), with transcoding rising from \(1\)M to \(3\)M and \(10\)M video-minutes/day. The first break is CDN economics. With a \(95\%\) byte hit ratio, origin or shield still sees about \(12.5\,\mathrm{Tbps}\) at baseline peak; if hit ratio slips to \(90\%\), that doubles to \(25\,\mathrm{Tbps}\) without a single extra viewer. At \(3\times\) viewing, the same slip moves shield load from about \(37.5\) to \(75\,\mathrm{Tbps}\). Per-title ladders, AV1 only where popularity repays encode cost, cache admission for the long tail and not serving bitrates beyond screen size therefore matter more than origin instance count. Transcode backlog breaks second, and preview renditions must be protected when it does.</p>
+<h3 id="drill-viral-premiere-one-cdn-degrades">Drill: viral premiere, one CDN degrades</h3>
+<p>Rehearse a premiere that concentrates viewing on one title while a major CDN region returns rising segment errors. Detection: playback-start p95 above \(2\) seconds, rebuffer ratio above the \(0.5\%\) target, segment error rate above \(1\%\) on one CDN, origin-shield egress doubling within ten minutes, and manifest requests succeeding while segment fetches fail — the signature of a delivery rather than API fault. Playback on-call steers traffic to the alternate CDN, pre-warms the title's segments at edges, caps maximum rendition temporarily for affected networks, and rolls back the manifest version if a corrupt rendition is implicated. Upload processing degrades by shedding AV1 encodes and delaying full ladders while keeping \(360\)p previews flowing. Rollback restores normal steering only after rebuffer ratio stays below target for thirty minutes; abort the premiere's promotional push if start failures exceed \(2\%\), because sending more viewers into a broken funnel harms creators and viewers alike.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Introduce a new codec or per-title ladder by catalogue slice: predicted-popular uploads first, then back-catalogue titles whose watch time justifies re-encode. Encoding owns ladder quality and compute cost, CDN platform owns steering and hit ratio, player teams own ABR behaviour across TV, mobile and web, and rights and safety own copyright and moderation gates before publish. Success means rebuffer ratio and start p95 no worse than control, bytes per watch-hour down, encode cost per viewed hour down, and no device class regressing. Abort if older TVs fall back to lower quality, if caption or DRM licence failures rise, or if savings appear only because viewers are silently receiving worse renditions.</p>
+<p>Short-form feeds rewrite the playback economics: prefetching the first segments of the next several vertical videos multiplies segment requests and cache churn, and most prefetched bytes are never watched, so prefetch depth should adapt to swipe velocity and network type. Captions and audio description are pipeline stages with their own queues — automatic speech recognition for \(100\)k uploads/day is a fleet of its own, and caption quality for low-resource languages needs human review sampling rather than blind trust in word-error averages. View counting is an integrity system, not a counter: segment fetches, autoplay impressions and bot playback must be filtered before creator analytics or ad revenue depend on the number, with the same stream-versus-batch reconciliation pattern used for billing elsewhere. Offline downloads add licence-expiry and device-limit enforcement to what looks like a file copy. Finally, thumbnail and title testing changes click-through without changing watch satisfaction; ranking experiments should guard on completion and return visits, or the home feed will optimise toward packaging that viewers regret opening.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8216">RFC 8216: HTTP Live Streaming</a></li>
+<li><a href="https://dashif.org/guidelines/iop-v5/">DASH-IF Interoperability Guidelines v5</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/playback targets (15), egress/storage/transcode maths (25), chunked pipeline + per-title ladder (20), ABR/CDN strategy (25), moderation/copyright/discovery (10), failure handling (5).</p>
 <p>Closing: "Uploads land in object storage and a chunked parallel pipeline transcodes a per-title ladder — preview first, AV1 where popularity justifies encode cost — with moderation and copyright checks before publish. Playback is HLS/DASH segments from a multi-CDN with shield tier and pre-positioning, because at a hundred terabits a second the CDN hit ratio is the business. Players adapt bitrate per segment, manifests are versioned pointers to immutable segments, and watch state syncs across devices."</p></article><nav class='pager'><a href='0025-design-web-search-crawler-index-ranking.html'>&larr; Design Web Search: Crawler + Index + Ranking</a><a class='next' href='0027-design-a-payments-ledger-double-entry.html'>Design a Payments Ledger (Double-Entry) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-egress-hit-ratio-encode-queue'>Sensitivity: egress, hit ratio, encode queue</a><a class='toc-3' href='#drill-viral-premiere-one-cdn-degrades'>Drill: viral premiere, one CDN degrades</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

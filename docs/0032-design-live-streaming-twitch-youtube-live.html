@@ -4,6 +4,9 @@
 <title>Design Live Streaming (Twitch / YouTube Live) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-live-streaming-twitch-youtube-live">Design Live Streaming (Twitch / YouTube Live)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Live Streaming (Twitch / YouTube Live)</span></nav><div class='page-meta'>Core System Design · 1,988 words · ~10 min read</div><article><h1 id="design-live-streaming-twitch-youtube-live">Design Live Streaming (Twitch / YouTube Live)</h1>
 <blockquote>Hypothetical teaching numbers for case 32; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design ingest-to-playback for creators broadcasting live to many viewers, with chat, low delay for interactive streams, VOD replay, and moderation. Objective: p95 glass-to-glass delay under 8 seconds in standard mode and under 2 seconds in low-latency mode, rebuffering below 0.5% of watch time, 99.95% playback availability. Constraints: creators upload over unstable home uplinks; one viral stream can take 40% of concurrent viewers; copyrighted audio must be muted within minutes; egress dominates cost, so cache hit ratio is a first-class metric.</p>
@@ -148,12 +151,47 @@ segments(stream_id, quality, seq, pts_ms, s3_key, duration_ms)  -- manifest sour
 chat_messages(stream_id, seq, user_id, body, ts, moderation_state)</code></pre>
 <p>Segment sequence numbers, not wall-clock, order playback; presentation timestamps align audio/video renditions for ABR switching.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Creator --RTMP/SRT/WebRTC--&gt; regional ingest (key check, probe)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Creator --RTMP/SRT/WebRTC</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">regional ingest (key check, probe)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">source segments</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">object storage</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">transcoder pool (JIT ladder; full ladder if popular)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">packager: HLS/DASH, 2s CMAF (LL mode: 200ms parts)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">multi-CDN</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">viewers chat: WS gateways (separate)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="458" text-anchor="middle">Audio fingerprint</text>
+<line class="dg-arrow" x1="258" y1="454" x2="306" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">mute VOD ranges; takedown</text>
+<line class="dg-arrow" x1="554" y1="454" x2="602" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="434" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="458" text-anchor="middle">slate in 1 segment</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Creator --RTMP/SRT/WebRTC--&gt; regional ingest (key check, probe)
   -&gt; source segments -&gt; object storage
   -&gt; transcoder pool (JIT ladder; full ladder if popular)
   -&gt; packager: HLS/DASH, 2s CMAF (LL mode: 200ms parts)
   -&gt; multi-CDN -&gt; viewers        chat: WS gateways (separate)
-Audio fingerprint -&gt; mute VOD ranges; takedown -&gt; slate in 1 segment</code></pre>
+Audio fingerprint -&gt; mute VOD ranges; takedown -&gt; slate in 1 segment</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Creator pushes RTMP/SRT/WebRTC to a regional ingest edge; SRT preferred for lossy uplinks because it retransmits within a latency budget. Ingest validates the stream key, probes codecs, and writes source segments to object storage while a transcoder pool (GPU NVENC) produces the ladder for popular streams; small streams get source-plus-360p and on-demand renditions when a viewer requests a quality that does not exist yet, with the first viewer waiting one segment.</p>
 <p>A packager emits HLS/DASH manifests referencing 2-second CMAF segments; low-latency mode uses partial segments (200 ms parts) and blocking playlist reload. Manifests are generated from the segments table by a stateless service behind CDN with 1-second TTL; segments themselves are immutable and cached for the VOD lifetime. Multi-CDN steering by measured throughput per ASN/region protects against one CDN's regional failure during a final.</p>
@@ -189,12 +227,28 @@ Audio fingerprint -&gt; mute VOD ranges; takedown -&gt; slate in 1 segment</code
 <p><strong>How do you cut egress cost 30%?</strong> Raise cache hit ratio (longer segment reuse, fewer renditions), AV1 for top streams where decode support exists (30-40% bitrate saving), and cap default quality on mobile data. Measure cost per viewer-hour by rendition.</p>
 <p><strong>Creator's uplink drops to 1 Mbps mid-stream.</strong> Ingest accepts, transcodes down, player ABR drops to 360p; show "source unstable" to creator with bitrate graph. Never buffer-ingest to catch up; liveness beats completeness, gaps become VOD discontinuities.</p>
 <p><strong>Chat raid with 20k bot accounts.</strong> Account-age and follower-only modes, per-IP/ASN rate limits, shadow-drop filtered messages so bots get no signal, human mods get a bulk-action queue.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="viewer-growth-and-creator-growth-are-different-incidents">Viewer growth and creator growth are different incidents</h3>
+<p>At baseline, 50k concurrent streams ingest about 300 Gbps, a full rendition ladder would produce roughly 570 Gbps into origin, 2M viewers at \(2.5\ \text{Mbps}\) average require 5 Tbps egress, and storage before expiry is about 513 TB/day. If viewers triple to 6M while creators stay fixed, egress rises to about 15 Tbps, but ingest and transcoding barely move; the bill and CDN contracts break first. If creators also triple to 150k streams, ingest reaches roughly 900 Gbps, full-ladder output about 1.71 Tbps, and daily stored media about 1.54 PB. At ten times both dimensions, the design faces 500k streams, 3 Tbps ingest, 20M viewers, 50 Tbps egress, and about 5.13 PB/day before VOD expiry. No single scaling knob covers that: egress is a CDN and codec problem, creator growth is an ingest and transcode-scheduling problem.</p>
+<p>Egress cost sensitivity can be written as</p>
+<div class="math-display">\[\text{egress} = \text{viewers} \times \text{average bitrate} \times (1-\text{cache offload benefit on origin}),\]</div>
+<p>with the last term affecting origin rather than viewer-facing delivery. Cutting average bitrate from 2.5 Mbps to 1.75 Mbps through AV1 on popular streams and saner mobile defaults saves about 1.5 Tbps at baseline and 15 Tbps at 10x viewer scale. Just-in-time transcoding matters most in the long tail: if the median stream has 12 viewers, producing five renditions for every creator wastes encode capacity that a viral stream later needs. Chat is the hidden fan-out: average volume near 333 messages/s is trivial, while one viral channel at 50k messages/s can exceed the video control plane if it shares queues or databases with playback.</p>
+<h3 id="drill-a-final-goes-viral-while-one-cdn-region-degrades">Drill: a final goes viral while one CDN region degrades</h3>
+<p>Replay a stream growing from 1k to 800k viewers in three minutes while injecting manifest 5xx errors and cache misses in one region. Page on rebuffering above 0.5% of watch time, segment age at the packager above two segment durations, manifest error rate above 0.1%, cache hit ratio falling by more than 5 percentage points, or glass-to-glass delay above 8 seconds in standard mode and 2 seconds in low-latency mode. Mitigation is to steer affected ASNs to the second CDN, pin current segments at mid-tier caches, serve slightly stale manifests rather than errors, collapse origin requests, and pre-warm the next rendition segments. Degrade deliberately: drop 1080p before delaying segments, switch chat to slow mode with sampled display, and pause VOD post-processing and fingerprint backfills. Rollback means reverting the steering or packager release that preceded the errors, not restarting ingest for creators who are already live. The drill succeeds if playback starts recover, rebuffering returns under target, and chat degradation does not leak into video latency.</p>
+<h3 id="launch-plan-for-low-latency-mode">Launch plan for low-latency mode</h3>
+<p>Enable partial-segment low-latency playback for internal channels, then small interactive categories, then partner events with rehearsed rollback to standard 2-second segments. Ingest engineering owns SRT/RTMP stability, transcoding owns ladder policy, playback owns player ABR behaviour, CDN operations owns steering and cache-hit targets, and trust-and-safety owns fingerprint muting and takedown slates. Promote a cohort when p95 delay meets its tier target, rebuffering stays below 0.5%, startup failure does not rise against control, and cost per viewer-hour is inside the approved envelope. Abort if delay improves only by pushing rebuffering up, if manifest request rate threatens origin, or if takedown-to-slate exceeds one segment. A latency feature that makes the biggest event fragile is not ready, however good the median stream looks.</p>
+<p>Retention policy is another cost lever with product consequences. Keeping partner VOD for 60 days at the baseline storage rate implies roughly 30 PB before replication and expiry, while non-partner 14-day retention is far smaller but still material. Tier older VOD to colder storage, delete unwatched renditions before deleting source, and regenerate a rendition on demand when a long-tail replay suddenly matters.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc8216">RFC 8216, HTTP Live Streaming</a></li>
+<li><a href="https://developer.apple.com/streaming/hls-authoring-specification-for-apple-devices.html">Apple, HLS authoring specification for Apple devices</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Capacity maths with ladder/egress numbers 25; ingest-transcode-CDN architecture 25; latency tier trade-offs 15; chat and moderation separation 15; failure and hot-stream handling 10; cost awareness 10.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Ingest regionally over SRT, transcode just-in-time so the 12-viewer median stream does not burn a five-rendition ladder, package 2-second CMAF segments to multi-CDN HLS, and reserve WebRTC for hosts and genuinely interactive rooms. At a hypothetical 2M concurrent viewers that is 5 Tbps of egress, so cache hit ratio and AV1 on top streams are where the money is. Chat is a separate sharded fan-out that can degrade without touching video. The design flips only if sub-second delay becomes the default product, at which point egress cost, not engineering, is the argument to have."</p></article><nav class='pager'><a href='0031-design-collaborative-document-editing-google-docs-like.html'>&larr; Design Collaborative Document Editing (Google Docs-like)</a><a class='next' href='0033-design-a-recommendation-system-for-you-feed.html'>Design a Recommendation System (For-You Feed) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#viewer-growth-and-creator-growth-are-different-incidents'>Viewer growth and creator growth are different incidents</a><a class='toc-3' href='#drill-a-final-goes-viral-while-one-cdn-region-degrades'>Drill: a final goes viral while one CDN region degrades</a><a class='toc-3' href='#launch-plan-for-low-latency-mode'>Launch plan for low-latency mode</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

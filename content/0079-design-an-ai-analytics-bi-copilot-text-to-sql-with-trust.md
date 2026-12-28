@@ -98,6 +98,29 @@ AWS: Redshift + QuickSight ecosystem, Bedrock for generation, Lake Formation per
 
 **How do you expand domains safely?** Certify semantic models with owners and golden questions per domain; domain launches gated on execution accuracy.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: wrong answers scale faster than query bills
+
+At $3\times$ the copilot serves about 11,400 users and 126k questions/day; at $10\times$, roughly 38,000 users and 420k questions/day. Generation cost scales linearly from $840/day to $2,520 and $8,400; warehouse compute, the dominant line at $4.6k/day, reaches about $13.8k and $46k/day if the $0.11/question average holds — a total near $54k/day at $10\times$. Whether it holds depends on cache and scan-cap discipline: the 2 TB/question cap is a guardrail, not a budget, since 42k questions at the cap would be an absurd 84 PB/day of scans.
+
+$$Q_{\text{concurrent}} \approx \lambda_{\text{peak}} \times W,\qquad W \approx 20\text{ s at p95}$$
+
+Monday reporting peaks make concurrency the real capacity question: if a tenth of daily questions land in the peak hour, arrival rate is about 1.2 questions/s today and 11.7/s at $10\times$, implying roughly 23 versus 234 concurrent warehouse queries at p95 duration — workload management and result caching for head questions decide whether p95 stays under 20 s. What breaks first, though, is trust arithmetic. At the 80% first-try correctness target, 20% of 42k questions is 8,400 wrong or unhelpful answers/day today; at $10\times$ it is 84,000/day, and analyst triage of feedback cannot scale to meet it — sampling, clustering of failed questions and semantic-model fixes must replace per-question review. Second, certification throughput: 140 certified semantic models and a 1,200-question golden set grow by domain, each needing an owner, definitions and reconciliation tests; user growth does not certify models faster, so domain expansion becomes the queue. Third, definition drift: more users means more cached answers invalidated per metric redefinition, and every stale cached number is a potential screenshot in a board pack.
+
+### Failure drill: a join fan-out doubles reported revenue
+
+Scenario: a semantic-model update introduces a join path that fans out order lines, and 'revenue by region' answers double overnight; the SQL is valid, RLS is intact, and the chart looks plausible. Detection: result sanity checks comparing period-over-period movement (a near-$2\times$ jump flags), golden-set regression on the 1,200 questions before the model version promotes, analyst override rate and thumbs-down clustering on revenue questions, and warehouse row-count anomalies. Threshold: golden execution accuracy for the sales domain dropping below its gate, or sanity-check flags on more than 1% of answers in an hour, pages the analytics-engineering on-call. Response: roll the semantic model back to the prior version, invalidate cached answers citing the bad version, and attach a correction banner to answers served in the window where they are retrievable; the copilot degrades to clarifying-question mode for revenue metrics until fixed. Pass criteria: bad version never reaches finance-adjacent domains (90% gate), affected answers enumerated from logs with definition versions, a fan-out test (row-count preservation per join) added to certification, and the golden set gains the exact failing questions before re-promotion.
+
+### Rollout and operating plan
+
+Phase 1 (analytics engineering + domain owners): certify sales and product-usage semantic models with definitions, owners and freshness; build the 1,200-question golden set; SQL validator with read-only checks, allowlists and 2 TB scan cap; execution under each user's warehouse identity so RBAC/RLS enforce natively. Gate: 80% execution accuracy overall, 90% finance-adjacent, injection suite failing 100% of bypass attempts. Phase 2 (product + BI enablement): pilot with 300 users, acceptance and analyst-override telemetry, weekly triage splitting failures into semantic gaps versus generation errors. Phase 3 (data platform + security): expand domains only as models certify, Monday-peak load management and result caching tuned, cost per question reported beside acceptance rate. Success gates: analyst ad-hoc queue down 50% from 900 requests/week, zero RLS bypasses, every answer showing SQL, definitions and freshness. Abort triggers: any confirmed RLS bypass disables the copilot pending security review; warehouse cost per question doubling for a week freezes new-domain launches. Expansion is earned per domain, never granted by user demand alone.
+
+### Sources
+
+- [Google Cloud documentation, Introduction to BigQuery row-level security](https://docs.cloud.google.com/bigquery/docs/row-level-security-intro)
+- [Yu et al., Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL Task, arXiv:1809.08887](https://arxiv.org/abs/1809.08887)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

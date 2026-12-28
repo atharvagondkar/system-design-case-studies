@@ -126,6 +126,31 @@ Service check: AWS closed Amazon Timestream for LiveAnalytics to new customers o
 
 **WebSocket vs SSE?** WS for bidirectional subscribe changes; SSE simpler for one-way watchlists and plays well with HTTP infra — support both at gateway.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Two different growth axes
+
+Tick volume and audience size stress different tiers, so separate them. The feed baseline is $5$M messages/s at $100\,\mathrm{B}$, or $500\,\mathrm{MB/s}$ and about $43\,\mathrm{TB/day}$ raw. Tripling market activity gives $15$M messages/s, $1.5\,\mathrm{GB/s}$ and $129\,\mathrm{TB/day}$; a tenfold options-style expansion gives $50$M/s, $5\,\mathrm{GB/s}$ and $432\,\mathrm{TB/day}$ before replication. Candle storage barely notices if the symbol count stays at $50$k: roughly $1\,\mathrm{GB/day}$ for one-minute bars either way, because buckets are time-shaped rather than tick-shaped. Subscriber growth is harsher. The realistic conflated load is $40$M updates/s and $4\,\mathrm{GB/s}$ egress for $10$M clients; at $30$M clients that becomes $120$M updates/s and $12\,\mathrm{GB/s}$, and at $100$M clients $400$M updates/s and $40\,\mathrm{GB/s}$:
+
+$$E \approx N_{\text{clients}}\times 20\ \text{symbols}\times 0.2\ \text{active}\times 100\,\mathrm{B/s}$$
+
+The gateway fleet and its network interfaces break before candle storage, followed by order-book builders for the hottest symbols. The escape valves are longer conflation intervals for watchlists ($250\,\mathrm{ms}$ toward $1\,\mathrm{s}$), binary delta encoding, aggregated interest so each gateway receives one copy per symbol, and reserving $10$–$20\,\mathrm{Hz}$ updates for a single open chart. If tick rate and audience both grow tenfold, do not multiply naively: conflation caps per-client rate, so egress follows audience, while feed-handler CPU follows ticks.
+
+### Drill: A-line gap at market open
+
+Rehearse losing one exchange line at the opening bell, when snapshot demand and tick bursts coincide. Detection is sequence-based, not vibes: any per-channel gap, heartbeat age above $2$ seconds, symbols marked stale exceeding $0.1\%$ of the universe, tick-to-client p95 beyond $500\,\mathrm{ms}$, or crossed books appearing on liquid names. Market-data on-call arbitrates to the B line, requests retransmission or snapshot recovery for missing ranges, and downstream marks affected symbols stale rather than freezing last prices as if live. Gateways degrade by widening watchlist conflation to $1\,\mathrm{s}$, pausing depth diffs while keeping last-traded price and best bid/ask, and shedding delayed-tier clients first. Rollback to normal conflation happens only after sequence continuity is proven for five minutes and candle corrections for the gap window are published; abort recovery and keep the stale banner if the exchange snapshot disagrees with rebuilt books on top symbols.
+
+### Rollout and ownership
+
+Bring a new exchange or asset class up in shadow: feed handlers consume live data, normalise and build books, but no client sees it until gap recovery and corporate-action handling pass a full trading week including a halt or expiry day. Market-data engineering owns handlers and conflation, compliance owns licensing and entitlement reporting, client platform owns stale-state display, and SRE owns pre-open capacity. Success means p95 tick-to-client under $500\,\mathrm{ms}$, zero silent gaps in audit logs, candle query p95 under $200\,\mathrm{ms}$ and entitlement errors at zero. Abort client exposure if delayed users can receive real-time fields, if stale banners fail to appear in drill, or if snapshot recovery exceeds the exchange's retransmission window.
+
+Options and corporate actions are the two expansions that break tidy assumptions. An options chain can hold $100$k contracts for one underlying, each ticking rarely but subscribing in bulk when a user opens the chain view; snapshot pagination and underlying-level conflation matter more there than raw tick rate, and Greeks computed in-stream add CPU per quote update. A stock split is a correctness event disguised as reference data: intraday prices, previous close, candle history and alert thresholds must all adjust consistently at the effective moment, or clients see a $90\%$ crash that never happened. Alerting adds a different load shape again — millions of resting price thresholds evaluated against every tick of hot symbols — which belongs in a dedicated engine indexed by symbol and threshold, not in gateway code. Licensing audits close the loop: subscriber counts per exchange, real-time versus delayed entitlements and display versus non-display use must be reconstructable from logs months later, so entitlement decisions should be recorded with the same care as the ticks themselves.
+
+### Sources
+
+- [Nasdaq TotalView-ITCH 5.0 specification](http://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification_5.0.pdf)
+- [Amazon Timestream for LiveAnalytics availability change](https://docs.aws.amazon.com/timestream/latest/developerguide/AmazonTimestreamForLiveAnalytics-availability-change.html)
+
 ## Rubric and closing
 
 Rubric: requirements/latency tiers (15), tick/fan-out/conflation maths (30), feed handling/gap recovery (20), candles/reference data (15), entitlements/staleness honesty (10), failure handling (10).

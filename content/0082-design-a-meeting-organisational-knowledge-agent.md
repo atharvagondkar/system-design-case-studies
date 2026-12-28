@@ -98,6 +98,31 @@ AWS: Transcribe, Bedrock, OpenSearch with document-level security, managed-knowl
 
 **How do you prove time saved?** Cohort comparison of meeting follow-up time and action-item completion, not vendor calculators.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the hour boundary is the real peak
+
+The exhibit's 38k recorded meetings/day at 42 minutes average is 26.6k audio-hours/day, costing about \$20.9k/day for transcription and extraction plus \$6.8k/day for indexing and QA. Scaling the organisation linearly:
+
+$$H_{\mathrm{day}} = M_{\mathrm{meetings}} \times 0.7\ \mathrm{h}, \qquad C_{\mathrm{day}} \approx M \times \$0.55 + C_{\mathrm{QA}}$$
+
+At $3\times$ that is 114k meetings, 79.8k audio-hours and roughly \$83k/day all-in; at $10\times$, 380k meetings, 266k audio-hours and about \$277k/day, with questions rising from 210k/day to 630k and then 2.1M/day. Storage follows retention: 180 days of transcripts at $10\times$ means the corpus churns through the equivalent of the entire 9.5M-document index many times over, so deletion and legal-hold machinery, not disk, is the cost centre.
+
+Averages hide the break point. Meetings start on the hour and half-hour, so capture-join and diarisation demand arrives as a synchronised spike several times the daily mean; at $3\times$ the transcription fleet can autoscale, but calendar-bot join capacity per tenant and per-region media quotas throttle first, and summaries miss the 10-minute SLA precisely when executives are watching. The deeper break is permission freshness. ACL synchronisation within 15 minutes is a promise that gets harder as group churn grows: at $10\times$ headcount, reorganisations move thousands of people between groups in a day, and every minute of propagation lag is a window where a departed project member can still retrieve restricted summaries. Corpus growth compounds it — 28.5M documents at $3\times$, 95M at $10\times$ if sources scale with headcount — and near-duplicate versions of the same policy multiply, so citation quality degrades unless version/effective-date deduplication keeps pace. In short: compute scales, consent and ACL correctness are what actually ration growth.
+
+### Failure drill: a reorganised team keeps access it should have lost
+
+Scenario: a confidential project team is dissolved on Friday; group removal propagates to chat but not to the meeting-transcript index, and on Monday an ex-member asks the agent for the project's decision summary and gets a cited answer. Detection: canary documents planted in restricted groups are queried every 15 minutes by synthetic users who must receive nothing; ACL propagation lag p99 alerts above 15 minutes; access-audit anomaly detection flags retrievals by users whose group membership changed within 24 hours. Response: immediately disable QA over the affected collection (transcription and action items for current meetings continue), purge and re-index the collection's chunks with corrected ACL tags, and audit every answer served from it since the reorganisation. Degradation is deliberately asymmetric — losing cited answers for a day is acceptable, leaking one restricted summary is not. Pass criteria: canary or lag alert fires before any real user query in the drill, collection QA is dark within 30 minutes, the audit enumerates every exposed answer with recipients, and re-enablement requires a clean canary run plus sign-off from the data-protection owner.
+
+### Rollout and operating plan
+
+Phase 1 (two departments, capture plus extraction): workplace-technology owner runs consent flows and diarisation; department champions validate action-item quality on their own meetings. Gate: action-item recall at or above 90% on the annotated set, WER within tolerance on every accent/language slice, zero recording without visible consent state. Phase 2 (knowledge QA with ACL bitmaps): identity-platform owner is accountable for propagation lag, security owner for canary penetration tests; gate is zero leakage across adversarial permission queries and citation acceptance at or above 85%. Abort: any confirmed permission leak, or works-council/regional consent non-compliance, pauses expansion regardless of adoption numbers. Phase 3 (org-wide, region by region): each region repeats retention and legal-hold drills before launch; the people team co-owns the standing commitment that meeting analytics are never used for individual performance scoring, audited quarterly. Success is measured by cohort follow-up time and action-item completion, never by theoretical hours-saved arithmetic.
+
+### Sources
+
+- [OpenSearch, Document-level security](https://docs.opensearch.org/latest/security/access-control/document-level-security/)
+- [Microsoft, Microsoft Graph overview (calendar, groups and permissions)](https://learn.microsoft.com/en-us/graph/overview)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

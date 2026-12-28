@@ -4,6 +4,9 @@
 <title>Design an API Gateway · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-api-gateway">Design an API Gateway</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design an API Gateway</span></nav><div class='page-meta'>Core System Design · 1,725 words · ~9 min read</div><article><h1 id="design-an-api-gateway">Design an API Gateway</h1>
 <blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Single entry point for ~200 backend services: routing by path/host, TLS termination, authentication (API keys, OAuth JWT validation), per-client rate limiting and quotas, request/response transformation (header injection, version routing), retries/timeouts/circuit breaking per upstream, and unified access logging/metrics/tracing. Developers self-serve route config via Git; changes roll out in under a minute without dropping connections.</p>
@@ -133,11 +136,55 @@ Data plane memory: compiled routing table (trie by host+path), JWKS cache,
                    rate-limit counters (local + Redis for strict quotas)</code></pre>
 <p>Admin API is GitOps-first: config in Git, CI validates (schema, conflicting routes, missing auth on non-public routes), control plane compiles and pushes versioned config; data plane acknowledges version, enabling canary config rollout to one node/AZ first.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Clients -&gt; anycast/LB -&gt; gateway nodes (per AZ)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Clients</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">anycast/LB</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">gateway nodes (per AZ)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="122" text-anchor="middle">pipeline: TLS</text>
+<line class="dg-arrow" x1="140" y1="118" x2="188" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="98" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="122" text-anchor="middle">route</text>
+<line class="dg-arrow" x1="317" y1="118" x2="365" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="98" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">authN/Z</text>
+<line class="dg-arrow" x1="495" y1="118" x2="543" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="98" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="122" text-anchor="middle">rate limit</text>
+<line class="dg-arrow" x1="672" y1="118" x2="720" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="98" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="122" text-anchor="middle">transform</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">upstream pool (health, retry, circuit-break)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">response</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Control plane --xDS config push</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">gateway nodes (not in req path)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Redis: shared counters/key cache; logs/traces</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">async pipeline</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients -&gt; anycast/LB -&gt; gateway nodes (per AZ)
   pipeline: TLS -&gt; route -&gt; authN/Z -&gt; rate limit -&gt; transform
          -&gt; upstream pool (health, retry, circuit-break) -&gt; response
 Control plane --xDS config push--&gt; gateway nodes (not in req path)
-Redis: shared counters/key cache;  logs/traces -&gt; async pipeline</code></pre>
+Redis: shared counters/key cache;  logs/traces -&gt; async pipeline</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Clients --&gt; DNS/anycast --&gt; L4/L7 load balancer --&gt; gateway nodes (per AZ)
    gateway node pipeline: TLS -&gt; route match -&gt; authN/Z -&gt; rate limit
@@ -184,11 +231,27 @@ Observability: metrics + traces (W3C traceparent) + sampled logs --&gt; pipeline
 <p><strong>How do you roll out a breaking config change?</strong> Versioned config, canary to one AZ, compare error/latency dashboards, auto-rollback on threshold breach; routes support dual-running old/new upstream during migration.</p>
 <p><strong>Multi-region active-active?</strong> Gateway fleet per region, anycast/GeoDNS steering, config replicated globally, quotas split by region with periodic reconciliation — exact global quotas across regions cost latency nobody should pay per request.</p>
 <p><strong>What metrics page you?</strong> Gateway-added latency p99, 5xx by upstream, circuit-breaker state changes, config version skew across nodes, connection saturation per node.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-bandwidth-and-sockets-outrun-request-rate">Sensitivity: bandwidth and sockets outrun request rate</h3>
+<p>At \(100{,}000\) requests/s with \(2\) KB requests and \(10\) KB responses, the gateway moves about \(1.2\) GB/s, or \(10\) Gbps. Triple traffic and throughput becomes roughly \(3.6\) GB/s (\(30\) Gbps); tenfold traffic needs about \(12\) GB/s (\(100\) Gbps) before retransmissions, TLS overhead, and AZ imbalance. Connections scale just as starkly. Two million concurrent clients across eight nodes mean \(250{,}000\) sockets and about \(7.5\) GB of connection state per node at \(30\) KB each. Holding per-node load constant requires roughly \(24\) nodes at \(3\times\) and \(80\) nodes at \(10\times\). Keeping eight nodes instead would demand \(750{,}000\) sockets per node at \(3\times\) and \(2.5\) million at \(10\times\), colliding with file descriptors, ephemeral ports, and memory long before routing logic matters.</p>
+<p>Authentication CPU is easy to underestimate. If JWT verification costs \(75\) microseconds, then</p>
+<div class="math-display">\[C = R \times t_{\text{verify}}, \qquad 1{,}000{,}000 \times 75 \times 10^{-6} = 75\ \text{CPU-seconds/s}\]</div>
+<p>So signature checking alone consumes about \(7.5\) cores at today's peak, \(22.5\) cores at \(3\times\), and \(75\) cores at \(10\times\), spread across the fleet. Access logs grow from \(4.3\) TB/day to about \(12.9\) TB/day and \(43\) TB/day unless sampling improves. What breaks first at \(3\times\) is likely connection churn during deploys or a hot upstream pool; at \(10\times\), NIC bandwidth, conntrack tables, and log pipelines become first-class capacity items. Adding nodes helps only if the load balancer spreads long-lived connections evenly and upstream services receive matching bulkhead increases.</p>
+<h3 id="drill-a-config-push-removes-auth-from-one-route">Drill: a config push removes auth from one route</h3>
+<p>Publish a canary configuration in which a path rewrite accidentally matches a private orders route before its OAuth policy. Detection must not wait for customer reports: synthetic unauthenticated probes run every \(30\) seconds, config-version skew across nodes alarms after two minutes, and any \(200\) response on a route labelled private without an authenticated principal pages Security and the SRE lead. The first action is automatic rollback to the previous signed config version on the canary AZ, followed by freezing further pushes. Engineers then query access logs for the exposure window, identify whether real unauthenticated requests reached the upstream, and rotate affected API keys or tokens if evidence warrants it. If rollback itself fails, traffic shifts away from the canary nodes and the route is temporarily denied at the load balancer, preferring a visible outage over silent unauthorised access. Recovery requires CI to reject the faulty route shape in a regression test, plus a human security review before config promotion resumes. The drill is scored on time to detect and time to deny, not merely time to restore traffic.</p>
+<h3 id="migrating-two-hundred-services-without-a-flag-day">Migrating two hundred services without a flag day</h3>
+<p>The platform PM owns adoption sequencing, the SRE lead owns data-plane capacity, Security owns auth policy, developer-experience engineering owns migration tooling, and each service owner signs off on timeouts and retries for their upstream. Migration proceeds by traffic class: read-only internal routes first, then public reads, then writes with idempotency keys, and finally WebSocket or gRPC services that need connection draining. Each wave shadows configuration, canaries one AZ, and compares added latency, \(5xx\) rate, retry volume, and circuit-breaker openings against the old path. Promotion requires gateway-added p99 below \(10\) ms, no increase in upstream error rate beyond \(0.1\) percentage points, and config rollback demonstrated in production. Abort returns DNS or load-balancer weight to the legacy entry point for that wave; because routes are versioned, rollback does not require services to redeploy. A service is not counted migrated until its dashboards, alerts, and runbook point at gateway signals rather than the old proxy.</p>
+<p>Gateway cost should be allocated back to services by requests, bytes, and connection-minutes, otherwise teams externalise chatty clients and oversized responses onto the platform. Chargeback need not be punitive; its purpose is to reveal which route shapes drive node count before the next capacity purchase is approved.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.envoyproxy.io/">Envoy documentation</a></li>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc7519">RFC 7519: JSON Web Token</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements and isolation properties (15), capacity/connection maths (20), auth and routing design (20), resilience — timeouts, retries, breakers, bulkheads (25), config control plane and rollout (10), failure degradation (10).</p>
 <p>Closing: "Stateless Envoy-class nodes in every AZ, config compiled from Git and pushed by a control plane that is never in the request path. Auth is validated locally against cached JWKS, rate limits are local buckets with Redis only for contractual quotas, and every upstream gets its own connection pool, timeout budget, retry budget and circuit breaker so one failing service cannot take the edge with it. At 100k requests a second that is 10 Gbps and 2M connections, which is why I provision for an AZ loss at 60% utilisation.</p></article><nav class='pager'><a href='0005-design-a-real-time-leaderboard.html'>&larr; Design a Real-Time Leaderboard</a><a class='next' href='0007-design-a-cdn-content-delivery-network.html'>Design a CDN (Content Delivery Network) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-bandwidth-and-sockets-outrun-request-rate'>Sensitivity: bandwidth and sockets outrun request rate</a><a class='toc-3' href='#drill-a-config-push-removes-auth-from-one-route'>Drill: a config push removes auth from one route</a><a class='toc-3' href='#migrating-two-hundred-services-without-a-flag-day'>Migrating two hundred services without a flag day</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

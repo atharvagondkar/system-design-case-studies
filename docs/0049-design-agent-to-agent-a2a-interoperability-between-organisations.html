@@ -4,6 +4,9 @@
 <title>Design Agent-to-Agent (A2A) Interoperability Between Organisations · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-agent-to-agent-a2a-interoperability-between-organisations">Design Agent-to-Agent (A2A) Interoperability Between Organisations</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Agent-to-Agent (A2A) Interoperability Between Organisations</span></nav><div class='page-meta'>AI System Design · 1,863 words · ~9 min read</div><article><h1 id="design-agent-to-agent-a2a-interoperability-between-organisations">Design Agent-to-Agent (A2A) Interoperability Between Organisations</h1>
 <blockquote>Hypothetical teaching numbers for case 49; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design interoperability so one company's agent can delegate tasks to another company's agent (buyer agent to supplier agent, travel agent to airline agent) with identity, authorisation, payment/budget limits, and dispute evidence. Objective: tasks complete across organisational boundaries without sharing internal data or credentials; either side can audit what was agreed; abuse and runaway delegation are contained. Constraints: no shared identity provider; agents are non-deterministic, so contracts must be about outcomes and artefacts, not internal steps; liability for wrong actions must be assignable.</p>
@@ -137,13 +140,45 @@ Budget exposure: per-task cap e.g. $500; aggregate in-flight caps per partner
   to bound loss if a partner agent misbehaves</code></pre>
 <p>Asynchrony and signed evidence are the core: cross-org tasks outlive connections and end in disputes often enough that the log is a product feature.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>GET  /.well-known/agent-card.json   -&gt; {org, agent_id, capabilities[], endpoints,
+<figure class="diagram"><svg viewBox="0 0 860 572" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">GET /.well-known/agent-card.json</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">{org, agent_id, capabilities[], endpoints,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">auth_methods, public_keys, terms_url}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">POST /a2a/tasks {capability, input, budget_cap, deadline, idempotency_key,</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">delegation_chain[], callback_url}</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">{task_id, state}</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">GET /a2a/tasks/{id}</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">state, artefacts[], cost, messages[]</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">POST /a2a/tasks/{id}/messages {type: input|accept|reject|cancel, payload, signature}</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">POST /a2a/tasks/{id}/approve -- human approval on delegating side</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>GET  /.well-known/agent-card.json   -&gt; {org, agent_id, capabilities[], endpoints,
                                         auth_methods, public_keys, terms_url}
 POST /a2a/tasks {capability, input, budget_cap, deadline, idempotency_key,
                  delegation_chain[], callback_url} -&gt; {task_id, state}
 GET  /a2a/tasks/{id}                -&gt; state, artefacts[], cost, messages[]
 POST /a2a/tasks/{id}/messages {type: input|accept|reject|cancel, payload, signature}
-POST /a2a/tasks/{id}/approve        -- human approval on delegating side</code></pre>
+POST /a2a/tasks/{id}/approve        -- human approval on delegating side</code></pre></details></figure>
 <pre><code>partners(org_id, agent_id, public_keys, agreement_ref, trust_tier, caps JSONB)
 tasks(task_id, delegator_org, executor_org, capability, state, budget_cap,
       spent, deadline, idempotency_key, created_at)
@@ -151,11 +186,44 @@ task_messages(task_id, seq, sender_org, type, payload_hash, signature, ts)
 artefacts(task_id, artefact_id, type, uri, content_hash, produced_by)</code></pre>
 <p>Every message is signed by the sending organisation's key; payload hashes chain to previous message so the transcript is tamper-evident.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Org A agent -&gt; directory (verified agent cards) -&gt; Org B agent
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Org A agent</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">directory (verified agent cards)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Org B agent</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Bilateral agreement first: capabilities, budget caps, keys, terms</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="203" text-anchor="middle">Task: submit (cap, deadline,</text>
+<text class="dg-text" x="134" y="220" text-anchor="middle">idempotency)</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="212" text-anchor="middle">quote</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="212" text-anchor="middle">accept</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">working / input-required</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">artefacts (signed, hash-chained log)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">mTLS + message signatures + scoped OAuth; internals never exposed</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Org A agent -&gt; directory (verified agent cards) -&gt; Org B agent
 Bilateral agreement first: capabilities, budget caps, keys, terms
 Task: submit (cap, deadline, idempotency) -&gt; quote -&gt; accept
   -&gt; working / input-required -&gt; artefacts (signed, hash-chained log)
-mTLS + message signatures + scoped OAuth; internals never exposed</code></pre>
+mTLS + message signatures + scoped OAuth; internals never exposed</code></pre></details></figure>
 <p>Spec check (2026-12-26): A2A v1.0.0 is the latest released specification, Agent Card at <code>/.well-known/agent-card.json</code>; verify current docs at https://a2a-protocol.org/v1.0.0/specification before pinning task states or bindings.</p>
 <h2 id="architecture">Architecture</h2>
 <p>Discovery via agent cards published by each organisation and indexed in a directory with verification of domain ownership; cards declare capabilities with input/output schemas, pricing hints, and terms. Before first task, partners establish a bilateral agreement (legal plus technical): allowed capabilities, budget caps, data-handling terms, liability, key exchange. Technically this is mutual TLS plus message signatures and OAuth client credentials scoped per capability.</p>
@@ -190,12 +258,26 @@ mTLS + message signatures + scoped OAuth; internals never exposed</code></pre>
 <p><strong>Delegation loop: A delegates to B who delegates back to A.</strong> Chain inspection rejects cycles and depth beyond cap; budget attenuation makes loops economically pointless.</p>
 <p><strong>Partner's agent is compromised and spams tasks.</strong> Per-partner rate limits and aggregate caps contain it; trust tier drops, keys revoked via directory, in-flight tasks frozen for review.</p>
 <p><strong>Regulator asks who authorised a purchase.</strong> Transcript shows delegating org, human approval record above threshold, budget cap, and signed acceptance; accountability is assignable.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-messages-stay-cheap-trust-and-exposure-do-not">Sensitivity: messages stay cheap, trust and exposure do not</h3>
+<p>Tripling volume gives 3M tasks/day and 15M signed messages/day — about 180/s average and 1,800/s peak — with evidence storage rising from 50 GB/day to 150 GB/day. At \(10\times\) it is 10M tasks, 50M messages, roughly 600/s average and 6,000/s peak, and 500 GB/day of signed transcripts before artefact storage. None of that stresses a gateway. The binding constraints are exposure and relationships. If an average task stays open one hour, in-flight tasks follow Little's law:</p>
+<div class="math-display">\[L = \lambda W = \frac{1{,}000{,}000}{86{,}400}\ \text{tasks/s} \times 3{,}600\ \text{s} \approx 41{,}700\ \text{open tasks},\]</div>
+<p>so at the illustrative $500 per-task cap the theoretical in-flight exposure is already near $21M if every task spent to its cap; at \(3\times\) that ceiling is about $63M and at $10\times$ roughly $208M. Real spend will sit far below cap, but aggregate per-partner caps, not per-task caps, are what keep a misbehaving partner from converting that ceiling into loss. Relationships break earlier still: 10k organisations cannot hold pairwise bilateral agreements with everyone — that is on the order of 50M pairs — so growth forces tiered trust, standard-form agreements for low caps, and directory-verified identity doing work that contracts did at small scale. Human approval is the third wall: if 5% of tasks need a person on one side, that is 50,000 approvals/day today and 500,000/day at \(10\times\), so approval thresholds must rise with partner track record or the protocol's latency becomes human latency. Dispute volume scales linearly too; even a 0.1% dispute rate means 10,000 evidence reviews/day at \(10\times\), requiring automated transcript verification rather than manual reading.</p>
+<h3 id="failure-drill-partner-key-compromise-with-in-flight-bookings">Failure drill: partner key compromise with in-flight bookings</h3>
+<p>Twice a year, simulate a supplier partner's signing key leaking: from a test partner identity, submit validly signed tasks at ten times its normal rate, each just under the $500 cap, while genuine tasks from that partner are mid-flight. Detection metrics: per-partner task rate and aggregate committed spend against its caps, signature-valid but behaviourally anomalous patterns (new capabilities, unusual hours, quote-to-accept ratios collapsing), and directory revocation propagation time. Alert thresholds: committed spend above 70% of the partner's aggregate cap within one hour, or task rate above $3\times$ its 28-day baseline. Response: freeze new tasks from that partner, let already-accepted tasks complete only where cancellation would cost more than completion, revoke the key in the directory, and require out-of-band re-keying under the bilateral agreement. Rollback here means unwinding: holds released, unaccepted quotes voided, accepted bookings listed from the signed transcript for the partner to honour or dispute. Pass criteria: freeze effective within 15 minutes of threshold breach, zero tasks accepted after revocation timestamp, exposure from the simulated burst bounded by the aggregate cap, and a complete evidence pack generated for every affected task without manual log archaeology.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (partnerships lead plus protocol engineering): five design partners, quote-only capabilities, no spend. Phase 1 (risk owner): book/confirm with low per-task and aggregate caps, human approval above a small threshold, daily reconciliation against payment rails. Phase 2 (trust and safety owner): standard-form agreements and trust tiers so onboarding drops from weeks to days for low-cap partners, reputation signals feeding cap changes automatically. Phase 3: sub-delegation enabled, depth-capped, only for partners with clean dispute history. Named owners: protocol on-call for gateway and directory, partner manager per strategic relationship, risk owner for caps and freezes, legal owner for agreement templates. Success gates: task completion rate above 95% excluding partner-declared failures, dispute rate below 0.1%, webhook delivery p95 under one minute with polling reconciliation catching the rest, and zero spend above cap in reconciliation. Abort criteria: any cap breach, signature verification bypass, or dispute evidence found incomplete — each pauses new partner onboarding and cap increases until root-caused.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://a2a-protocol.org/v1.0.0/specification">Agent2Agent (A2A) Protocol specification v1.0.0</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9421">RFC 9421, HTTP Message Signatures</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Trust/identity/bilateral model 25; async task protocol and state machine 25; budget/liability controls 20; injection boundary 15; evidence/disputes 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Agent cards for discovery, bilateral agreements for trust, and an asynchronous signed task protocol: submit with budget cap and deadline, quote and accept before spending, artefacts as outputs, every message signed and hash-chained for disputes. Delegation chains attenuate budget and cap depth, partner input is treated as untrusted data, and human approval gates spend above thresholds. At a hypothetical 1M tasks a day throughput is trivial; identity, caps, and evidence are the design."</p></article><nav class='pager'><a href='0048-design-an-mcp-tool-platform-for-enterprise-agents.html'>&larr; Design an MCP Tool Platform for Enterprise Agents</a><a class='next' href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>Design an Agent Harness: Memory, Context and Tool Runtime &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-messages-stay-cheap-trust-and-exposure-do-not'>Sensitivity: messages stay cheap, trust and exposure do not</a><a class='toc-3' href='#failure-drill-partner-key-compromise-with-in-flight-bookings'>Failure drill: partner key compromise with in-flight bookings</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

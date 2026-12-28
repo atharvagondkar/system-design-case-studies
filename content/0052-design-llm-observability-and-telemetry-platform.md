@@ -114,6 +114,29 @@ OpenTelemetry format is the portability guarantee; storage backends can change.
 
 **Privacy team asks who viewed traces.** Payload access audit log by user/feature/trace; redacted default means most debugging never touches raw text.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: sampling fractions must shrink as volume grows
+
+At $3\times$ the platform ingests 300M calls/day: raw traces would be 4.5 TB/day, the current policy keeps about 24M traces/day or 360 GB/day indexed, ingestion peaks near 30k spans/s, and judge sampling at 0.5% means 1.5M scored calls/day consuming roughly 2.25B judge tokens. At $10\times$ it is 1B calls/day, 15 TB/day raw, about 80M kept traces and 1.2 TB/day indexed under unchanged fractions, 100k spans/s at peak, and 5M judge calls/day at about 7.5B tokens. Fourteen days of hot retention turns the indexed tier from roughly 1.7 TB into about 5 TB at $3\times$ and 17 TB at $10\times$, before replication. The arithmetic that matters is which quantities are capped absolutely rather than proportionally:
+
+$$\text{kept traces/day} = \text{calls} \times (\text{error} + \text{safety} + \text{negative} + \text{random sample}) \approx 10^9 \times 8\% = 80\text{M}.$$
+
+Errors and safety flags must stay at 100% capture, so the random sample is the shock absorber: holding judge spend flat at $10\times$ means the judged fraction falls from 0.5% to 0.05%, which preserves headline quality tracking but starves small features and rare language slices of signal unless sampling is stratified by feature risk. What breaks first is judge cost, then hot-index cardinality — feature × model × prompt version × tenant dimensions explode as teams multiply — then PII redaction throughput, since pattern-plus-classifier redaction runs on every payload before sampling decisions can discard it. Privacy risk also scales with kept payloads, not calls: 80M retained traces/day is a breach-impact problem even if each is individually redacted. The design response is explicit budgets per feature for kept traces and judge calls, with sampling rates computed from budget divided by volume rather than fixed percentages.
+
+### Failure drill: redaction misses a new PII format
+
+Monthly, seed synthetic traffic containing novel personal-data formats — a new national ID pattern, card numbers split across tool-call arguments, addresses embedded in retrieved chunks — through ingestion in a test tenant, then search the hot index and payload store for the seeded values. Detection: redaction recall on the seeded set, classifier confidence distribution shifts, and canary strings appearing in any stored payload. Thresholds are strict: a single seeded identifier retrievable in clear text fails the drill; redaction recall below 99.5% on the seeded corpus blocks new feature onboarding. Response path: tighten the affected feature to metadata-only capture (no payloads) while patterns and classifier are updated, purge and reprocess the affected retention window, and notify the privacy owner with the list of traces and viewers from the access audit log. Rollback means reverting the redaction model or pattern set that regressed; degradation means payload capture off, metrics and aggregates continuing so dashboards stay alive. Pass criteria: seeded values unfindable after remediation, purge verified by rescan, access-log review completed within one business day, and the new format added permanently to the seeded corpus.
+
+### Rollout and operating plan
+
+Phase 0 (observability team): OTel ingestion, streaming aggregates and cost attribution for the five highest-traffic features, payloads off. Phase 1 (privacy owner plus feature teams): redacted payload capture with the tiered sampling policy, trace viewer with access audit. Phase 2 (quality owner): judge sampling stratified by feature risk, drift alerts with statistical thresholds, failure-mining export to the evals platform. Phase 3 (platform team): remaining features onboarded by SDK or gateway capture, per-feature kept-trace and judge budgets enforced. Named owners: ingestion on-call, privacy/data-protection owner, cost-attribution owner for the versioned price table, quality-monitoring owner. Success gates: ingestion lag p95 under 2 minutes with freshness shown on dashboards, cost attribution reconciling to provider invoices within 2% monthly, quality alerts firing within one hour of an injected regression in game days, and zero unredacted seeded PII in monthly drills. Abort criteria: payload access audit gaps, redaction drill failure, or judge spend exceeding its budget two weeks running — each pauses payload capture expansion, not metrics.
+
+### Sources
+
+- [OpenTelemetry semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
+- [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/)
+
 ## Rubric
 
 Sampling/tiering maths 25; trace model completeness 20; privacy/redaction/access 20; quality/drift alerting 20; cost attribution 15.

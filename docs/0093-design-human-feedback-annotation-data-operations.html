@@ -4,6 +4,9 @@
 <title>Design Human Feedback &amp; Annotation Data Operations · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-human-feedback-annotation-data-operations">Design Human Feedback &amp; Annotation Data Operations</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Human Feedback &amp; Annotation Data Operations</span></nav><div class='page-meta'>AI System Design · 1,866 words · ~9 min read</div><article><h1 id="design-human-feedback-annotation-data-operations">Design Human Feedback &amp; Annotation Data Operations</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Human feedback and annotation operations supply training/eval data at scale: task design, annotator recruitment and training, quality control, gold sets, pay and wellbeing, and active-learning loops into model improvement.</p>
@@ -135,12 +138,42 @@
 <tr><td>Cost per usable label</td><td>$0.85 blended; preference pairs $2.40</td><td>After QA rejection and rework</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Task design: guidelines + edge cases + pilot agreement measurement
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Task design: guidelines + edge cases + pilot agreement measurement</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Annotators</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">qualification/calibration</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">certification per project</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="212" text-anchor="middle">Tasks</text>
+<line class="dg-arrow" x1="406" y1="207" x2="454" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="203" text-anchor="middle">labels (gold items blind, 2-3 raters on</text>
+<text class="dg-text" x="652" y="220" text-anchor="middle">consequential work)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">adjudication by seniors; drift monitored per annotator/project</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Active-learning sampler (uncertainty) + random audit slices</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Workforce ops: scheduling, pay transparency, harmful-content limits</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Task design: guidelines + edge cases + pilot agreement measurement
 Annotators -&gt; qualification/calibration -&gt; certification per project
 Tasks -&gt; labels (gold items blind, 2-3 raters on consequential work)
   -&gt; adjudication by seniors; drift monitored per annotator/project
 Active-learning sampler (uncertainty) + random audit slices
-Workforce ops: scheduling, pay transparency, harmful-content limits</code></pre>
+Workforce ops: scheduling, pay transparency, harmful-content limits</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design Human Feedback &amp; Annotation Data Operations” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -155,7 +188,7 @@ Workforce ops: scheduling, pay transparency, harmful-content limits</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Quality gates per project: gold accuracy, kappa, adjudication overturn rate, downstream eval lift per 100k labels. Pilot agreement below kappa 0.6 stops scale-up until guidelines/tasks redesigned. Annotator wellbeing metrics: exposure hours, attrition, support utilisation. Cost reporting per usable label after QA, by project and language.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Monthly label spend 2.4M x $0.85 = $2.04M; QA/adjudication and platform add 22%. Synthetic labels at $0.03 each look cheaper until verifier bias and downstream lift are measured — blend ratio decided by lift experiments. Paying above market for scarce languages/experts reduces rework enough to lower cost per usable label.</p>
+<p>Monthly label spend 2.4M x \(0.85 =\)2.04M; QA/adjudication and platform add 22%. Synthetic labels at $0.03 each look cheaper until verifier bias and downstream lift are measured — blend ratio decided by lift experiments. Paying above market for scarce languages/experts reduces rework enough to lower cost per usable label.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Run annotation as quality manufacturing with pilot agreement before scale. Phase 1: task/guideline design, qualification tests, pilot batches measuring kappa per project; redesign tasks below 0.6. Phase 2: gold injection, redundancy and adjudication, active-learning sampling, workforce wellbeing controls. Phase 3: surge pools and synthetic pre-labelling with human verification where lift experiments justify blend ratios. Report cost per usable label and downstream model lift per project.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +212,20 @@ Workforce ops: scheduling, pay transparency, harmful-content limits</code></pre>
 <p><strong>Model team wants 10x labels in two weeks?</strong> Surge pools, active-learning prioritisation, synthetic pre-labelling with human verification — quality gates unchanged, scope negotiated.</p>
 <p><strong>Annotators disagree systematically by region on safety labels?</strong> Surface as policy localisation question for policy owners; do not average away — guidelines may need regional variants.</p>
 <p><strong>Prove labels improve the model?</strong> Training ablations with/without new label batches on frozen evals; report lift per dollar by project.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-adjudicators-and-gold-items-are-the-real-factory-floor">Sensitivity: adjudicators and gold items are the real factory floor</h3>
+<p>Baseline throughput is 2.4M labels/month across 11 projects (160k/day at launch peak), 1,850 active annotators in 23 languages, 6% blind gold injection, and $0.85 per usable label blended ($2.40 for preference pairs), i.e. $2.04M/month of label spend plus 22% for QA/adjudication and platform, about $2.49M/month all-in. Scaling volume by \(k\) at constant quality targets (gold accuracy at least 92%, kappa at least 0.7):</p>
+<div class="math-display">\[L(k)=2.4k\ \mathrm{M\ labels/month},\qquad G(k)=0.06L(k),\qquad C(k)\approx \$2.49\mathrm{M}\times k\ \mathrm{/month}\]</div>
+<p>At \(3\times\): 7.2M labels/month, 480k/day peak, about 5,550 annotators at constant productivity, 432k gold items/month and roughly \(7.47M/month. At\)10\times$: 24M labels/month, 1.6M/day peak, about 18,500 annotators, 1.44M gold items/month and roughly $24.9M/month. Recruitment arithmetic bites immediately: at a 34% qualification pass rate, adding the roughly 3,700 annotators needed for \(3\times\) means processing about 10,900 applicants before attrition; the roughly 16,650 additional annotators for \(10\times\) means about 49,000 applicants, screened per language and domain. Gold items are worse: they must be created or adjudicated by seniors, so 1.44M gold items/month implies a senior pipeline that cannot be hired in a launch quarter. What breaks first at \(3\times\) is adjudication capacity for the 2–3-rater consequential work — disagreement queues age, and pressure mounts to accept majority vote without senior review, which silently converts kappa into a vanity metric. At \(10\times\) the break is workforce sustainability: scarce-language and expert pools exhaust, harmful-content exposure limits cap hours per annotator regardless of demand, and paying above market stops working when the market itself is the constraint. Synthetic pre-labelling at $0.03 each changes the blend, but only where lift experiments prove verifier bias is not being baked in.</p>
+<h3 id="failure-drill-guideline-update-collapses-agreement-mid-launch">Failure drill: guideline update collapses agreement mid-launch</h3>
+<p>Scenario: a safety-policy guideline revision ships during a model-launch peak; within 48 hours inter-rater kappa on the affected project falls from 0.74 to 0.52, gold accuracy drops under 88%, and adjudication overturns spike, while label throughput — the number the launch plan watches — still looks healthy. Detection: kappa and gold accuracy are computed per project, per language and per guideline version on rolling windows, with automatic alerts when kappa falls more than 0.08 from the pilot baseline or gold accuracy breaches 90% on a day's volume; labels carry guideline version, so the transition batch is enumerable exactly. Response: pause scale-up on the affected project (other projects continue), run a calibration round with worked edge-case examples, and decide explicitly whether the drop is guideline ambiguity, a genuine policy change annotators are applying unevenly by region, or training failure — each has a different fix and averaging them away is prohibited. Labels from the transition window are versioned and excluded or down-weighted in training until re-adjudicated; the model team is told the launch dataset will be smaller and clean rather than larger and poisoned. Rollback is to the previous guideline version only if policy owners confirm the revision itself was erroneous; otherwise the fix is clarification plus recertification. Pass criteria: detection within one day of the drop, pause decision within four working hours of confirmed breach, kappa back above 0.7 on a fresh pilot batch before scale resumes, and no transition-batch labels reaching training without a version flag.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (data-operations lead owns; policy owners own guideline content): task design, qualification tests and pilot batches per project/language, with scale-up blocked below kappa 0.6 and guidelines redesigned instead of annotators blamed. Gate metrics: pilot kappa, gold accuracy, qualification pass rate by language, and cost per usable label forecast. Phase 2 (quality lead owns; workforce-operations lead owns pay, scheduling and exposure limits): gold injection, redundancy, adjudication, drift monitoring and active-learning sampling balanced with random audit slices; success metrics are gold accuracy at or above 92%, kappa at or above 0.7, adjudication queue age, annotator attrition and support utilisation. Phase 3 (programme lead owns surge decisions with model-team counterparts): vendor surge pools pre-qualified per language and synthetic pre-labelling with human verification, expanded only where downstream lift per 100k labels justifies the blend ratio. Abort triggers: kappa or gold-accuracy breach sustained after calibration, exposure-limit violations, or cost per usable label rising while downstream lift per dollar falls. Standing operations report quality, wellbeing and cost together per project — a month that hits volume by burning out scarce-language annotators is recorded as a failure, because next month's capacity was spent to buy it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+<li><a href="https://doi.org/10.1177/001316446002000104">Cohen (1960), a coefficient of agreement for nominal scales (kappa)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +238,7 @@ Workforce ops: scheduling, pay transparency, harmful-content limits</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Annotation ops is a quality manufacturing system: pilot agreement before scale, gold injection, adjudication, versioned guidelines and fair workforce practices. Cost per usable label and downstream lift — not labels per hour — define performance.</p></article><nav class='pager'><a href='0092-design-a-deep-research-agent-long-horizon-cited-reports.html'>&larr; Design a Deep Research Agent (Long-Horizon, Cited Reports)</a><a class='next' href='0001-design-a-url-shortener-tinyurl-bit-ly.html'>Design a URL Shortener (TinyURL / bit.ly) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-adjudicators-and-gold-items-are-the-real-factory-floor'>Sensitivity: adjudicators and gold items are the real factory floor</a><a class='toc-3' href='#failure-drill-guideline-update-collapses-agreement-mid-launch'>Failure drill: guideline update collapses agreement mid-launch</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

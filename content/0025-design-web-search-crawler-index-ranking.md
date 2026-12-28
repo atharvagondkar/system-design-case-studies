@@ -122,6 +122,31 @@ Protocol check: robots.txt handling follows the Robots Exclusion Protocol, IETF 
 
 **Measure ranking quality?** Human rater sets, interleaving, A/B with guardrails; offline NDCG on judged queries plus online success metrics.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: fan-out is the budget
+
+Baseline: $10$B pages, $100\,\mathrm{TB}$ extracted text, a $20$–$50\,\mathrm{TB}$ compressed index, about $20$k fetches/s at $1\,\mathrm{GB/s}$, and $50$k queries/s at peak. Tripling gives $30$B pages, $300\,\mathrm{TB}$ text, $60$–$150\,\mathrm{TB}$ index, $60$k fetches/s and $150$k queries/s. Tenfold growth reaches $100$B pages, $1\,\mathrm{PB}$ text, $200$–$500\,\mathrm{TB}$ index, $200$k fetches/s at roughly $10\,\mathrm{GB/s}$, and $500$k queries/s. The serving term is the dangerous one because document-partitioned search multiplies queries by shards:
+
+$$\text{shard-queries/s}=Q\times S,\qquad 50\mathrm{k}\times1{,}000=50\mathrm{M/s\ at\ baseline}$$
+
+If shard count triples with the corpus while queries also triple, naive fan-out rises ninefold to $450$M shard-queries/s; at $10\times$ both ways it is a hundredfold, $5$B/s, before ranking. That is why head-query caching, importance-tiered indexes, block-max WAND pruning and deadline-aware partial results are economic necessities rather than optimisations. Crawling breaks differently: politeness caps per host mean fetch parallelism needs host diversity, and JavaScript rendering at seconds per page cannot scale to the long tail. Storage can be bought; shard fan-out, crawl politeness and spam defence cannot.
+
+### Drill: spam wave meets a shard loss
+
+Simulate a coordinated link-farm and cloaking campaign targeting finance queries during the loss of one index replica set. Detection uses quality signals, not only uptime: judged-query NDCG dropping more than $0.01$, zero-result rate up $20\%$ relative, p99 latency breaching $500\,\mathrm{ms}$ from shard tail, spam-classifier score distribution shifting on newly crawled hosts, and crawl error or robots-violation alarms per host. Search-quality on-call pushes demotion lists and classifier updates to ranking without waiting for reindex, freezes authority recomputation from the contaminated link graph, and serves partial results by deadline rather than timing out whole queries. Crawl operations backs off abusive or overloaded hosts and quarantines trap URL spaces. Rollback restores the prior ranking model and authority snapshot if NDCG does not recover within an hour; abort any freshness boost for the affected query class until cloaked pages are tombstoned and caches purged.
+
+### Rollout and ownership
+
+Ship ranking or index-tier changes behind interleaving and judged evaluation first, then a small query slice with language and region stratification. Search quality owns NDCG and rater guidelines, crawling owns frontier politeness and rendering budget, index infrastructure owns segment merges and shard replicas, and trust and safety owns spam and legal-removal fast paths. Success means NDCG non-inferior within $0.002$, p95 latency under $500\,\mathrm{ms}$, news freshness in minutes for priority sources, and cost per thousand queries flat. Abort if navigational queries regress, if a language segment loses more than the agreed NDCG margin, or if removal requests stop propagating to caches within the promised window.
+
+Rendering budget is where crawl economics become editorial choices. If headless rendering costs a few seconds of CPU per page, rendering even $1\%$ of a $20$k pages/s crawl means hundreds of concurrent browsers; that budget should follow measured JavaScript dependence and page importance, not site-owner requests. Language coverage multiplies index work quietly: tokenisation, stemming and spelling models per language, plus language identification errors that file a page under the wrong segment, show up as quality regressions no infrastructure metric will catch. Snippet generation is a serving cost with a trust dimension — extracting query-biased passages from stored text is CPU per result, and a snippet that misrepresents the page, especially for health or finance queries, is a quality incident. Legal removals and site-owner opt-outs must propagate faster than the normal merge cycle, which means tombstones checked at serving time and cache purges keyed by URL, not merely deletion from the next segment build. Freshness spending should follow measured query demand rather than crawlable supply: recrawling pages nobody searches for is budget taken directly from the news, commerce and reference pages users actually judge the engine by.
+
+### Sources
+
+- [RFC 9309: Robots Exclusion Protocol](https://www.rfc-editor.org/info/rfc9309)
+- [Apache Lucene BM25Similarity](https://lucene.apache.org/core/9_9_2/core/org/apache/lucene/search/similarities/BM25Similarity.html)
+
 ## Rubric and closing
 
 Rubric: requirements/scale honesty (15), crawl/index/query capacity maths (25), crawler politeness/dedupe (15), index segments/compression/pruning (20), ranking/spam/freshness (20), serving failure economics (5).

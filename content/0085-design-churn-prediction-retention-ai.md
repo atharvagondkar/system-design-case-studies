@@ -98,6 +98,31 @@ AWS: SageMaker, AWS End User Messaging/SES engagement, Redshift features. GCP: A
 
 **How do you stop save-offer gaming?** Eligibility cooldowns, offer value tied to tenure/value, monitor repeat-threat patterns.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: budget and care capacity bind before compute
+
+Baseline: 4.8M subscribers churning at 2.1%/month is about 101k churners/month, against a \$1.2M/month retention budget and 25k proactive care contacts/month. With average save value \$310 of LTV margin and discount cost \$48, an intervention only pays when its incremental save probability $\tau(x)$ clears
+
+$$\tau(x) \times \$310 - \$48 > 0 \quad\Longleftrightarrow\quad \tau(x) > 15.5\%$$
+
+and hitting the $3\times$ ROI target means returning \$3.6M of incremental margin, roughly 11,600 incremental saves. Now scale the base. At $3\times$ (14.4M subscribers) monthly churners reach about 302k; at $10\times$ (48M) about 1.01M. Scoring cost is trivial at every scale — the \$31k/month platform extrapolates to \$93k and \$310k — but if budget and care capacity scale in proportion they must reach \$3.6M/month with 75k contacts, and \$12M/month with 250k contacts respectively. If they do not scale, coverage collapses: a fixed \$1.2M budget spread over a $10\times$ base funds one-tenth the treatment intensity per at-risk customer.
+
+The subtler break is diminishing uplift. The pool of genuinely saveable customers — high $\tau(x)$, not merely high churn propensity — does not grow in proportion to spend: the first dollars buy the most persuadable segment, and each expansion of eligibility reaches customers who would have stayed anyway or cannot be saved at any reasonable offer. So marginal ROI falls as budget grows, and a $10\times$ programme that naively multiplies the baseline playbook will report rising gross saves while incremental ROI quietly drops below 1. Experimentation, conversely, gets easier with scale: the 10% holdout powered to detect a 1.5-point save-rate lift becomes overpowered at $10\times$, allowing smaller holdouts or faster reads per intervention — provided contact-frequency caps and fairness slices are still enforced per segment rather than in aggregate, where harm to a small group can hide inside a healthy average.
+
+### Failure drill: the model learns to reward cancellation threats
+
+Scenario: after a price rise, the uplift model — retrained on data where save offers were disproportionately given to customers who visited the cancel page — starts concentrating discounts on repeat threateners; treated retention looks excellent, but the randomised holdout shows incremental saves near zero and full-price renewals among the untreated fall as word spreads. Detection: holdout-measured ROI per intervention drops below 1 for two consecutive monthly reads while propensity AUC stays healthy (the classic leakage signature); repeat-threat rate and discount share of renewals breach control limits; complaint and unsubscribe rates rise in treated cohorts. Response: freeze discount allocation from the suspect model version, revert to the previous allocation policy with eligibility cooldowns enforced, and shift spend toward non-price interventions (plan change, onboarding help) whose uplift is holdout-verified. Degradation keeps care contacts running on human judgement for the highest-value accounts. Pass criteria: the drill's injected leakage is caught by the holdout read rather than by finance at quarter-end, no customer receives a second save discount inside the cooldown window, and retraining data is rebuilt with cancel-page features timestamp-audited before the model returns to allocation duty.
+
+### Rollout and operating plan
+
+Phase 1 (leakage-audited features, propensity triage, randomised treatment collection): data-science owner accountable for point-in-time correctness, lifecycle-marketing owner for the intervention menu and contact caps. Gate: randomised data exists for every intervention before any uplift claim is made. Phase 2 (uplift allocation by expected incremental margin): retention GM owns budget allocation, finance owns holdout-measured ROI reporting monthly with marketing-spend rigour. Abort: ROI below 1 on holdout for two reads, or fairness slices showing systematically worse offer value for a protected-proxy group, pauses scaled spend. Phase 3 (scale winners, retire losers, about 5% exploration allocation): care-operations owner rations the 25k monthly contacts by expected margin; quarterly fairness review and gaming-pattern audit are standing items. Success is incremental retained revenue against randomised controls — a rising save rate among the treated, on its own, is treated as a warning sign, not a result.
+
+### Sources
+
+- [Microsoft Research, EconML (heterogeneous treatment-effect estimation)](https://github.com/py-why/EconML)
+- [Wager & Athey, Estimation and Inference of Heterogeneous Treatment Effects using Random Forests](https://arxiv.org/abs/1510.04342)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

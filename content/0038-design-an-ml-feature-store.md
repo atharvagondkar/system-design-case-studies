@@ -112,6 +112,31 @@ Keep definitions in git, not in a vendor UI; the registry is code-reviewed.
 
 **Personal data deletion request arrives.** Retention/DSR job deletes history rows and online vector fields for the entity, with audit log; feature definitions carry PII class so scope is known in advance.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: vectors, joins and write amplification
+
+Scale reads, entities and events by $3\times$: online traffic becomes $60{,}000$ vectors/s, $300$M users at $5$ KB each need $1.5$ TB before replication and $3$ TB with two copies, streaming peaks near $15{,}000$ events/s, and a $100$M-row training extract grows from roughly $120$ GB to $360$ GB if rows triple with the population. That is uncomfortable but purchasable. The sharper edge is feature count: at $900$ features the vector is about $15$ KB, so the same $100$M users occupy $1.5$ TB per copy and every materialisation merge rewrites a larger blob, turning small streaming updates into write amplification. At $10\times$ — $200{,}000$ reads/s, $1$B entities, $5$ TB per copy, $500$M events/day and a $90$B-event, $180$-day backfill — the online store is no longer the first failure. Point-in-time joins shuffle tens of billions of values, backfills contend with daily materialisation for the same lakehouse compute, and hot merchants concentrate reads and updates on a few shards. Per-feature storage with vector assembly at read time, or splitting vectors by freshness class so a one-minute velocity feature does not rewrite static attributes, becomes necessary despite the original one-blob elegance.
+
+$$Storage_{online} \approx E \times F \times 16\ \mathrm{bytes} \times R$$
+
+With entities $E$, features $F$ and replicas $R$, the formula shows why adding features is a serving-cost decision, not merely a modelling one.
+
+### Failure drill: streaming aggregates silently double-count
+
+Run a game day in which a replayed event partition makes velocity features count each transaction twice for thirty minutes. Detection thresholds: online-versus-offline sampled diff for the affected features exceeds $0.5\%$ of entities, PSI drift crosses $0.2$ within an hour, or freshness looks healthy while value distribution shifts — the dangerous combination. The feature owner and serving on-call first pin models to the previous feature version through the version pointer, then mark the bad window in history so training-set generation excludes or corrects it rather than learning from poisoned labels. Serving degrades to last-known-good values with stale flags; models trained with missing-value augmentation absorb this, and any model that cannot is rolled back to its prior feature list. Replay is idempotent by event id before aggregates resume, and the drill passes only if the diff detector fires before a downstream model's score distribution moves more than $1\%$. If detection relies on a human noticing, the fix is automated skew comparison at inference logging, sampled continuously, not a bigger dashboard.
+
+### Rollout and ownership
+
+Migrate feature by feature, not platform-wide: register the definition, backfill $180$ days, shadow-materialise online values without serving them, compare against the legacy pipeline for seven days, then flip one model, then its siblings. Data platform owns registry, materialisation and online store; feature-owning teams own definitions, freshness SLOs and drift response; model owners own stale-value tolerance. Success gates are p99 vector read under $10$ ms, point-in-time dataset build inside the agreed hours, null-rate and PSI inside feature-specific bands, and online-offline diff below $0.1\%$ on sampled entities. Abort a feature migration if backfill misses its window twice, freshness breaches its class SLO for three consecutive hours, or PII retention deletion cannot be demonstrated in both history and online vectors. Deprecated features stay readable until every consuming model version is retired, because deleting a definition that a rollback model needs converts a routine revert into an outage.
+
+Feature freshness classes need separate sensitivity treatment too. Moving a feature from hourly to one-minute streaming multiplies its materialisation writes by about sixty while barely changing read cost, and stateful aggregates retain window state per entity whether or not models use it. Registry reviews should therefore price freshness explicitly, showing owners the write and state cost of each class before approval, and revisit features whose models show no measurable gain from fresher values.
+
+### Sources
+
+- [Feast feature store documentation](https://docs.feast.dev/)
+- [Apache Flink project and streaming documentation](https://flink.apache.org/)
+
 ## Rubric
 
 Skew elimination via single definition 25; point-in-time correctness 25; online serving maths 20; freshness/quality governance 15; failure and staleness handling 15.

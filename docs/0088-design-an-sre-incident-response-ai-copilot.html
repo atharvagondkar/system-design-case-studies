@@ -4,6 +4,9 @@
 <title>Design an SRE / Incident-Response AI Copilot · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-sre-incident-response-ai-copilot">Design an SRE / Incident-Response AI Copilot</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design an SRE / Incident-Response AI Copilot</span></nav><div class='page-meta'>AI System Design · 1,800 words · ~9 min read</div><article><h1 id="design-an-sre-incident-response-ai-copilot">Design an SRE / Incident-Response AI Copilot</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An SRE incident-response copilot correlates alerts, retrieves runbooks and past incidents, proposes diagnostic steps and draft communications, and executes only approved low-risk actions — during real outages, under time pressure.</p>
@@ -135,12 +138,42 @@
 <tr><td>Action allowlist</td><td>14 reversible actions (rollback, scale, flag off)</td><td>Each with blast-radius limits</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Alerts -&gt; correlation (topology + deploy timeline) -&gt; one incident
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Alerts</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">correlation (topology + deploy</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">timeline)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">one incident</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">Context builder: deploys, flags, saturation, similar past incidents</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">diagnostic planner: read-only checks executed, hypotheses scored</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Runbook retrieval (freshness/owner; stale flagged unverified)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Actions: allowlisted + reversible only, blast-radius limits, approval</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="468" text-anchor="middle">Comms drafter</text>
+<line class="dg-arrow" x1="406" y1="464" x2="454" y2="464" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="444" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="468" text-anchor="middle">status updates (human-approved); postmortem draft</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Alerts -&gt; correlation (topology + deploy timeline) -&gt; one incident
 Context builder: deploys, flags, saturation, similar past incidents
   -&gt; diagnostic planner: read-only checks executed, hypotheses scored
 Runbook retrieval (freshness/owner; stale flagged unverified)
 Actions: allowlisted + reversible only, blast-radius limits, approval
-Comms drafter -&gt; status updates (human-approved); postmortem draft</code></pre>
+Comms drafter -&gt; status updates (human-approved); postmortem draft</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design an SRE / Incident-Response AI Copilot” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -179,6 +212,20 @@ Comms drafter -&gt; status updates (human-approved); postmortem draft</code></pr
 <p><strong>Runbook step is outdated mid-incident?</strong> Freshness flags, owner paging option, deviation logged to runbook queue with incident link.</p>
 <p><strong>Approval fatigue for low-risk actions?</strong> Expand allowlist only with incident evidence and service-owner sign-off; audit every execution.</p>
 <p><strong>How do you prove MTTR impact?</strong> Matched incident-class comparison and replay suite, not raw MTTR trend confounded by incident mix.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-incident-storms-not-average-months-size-this-system">Sensitivity: incident storms, not average months, size this system</h3>
+<p>Baseline demand is 1,450 incidents/month (87 Sev1/2 at 6%), 92k alerts/month before correlation, 38 TB of logs/day, 2.1M metric series, and about $19k/month of inference and telemetry-query cost. The value side was 87 Sev1/2 incidents times a 25% cut on a 74-minute median, about 27 incident-hours/month avoided. Scaling incident volume by $k$ while keeping the Sev mix and MTTR effect fixed:</p>
+<div class="math-display">\[I(k)=1{,}450k,\qquad A(k)=92{,}000k\ \mathrm{alerts/month},\qquad V(k)\approx 27k\ \mathrm{incident\!-\!hours/month\ avoided}\]</div>
+<p>At \(3\times\): 4,350 incidents/month (261 Sev1/2), 276k alerts, 114 TB logs/day, 6.3M series, roughly $57k/month inference if query patterns per incident are unchanged, and about 81 incident-hours/month avoided. At $10\times$: 14,500 incidents/month (870 Sev1/2, about 29 per day), 920k alerts, 380 TB/day, 21M series, roughly $190k/month, and about 270 incident-hours/month avoided. The averages mislead in two places. First, telemetry cost is driven by cardinality and query concurrency during a storm, not by monthly log volume: \(10\times\) series count makes context-builder queries compete with the very dashboards responders are watching, so summarised views and query budgets per incident become mandatory rather than polite. Second, correlation quality degrades non-linearly: with 920k alerts/month, topology-based grouping increasingly merges two genuinely distinct failures that share a dependency, producing one confident but wrong incident. What breaks first at \(3\times\) is human approval throughput for the 14 allowlisted actions — responders either rubber-stamp or queue — followed by runbook freshness, because more services onboarded means more stale runbooks cited. At \(10\times\) the first hard break is on-call attention itself: 29 Sev1/2 per day means the copilot is effectively always in a major incident, game-day and postmortem-review capacity must scale with it, and the 99.9% copilot availability target needs per-region deployment so one region's outage cannot kill its own helper.</p>
+<h3 id="failure-drill-copilot-confidently-merges-two-outages-into-one">Failure drill: copilot confidently merges two outages into one</h3>
+<p>Scenario: a deploy regression in checkout and an unrelated saturation failure in a shared database land within four minutes; correlation folds both into a single incident, the planner ranks rollback as the leading hypothesis with high stated confidence, and the team spends 20 minutes rolling back while the database continues to saturate. Detection metrics: hypothesis falsification checks must run before any mutation approval — if the rollback's predicted symptom (error rate on the new version) does not improve within a pre-declared 5-minute window, the incident automatically re-splits and the second hypothesis is promoted; alert-cluster purity is sampled in postmortems with a target that fewer than 2% of Sev1/2 incidents contain two independent root causes. Degradation path: the incident commander can force a split with one action, the copilot drops to read-only evidence mode for that incident, and comms drafts are frozen until a human re-approves the corrected timeline. Rollback of the copilot change itself means disabling the correlation rule that merged across the database boundary, behind a feature flag, without losing alert ingestion. Pass criteria in game day: re-split occurs within 5 minutes of the failed falsification check, no second unapproved mutation is proposed, the status page never states the wrong single cause as fact, and the postmortem draft records the copilot's misleading hypothesis explicitly rather than quietly rewriting history.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (SRE platform lead owns; service owners for the top 10 services co-sign): correlation, evidence packs and freshness-flagged runbook retrieval in read-only mode; gate is replay performance on the 300 historical incidents — time-to-correct-hypothesis under 5 minutes median for known classes and false-lead rate reported, not hidden. Phase 2 (incident-response lead owns): diagnostic planner executing read-only checks and comms drafting, exercised in monthly game days; success metrics are suggestion acceptance rate, comms edit distance, and zero status drafts sent without human approval. Phase 3 (each service owner owns their allowlist entries): reversible actions with blast-radius limits, expanded one action at a time only with incident evidence; abort trigger for any action is a single execution outside its blast radius or approval recorded after execution. Standing operations: publish copilot performance after every Sev1 (hypotheses offered, which proved correct), review runbook staleness weekly with owners, and re-run the replay suite on every model or prompt change. If MTTR by incident class does not improve on matched comparisons after two quarters, autonomy expansion stops and investment shifts back to runbook quality, which the data usually indicts first.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/table-of-contents/">Google SRE Book (incident management, postmortems, SLO practice)</a></li>
+<li><a href="https://opentelemetry.io/docs/">OpenTelemetry documentation (vendor-neutral traces, metrics and logs)</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +238,7 @@ Comms drafter -&gt; status updates (human-approved); postmortem draft</code></pr
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>The copilot compresses diagnosis: correlated alerts, evidence packs, tested hypotheses, cited runbooks, human-approved actions. MTTR by incident class and suggestion quality — with autonomy earned per action — define success.</p></article><nav class='pager'><a href='0087-design-sovereign-regulated-ai-deployment-government-defence-adjacent.html'>&larr; Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</a><a class='next' href='0089-design-a-retail-store-associate-copilot-edge-cloud.html'>Design a Retail Store Associate Copilot (Edge + Cloud) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-incident-storms-not-average-months-size-this-system'>Sensitivity: incident storms, not average months, size this system</a><a class='toc-3' href='#failure-drill-copilot-confidently-merges-two-outages-into-one'>Failure drill: copilot confidently merges two outages into one</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

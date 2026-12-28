@@ -119,6 +119,31 @@ Kafka partitioned by campaign_id for aggregation locality; hot campaign (Super B
 
 **Make-goods for under-delivery?** Ledger credit entries linked to campaign; serving priority boost until delivered.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: impressions dominate, pairs explode
+
+Start from $100$B impressions and $2$B clicks daily: $20\,\mathrm{TB}$ plus $0.6\,\mathrm{TB}$ raw, peaking near $3$M impressions/s and $70$k clicks/s. At $3\times$ that is $300$B impressions, $6$B clicks, $61.8\,\mathrm{TB/day}$ and peaks of $9$M/s and $210$k/s. At $10\times$ it is one trillion impressions, $20$B clicks, $206\,\mathrm{TB/day}$, $30$M impressions/s and $700$k clicks/s at peak. Local combining keeps stream CPU roughly linear, so the fragile term is cardinality. The (ad, hour) state grows from about $4\,\mathrm{GB}$ to $12\,\mathrm{GB}$ and $40\,\mathrm{GB}$ if ad count scales with traffic, which is manageable; observed (campaign, publisher, day) pairs, already near $500$M, would reach $1.5$B and then $5$B, and that sparse join state — not raw ingest — breaks first. Budget risk scales in money rather than percentage:
+
+$$\text{overspend}\approx \dot{S}\,\Delta t,\qquad \$10\mathrm{k/h}\times 60\,\mathrm{s}\approx \$167\ \text{at baseline}$$
+
+If a campaign's spend rate triples, the same sixty-second propagation delay leaks about $\$500$; at ten times the rate, about $\$1{,}667$, still near $1.7\%$ but now large enough to trigger contractual disputes. A single hot campaign also concentrates Kafka partitions, so salting with a second-stage combine must be ready before a major sporting event, not improvised during it. Reporting storage and batch recomputation grow linearly and can be bought; exact pair-level billing state and overspend dollars cannot.
+
+### Drill: invalid-traffic model turns hostile
+
+Simulate a new IVT model that suddenly invalidates $18\%$ of clicks for a large publisher whose historical rate is $3\%$, while conversion volume stays normal. Detection thresholds: publisher IVT rate moving more than five percentage points in fifteen minutes, advertiser-level valid-click drop above $10\%$ hour-on-hour, sampled human-review false-positive estimate above $2\%$, and stream-versus-batch count divergence above $0.25\%$. Trust-and-safety on-call freezes the model version, reverts scoring to the previous release, and marks affected windows preliminary rather than billable. Clicks keep redirecting — the redirector never fails closed — and raw signed events remain immutable for recomputation. Degradation is deliberately asymmetric: pacing may use conservative spend estimates, but invoicing waits for batch finalisation and adjustment entries. Rollback completes only after replaying the affected hours and issuing ledger credits where advertisers were charged; abort the model permanently if false positives stay above $2\%$ on the labelled sample.
+
+### Rollout and ownership
+
+Ship counting changes in shadow first: stream aggregates run beside production for one full billing cycle while finance reconciles them against batch recomputation from raw logs. Ads infrastructure owns aggregation and budget broadcast, trust and safety owns IVT thresholds, finance owns invoice finalisation and adjustment policy, and publisher operations owns appeals evidence. Promote from $1\%$ of campaigns to all campaigns only if reporting lag stays under five minutes, budget overspend remains below the $5\%$ bound, and stream-batch divergence is under $0.1\%$ at day close. Abort if spend-delta age exceeds $30$ seconds for sustained periods, if any campaign overspends beyond its contractual cap, or if dispute reconstruction cannot reproduce an invoice from raw events.
+
+CTR is another lever worth stressing independently of traffic. If click-through rises from $2\%$ to $4\%$ on the same $100$B impressions — a format change, say, or a shift to search-like placements — clicks double to $4$B/day and peak click ingest to roughly $140$k/s while impression cost is unchanged; IVT scoring, attribution joins and CPC budget burn all double, and campaigns exhaust budgets by midday unless pacing curves are re-estimated. Time-zone boundaries create a daily thundering herd of their own: advertiser-local midnight resets budgets and reporting windows for many campaigns at once, so spend-delta broadcasts and day-close batch jobs should be staggered by timezone rather than fired on UTC midnight. Frequency capping shares the counter infrastructure but has opposite freshness needs — a stale cap shows an ad once too often, a stale budget spends real money — so under load, shed frequency-cap precision first and protect spend accuracy. Attribution windows add storage rather than throughput pressure: thirty days of click identifiers for conversion joins is $60$B records at baseline click volume, which argues for aggregated, thresholded conversion reporting instead of indefinite user-level retention.
+
+### Sources
+
+- [Google Ads: About invalid traffic](https://support.google.com/google-ads/answer/11182074?hl=en)
+- [Amazon S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html)
+
 ## Rubric and closing
 
 Rubric: requirements/billing exactness (20), volume/cardinality maths (20), stream+batch counting design (25), IVT and pacing (20), audit/privacy (10), failure behaviour (5).

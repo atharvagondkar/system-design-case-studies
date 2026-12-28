@@ -4,6 +4,9 @@
 <title>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-regulated-healthcare-ai-clinical-documentation-triage-support">Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</span></nav><div class='page-meta'>AI System Design · 1,939 words · ~10 min read</div><article><h1 id="design-regulated-healthcare-ai-clinical-documentation-triage-support">Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A hospital group wants ambient clinical documentation (visit audio to structured note) plus triage support that flags red-flag symptoms for nurses. Clinicians keep final authority; the system must fit EHR workflow, PHI rules and medico-legal audit.</p>
@@ -135,11 +138,44 @@
 <tr><td>Triage messages</td><td>9,000/day, 6% red-flag rate</td><td>540 urgent flags/day to nurse queue</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Clinic capture -&gt; encrypted audio -&gt; diarisation + medical ASR
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Clinic capture</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">encrypted audio</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">diarisation + medical ASR</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">note generator (SOAP templates, grounded to transcript spans)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="203" text-anchor="middle">clinician review (low-confidence</text>
+<text class="dg-text" x="134" y="220" text-anchor="middle">highlighted)</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="212" text-anchor="middle">sign</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="212" text-anchor="middle">EHR</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">Triage: red-flag rules || ML risk score</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">nurse queue (escalate-only)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clinic capture -&gt; encrypted audio -&gt; diarisation + medical ASR
   -&gt; note generator (SOAP templates, grounded to transcript spans)
   -&gt; clinician review (low-confidence highlighted) -&gt; sign -&gt; EHR
 Triage: red-flag rules || ML risk score -&gt; nurse queue (escalate-only)
-Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre>
+Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design Regulated Healthcare AI (Clinical Documentation &amp; Triage Support)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -154,7 +190,7 @@ Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Offline gates: ASR WER &lt;6% overall and &lt;9% worst slice; note quality scored by clinicians on 500-note samples (completeness, correctness, hallucination count) with hallucinated-medication rate required at zero in sample. Triage: sensitivity &gt;=0.98 at specificity &gt;=0.80 on retrospective labelled intakes. Online: edit-distance between draft and signed note as a quality proxy, plus monthly blinded chart audit; any serious safety event triggers model freeze and review.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>ASR+LLM inference ~$0.42/visit x 22k = $9.2k/day; platform, storage and integration amortised $3.1k/day; clinician review time is the real cost but it replaces typing: net saving at 4.5 min/visit x $1.90/min loaded clinician cost = $188k/day gross. Even at half the time saving, payback is under one quarter; the binding constraint is trust, not unit cost.</p>
+<p>ASR+LLM inference ~\(0.42/visit x 22k =\)9.2k/day; platform, storage and integration amortised $3.1k/day; clinician review time is the real cost but it replaces typing: net saving at 4.5 min/visit x $1.90/min loaded clinician cost = $188k/day gross. Even at half the time saving, payback is under one quarter; the binding constraint is trust, not unit cost.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Launch ambient documentation plus one-way triage escalation in primary/urgent care first. Phase 1: two pilot clinics, shadow notes compared against clinician-written notes, WER and hallucination audits by accent/age slice. Phase 2: 30 clinics with draft-in-EHR workflow; gate on documentation minutes saved in EHR audit logs and zero ungrounded-medication incidents. Phase 3: remaining clinics and Spanish-language visits once slice thresholds pass. Triage rules layer goes live before the ML score, and the score only ever adds escalations. Expansion to new specialties requires its own note-quality audit, not extrapolation from primary care results.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -178,6 +214,21 @@ Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre>
 <p><strong>How do you handle patient consent and recording refusal?</strong> Consent captured at check-in, visible recording indicator, one-tap pause; refusal falls back to dictation with no care penalty.</p>
 <p><strong>What about languages beyond English/Spanish?</strong> Gate launch per language on WER and note-audit thresholds; interpreter-mediated visits get a distinct workflow, not a silent degradation.</p>
 <p><strong>How do you prove time saved?</strong> EHR audit logs measure note-open to sign time, compared in a stepped-wedge rollout across clinics, not self-reported surveys.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-nurse-queues-saturate-before-gpus-do">Sensitivity: nurse queues saturate before GPUs do</h3>
+<p>Hold visit length, the \(0.42\) inference unit cost and the 6% red-flag prevalence fixed, and scale only volume. At \(3\times\) the service handles 66,000 visits/day with a 10,200 visits/hour mid-morning peak, \(462\) GB/day of compressed audio, about 15,400 audio-hours/day and roughly \(192\) peak transcription GPUs, against 64 today. Inference rises to about $27.7k/day. At \(10\times\) those figures become 220,000 visits/day, 34,000 visits/hour at peak, \(1.54\) TB/day of audio (\(46\) TB for the 30-day hot window), 51,330 audio-hours/day, roughly 640 peak GPUs and $92.4k/day of inference. None of that is architecturally frightening: ASR streams shard by clinic, audio is append-only, and the gross documentation saving also scales, from $188k/day toward $1.88M/day if the 4.5 minutes saved per visit survives.</p>
+<p>Triage is the non-linear part, because prevalence is not the flagged volume. With sensitivity \(0.98\) and specificity \(0.80\) on 9,000 intakes/day:</p>
+<div class="math-display">\[\text{flagged}=9000\,[0.06\times0.98+0.94\times0.20]\approx2{,}221\text{ flags/day}\]</div>
+<p>Only about 529 are true red flags; roughly 1,692 are false alarms a nurse must still clear within the 5-second flagging promise's downstream queue. At \(3\times\) that is about 6,663 flags/day and at \(10\times\) about 22,210/day, of which some 16,920 are false. GPU capacity can be bought in a quarter; experienced triage nurses cannot, and alarm fatigue quietly lowers effective recall below the model's measured \(0.98\) long before the fleet saturates. The second break is audit capacity: a fixed 500-note clinician sample that can bound a 1% statement-error rate at 22,000 visits/day becomes a far thinner slice at 220,000, and slice-level WER checks by accent, age and specialty need samples per slice, not one global sample. So the scaling order is: raise specificity or tier flags by rules-versus-score agreement before adding clinics, stratify audit sampling with visit volume, and only then treat GPUs as the constraint. Cost per visit stays near $0.42 plus amortised platform; cost per <em>safely cleared flag</em> is what explodes.</p>
+<h3 id="failure-drill-a-drug-name-asr-regression-reaches-signed-notes">Failure drill: a drug-name ASR regression reaches signed notes</h3>
+<p>Scenario: a vocabulary update improves overall WER but starts transcribing one anticoagulant as a similarly named drug in noisy urgent-care rooms, and the note generator faithfully grounds the wrong name to the wrong transcript span. Detection cannot rely on aggregate WER. The drill injects this regression into staging, then watches three production signals in the live exercise: ungrounded-or-mismatched medication blocks at signing, clinician edit-distance concentrated in the medication section rather than the whole note, and per-drug mention rates shifting more than 3 standard deviations from the trailing 28-day baseline for the same specialty. Any confirmed wrong-drug statement in a signed note, or a medication-section edit rate doubling for two consecutive hours, freezes the model version automatically. Rollback pins ASR and note generation to the previous signed bundle, switches affected clinics to dictation-plus-template, and queues every note drafted since deployment for clinician re-review, prioritised by whether it mentions the implicated drug class. Triage stays up in rules-only mode so the safety path is not collateral damage. The drill passes only if detection fires within 30 minutes of injection, rollback completes without losing queued audio, the re-review list is provably complete against encounter IDs, and no drill note can be signed while the freeze banner is active.</p>
+<h3 id="operating-plan-expand-by-slice-not-by-clinic-count">Operating plan: expand by slice, not by clinic count</h3>
+<p>The clinical safety officer owns go/no-go per specialty and language; the EHR integration lead owns FHIR write-back and downtime sync; the ML platform lead owns ASR/note versions and freeze mechanics; clinic operations owns consent, pause-button training and nurse-queue staffing ratios. Roll out in waves of clinics only where the incoming wave's accent, age and noise mix has passed WER and note-audit gates in shadow mode for at least two full clinic weeks. Success gates per wave: documentation minutes down at least 25% in EHR audit logs (not surveys), factual-error rate under 1% of audited statements, zero ungrounded medications in audit, red-flag recall at least \(0.98\) on adjudicated intakes, and median nurse flag-clearance time inside the staffing model. Abort or pause expansion if any wave breaches the medication or recall gate, if flag volume per nurse-hour exceeds the rostered ceiling for three consecutive days, or if draft-ready p95 exceeds 60 seconds at peak. Weekly operations review slices every metric by specialty, language, accent proxy and clinic; a green global average with a red slice counts as red.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://hl7.org/fhir/R4/">HL7 FHIR Release 4 specification</a></li>
+<li><a href="https://www.hhs.gov/hipaa/index.html">U.S. Department of Health and Human Services, HIPAA guidance</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -190,7 +241,7 @@ Integration: HL7 FHIR R4 (Patient/Encounter/DocumentReference)</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>This is a drafting and flagging system with clinicians as the accountable layer. Grounding, slice-level evals and one-way triage escalation buy safety; the economics are overwhelmingly favourable once documentation minutes actually fall, which the stepped-wedge rollout must prove.</p></article><nav class='pager'><a href='0063-design-ai-content-moderation-at-platform-scale.html'>&larr; Design AI Content Moderation at Platform Scale</a><a class='next' href='0065-design-legal-contract-ai-review-redlines-clause-library.html'>Design Legal Contract AI (Review, Redlines, Clause Library) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-nurse-queues-saturate-before-gpus-do'>Sensitivity: nurse queues saturate before GPUs do</a><a class='toc-3' href='#failure-drill-a-drug-name-asr-regression-reaches-signed-notes'>Failure drill: a drug-name ASR regression reaches signed notes</a><a class='toc-3' href='#operating-plan-expand-by-slice-not-by-clinic-count'>Operating plan: expand by slice, not by clinic count</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

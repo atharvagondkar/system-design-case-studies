@@ -98,6 +98,29 @@ AWS: custom review queues (SageMaker Ground Truth/A2I closed to new customers 20
 
 **Prove labels improve the model?** Training ablations with/without new label batches on frozen evals; report lift per dollar by project.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: adjudicators and gold items are the real factory floor
+
+Baseline throughput is 2.4M labels/month across 11 projects (160k/day at launch peak), 1,850 active annotators in 23 languages, 6% blind gold injection, and $0.85 per usable label blended ($2.40 for preference pairs), i.e. $2.04M/month of label spend plus 22% for QA/adjudication and platform, about $2.49M/month all-in. Scaling volume by $k$ at constant quality targets (gold accuracy at least 92%, kappa at least 0.7):
+
+$$L(k)=2.4k\ \mathrm{M\ labels/month},\qquad G(k)=0.06L(k),\qquad C(k)\approx \$2.49\mathrm{M}\times k\ \mathrm{/month}$$
+
+At $3\times$: 7.2M labels/month, 480k/day peak, about 5,550 annotators at constant productivity, 432k gold items/month and roughly $7.47M/month. At $10\times$: 24M labels/month, 1.6M/day peak, about 18,500 annotators, 1.44M gold items/month and roughly $24.9M/month. Recruitment arithmetic bites immediately: at a 34% qualification pass rate, adding the roughly 3,700 annotators needed for $3\times$ means processing about 10,900 applicants before attrition; the roughly 16,650 additional annotators for $10\times$ means about 49,000 applicants, screened per language and domain. Gold items are worse: they must be created or adjudicated by seniors, so 1.44M gold items/month implies a senior pipeline that cannot be hired in a launch quarter. What breaks first at $3\times$ is adjudication capacity for the 2–3-rater consequential work — disagreement queues age, and pressure mounts to accept majority vote without senior review, which silently converts kappa into a vanity metric. At $10\times$ the break is workforce sustainability: scarce-language and expert pools exhaust, harmful-content exposure limits cap hours per annotator regardless of demand, and paying above market stops working when the market itself is the constraint. Synthetic pre-labelling at $0.03 each changes the blend, but only where lift experiments prove verifier bias is not being baked in.
+
+### Failure drill: guideline update collapses agreement mid-launch
+
+Scenario: a safety-policy guideline revision ships during a model-launch peak; within 48 hours inter-rater kappa on the affected project falls from 0.74 to 0.52, gold accuracy drops under 88%, and adjudication overturns spike, while label throughput — the number the launch plan watches — still looks healthy. Detection: kappa and gold accuracy are computed per project, per language and per guideline version on rolling windows, with automatic alerts when kappa falls more than 0.08 from the pilot baseline or gold accuracy breaches 90% on a day's volume; labels carry guideline version, so the transition batch is enumerable exactly. Response: pause scale-up on the affected project (other projects continue), run a calibration round with worked edge-case examples, and decide explicitly whether the drop is guideline ambiguity, a genuine policy change annotators are applying unevenly by region, or training failure — each has a different fix and averaging them away is prohibited. Labels from the transition window are versioned and excluded or down-weighted in training until re-adjudicated; the model team is told the launch dataset will be smaller and clean rather than larger and poisoned. Rollback is to the previous guideline version only if policy owners confirm the revision itself was erroneous; otherwise the fix is clarification plus recertification. Pass criteria: detection within one day of the drop, pause decision within four working hours of confirmed breach, kappa back above 0.7 on a fresh pilot batch before scale resumes, and no transition-batch labels reaching training without a version flag.
+
+### Rollout and operating plan
+
+Phase 1 (data-operations lead owns; policy owners own guideline content): task design, qualification tests and pilot batches per project/language, with scale-up blocked below kappa 0.6 and guidelines redesigned instead of annotators blamed. Gate metrics: pilot kappa, gold accuracy, qualification pass rate by language, and cost per usable label forecast. Phase 2 (quality lead owns; workforce-operations lead owns pay, scheduling and exposure limits): gold injection, redundancy, adjudication, drift monitoring and active-learning sampling balanced with random audit slices; success metrics are gold accuracy at or above 92%, kappa at or above 0.7, adjudication queue age, annotator attrition and support utilisation. Phase 3 (programme lead owns surge decisions with model-team counterparts): vendor surge pools pre-qualified per language and synthetic pre-labelling with human verification, expanded only where downstream lift per 100k labels justifies the blend ratio. Abort triggers: kappa or gold-accuracy breach sustained after calibration, exposure-limit violations, or cost per usable label rising while downstream lift per dollar falls. Standing operations report quality, wellbeing and cost together per project — a month that hits volume by burning out scarce-language annotators is recorded as a failure, because next month's capacity was spent to buy it.
+
+### Sources
+
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+- [Cohen (1960), a coefficient of agreement for nominal scales (kappa)](https://doi.org/10.1177/001316446002000104)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

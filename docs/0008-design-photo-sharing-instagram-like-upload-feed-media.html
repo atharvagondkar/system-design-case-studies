@@ -4,6 +4,9 @@
 <title>Design Photo Sharing (Instagram-like Upload &amp; Feed Media) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-photo-sharing-instagram-like-upload-feed-media">Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</span></nav><div class='page-meta'>Core System Design · 1,660 words · ~8 min read</div><article><h1 id="design-photo-sharing-instagram-like-upload-feed-media">Design Photo Sharing (Instagram-like Upload &amp; Feed Media)</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Users upload photos (and short videos), follow accounts, and scroll a home feed of followed accounts' posts plus recommended content. Core flows: upload with filters/caption, feed read, profile grid, like/comment, follow/unfollow. This case focuses on media upload/storage/delivery and feed assembly; ranking quality is covered by the recommendation case.</p>
@@ -137,11 +140,55 @@ likes(post_id, user_id)  -- sharded by post_id; counts via sharded counters + ca
 feed_inbox(user_id, post_id, author_id, ts)  -- materialised for most users</code></pre>
 <p>IDs are time-ordered (Snowflake-style) so feed ordering and cursor pagination fall out of the id.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --presigned PUT--&gt; object storage (originals)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client --presigned PUT</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">object storage (originals)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="122" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="184" y1="118" x2="232" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="122" text-anchor="middle">API</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="122" text-anchor="middle">posts DB</text>
+<line class="dg-arrow" x1="628" y1="118" x2="676" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="122" text-anchor="middle">Kafka post_created</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">media workers (derivatives, moderation)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">CDN</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">fan-out workers</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">followers' feed_inbox (skip celebrities)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="374" text-anchor="middle">Feed read</text>
+<line class="dg-arrow" x1="184" y1="370" x2="232" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="374" text-anchor="middle">inbox + celebrity pull</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="374" text-anchor="middle">hydrate</text>
+<line class="dg-arrow" x1="628" y1="370" x2="676" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="374" text-anchor="middle">ranked merge</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --presigned PUT--&gt; object storage (originals)
 Client -&gt; API -&gt; posts DB -&gt; Kafka post_created
   -&gt; media workers (derivatives, moderation) -&gt; CDN
   -&gt; fan-out workers -&gt; followers' feed_inbox (skip celebrities)
-Feed read -&gt; inbox + celebrity pull -&gt; hydrate -&gt; ranked merge</code></pre>
+Feed read -&gt; inbox + celebrity pull -&gt; hydrate -&gt; ranked merge</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Client --presigned PUT--&gt; object storage (originals)
 Client --create post--&gt; API --&gt; posts DB --&gt; Kafka "post_created"
@@ -188,11 +235,27 @@ Likes/comments --&gt; sharded stores + counter aggregation --&gt; cache</code></
 <p><strong>Explore/recommendations feed?</strong> Candidate generation from embeddings/interest graph, separate from following feed; cold-start via popular-by-region. Ranking case covers depth.</p>
 <p><strong>How do you handle a post reported for abuse?</strong> Report → priority moderation queue → takedown sets status, purges CDN, removes from inboxes lazily (filtered at hydration by status check in cache).</p>
 <p><strong>Data residency for media?</strong> Pin originals/derivatives to region buckets by user home region; CDN still global for public content, signed URLs region-checked for private.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-bytes-punish-storage-feeds-punish-metadata">Sensitivity: bytes punish storage, feeds punish metadata</h3>
+<p>At \(100\) million uploads/day and \(3\) MB per original, ingest is \(300\) TB/day. Derivatives add about \(1.5\) MB per photo, so logical growth is \(450\) TB/day and raw capacity growth is roughly \(630\) TB/day after the stated \(1.4\times\) overhead. Triple uploads and ingest reaches \(900\) TB/day, with about \(1.35\) PB/day logical growth and \(1.89\) PB/day raw. Tenfold uploads mean \(1\) billion photos/day, \(3\) PB/day of originals alone, \(4.5\) PB/day logical growth, and about \(6.3\) PB/day raw. Retention and deletion policy therefore become financial architecture: keeping every derivative forever is a choice with a visible daily price, while regenerating rarely viewed sizes from originals trades compute for storage.</p>
+<p>Feed reads scale on a separate axis. Today's \(400{,}000\) reads/s peak becomes \(1.2\) million/s at \(3\times\) and \(4\) million/s at \(10\times\) if daily actives and sessions grow proportionally. Metadata egress at \(20\) KB per page rises from about \(8\) GB/s to \(24\) GB/s and \(80\) GB/s. Image egress is larger still: \(12.5\) PB/day, averaging roughly \(1.2\) Tbps, becomes about \(37.5\) PB/day at \(3\times\) and \(125\) PB/day at \(10\times\), or approximately</p>
+<div class="math-display">\[1.2\ \text{Tbps} \times 10 = 12\ \text{Tbps average image egress}\]</div>
+<p>before peak factors. Likes at \(5\) billion/day average about \(58{,}000\)/s, rising to \(174{,}000\)/s and \(580{,}000\)/s. What breaks first depends on which driver grows: upload growth saturates derivative workers and moderation queues; viewing growth saturates feed hydration and CDN egress; a celebrity-heavy graph breaks fan-out writes. Pre-signed uploads keep app servers out of the byte path, but they do not make downstream processing free.</p>
+<h3 id="drill-a-stadium-moment-floods-uploads-and-one-celebrity-post">Drill: a stadium moment floods uploads and one celebrity post</h3>
+<p>Simulate a match-winning goal: uploads triple for twenty minutes, one account with \(50\) million followers posts, and derivative workers fall behind. Detection uses derivative-ready p95 above \(60\) seconds, moderation queue age above five minutes, fan-out inbox writes per post spiking, feed p95 above \(300\) ms, and CDN cache-hit ratio falling as new media URLs proliferate. The media lead prioritises a small feed-sized derivative and blurhash over full-resolution variants, so posts become viewable before every size exists. The feed lead lowers the celebrity pull threshold temporarily, preventing a \(50\)-million-row inbox write, and serves the author's recent posts from replicated cache. Ranking falls back to chronological candidates if scoring latency threatens the feed budget. Like counters aggregate less frequently and display rounded counts, shedding precision before availability. Rollback restores thresholds gradually after queues drain, then backfills missing derivatives in popularity order. The drill fails if authors cannot see their own posts promptly, even if follower feeds remain fast.</p>
+<h3 id="rolling-out-avif-derivatives">Rolling out AVIF derivatives</h3>
+<p>The media PM owns quality and data-saving goals, the media infrastructure lead owns encoders, mobile leads own decoder compatibility, Trust and Safety owns moderation parity, and the SRE lead owns CDN behaviour. AVIF generation begins for \(1\%\) of new uploads, with JPEG and WebP still produced so rollback never leaves a post without an image. Clients receive AVIF only when capability reporting and OS version are known to decode it correctly. Promotion requires at least \(15\%\) byte savings at equivalent perceptual quality, decode-error rate below \(0.1\%\), derivative p95 no worse than the current pipeline, and no rise in reported blurry images. Abort stops advertising AVIF URLs and returns clients to WebP or JPEG while encoders are investigated; already generated AVIF files can remain unused. Storage savings are counted only after old derivatives are safely expired, not when the first AVIF file is written.</p>
+<p>The financial model should show storage growth, derivative compute, and CDN egress as separate curves, since each responds to a different product lever. Shorter derivative retention saves storage, better formats save egress, and upload limits save everything, but only the first two can be changed without directly restricting creators.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html">Amazon S3 presigned URLs</a></li>
+<li><a href="https://www.allthingsdistributed.com/2007/10/amazons_dynamo.html">Amazon Dynamo paper</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements and consistency stance (15), capacity maths — ingest, storage, egress (25), upload/media pipeline (20), hybrid fan-out (20), counters/privacy/moderation (10), failure handling (10).</p>
 <p>Closing: "Uploads go straight to object storage on pre-signed URLs — 300 TB a day never touches an app server — and an async pipeline makes derivatives, blurhashes and moderation decisions before distribution. Feeds are hybrid fan-out: push into inboxes for normal authors, pull-and-merge for celebrities, with time-ordered ids making pagination trivial. Media is immutable and CDN-served at device resolution in modern formats, private media is signed, and like counts are sharded and approximate.</p></article><nav class='pager'><a href='0007-design-a-cdn-content-delivery-network.html'>&larr; Design a CDN (Content Delivery Network)</a><a class='next' href='0009-design-chat-messaging-whatsapp-like.html'>Design Chat / Messaging (WhatsApp-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-bytes-punish-storage-feeds-punish-metadata'>Sensitivity: bytes punish storage, feeds punish metadata</a><a class='toc-3' href='#drill-a-stadium-moment-floods-uploads-and-one-celebrity-post'>Drill: a stadium moment floods uploads and one celebrity post</a><a class='toc-3' href='#rolling-out-avif-derivatives'>Rolling out AVIF derivatives</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

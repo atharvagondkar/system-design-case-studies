@@ -4,6 +4,9 @@
 <title>Design Customer-VPC / Private AI Deployment (Restricted Egress) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-customer-vpc-private-ai-deployment-restricted-egress">Design Customer-VPC / Private AI Deployment (Restricted Egress)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Customer-VPC / Private AI Deployment (Restricted Egress)</span></nav><div class='page-meta'>AI System Design · 1,966 words · ~10 min read</div><article><h1 id="design-customer-vpc-private-ai-deployment-restricted-egress">Design Customer-VPC / Private AI Deployment (Restricted Egress)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An enterprise customer will run AI inside its own VPC with restricted egress: no data leaves, models and updates arrive through controlled channels, and the vendor still needs health signals and upgradeability. This is the forward-deployed private deployment pattern.</p>
@@ -135,12 +138,41 @@
 <tr><td>Telemetry</td><td>Aggregated counters hourly, &lt;50 KB/day</td><td>No prompts, no outputs, no identifiers</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>CUSTOMER VPC: private subnets, egress firewall default-deny
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">CUSTOMER VPC: private subnets, egress firewall default-deny</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">User (IdP-fronted gateway)</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">internal LB</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">model serving (GPU)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">vector store + object storage in-account (customer KMS keys)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Signed artefacts (images/weights + SBOM)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">admission controller</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">rejects unsigned; offline licence token (grace period)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Local observability; redacted health bundle exported by customer</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>CUSTOMER VPC: private subnets, egress firewall default-deny
 User (IdP-fronted gateway) -&gt; internal LB -&gt; model serving (GPU)
   -&gt; vector store + object storage in-account (customer KMS keys)
 Signed artefacts (images/weights + SBOM) -&gt; admission controller
   rejects unsigned; offline licence token (grace period)
-Local observability; redacted health bundle exported by customer</code></pre>
+Local observability; redacted health bundle exported by customer</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design Customer-VPC / Private AI Deployment (Restricted Egress)” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -155,7 +187,7 @@ Local observability; redacted health bundle exported by customer</code></pre>
 <h2 id="evals-safety-and-observability">Evals, safety and observability</h2>
 <p>Acceptance suite runs in-VPC: functional evals on customer golden set, load test at 1.5x peak, egress test proving blocked destinations fail, restore-from-backup drill. Release gates: eval regression &lt;2% relative, p95 latency within budget, rollback rehearsed. Ongoing: local dashboards for drift (input length, refusal rate, retrieval hit rate) reviewed in monthly joint ops.</p>
 <h2 id="cost-exhibit">Cost exhibit</h2>
-<p>Customer cloud: ~40 GPUs x ~$2.40/GPU-hr blended reserved x 730 hrs = ~$70k/month plus storage/network $6k. Vendor platform fee must cover support burden: budget 0.5 FTE forward-deployed engineer per large deployment in year one. Compare SaaS: inference alone at 2.5M req/day would be ~$55k/month at typical API prices — at this 70B-class sizing private wins on control, not cost; it only approaches cost parity with a smaller/quantised model, higher utilisation, or a much larger volume, so quote the control premium explicitly.</p>
+<p>Customer cloud: ~40 GPUs x ~\(2.40/GPU-hr blended reserved x 730 hrs = ~\)70k/month plus storage/network $6k. Vendor platform fee must cover support burden: budget 0.5 FTE forward-deployed engineer per large deployment in year one. Compare SaaS: inference alone at 2.5M req/day would be ~$55k/month at typical API prices — at this 70B-class sizing private wins on control, not cost; it only approaches cost parity with a smaller/quantised model, higher utilisation, or a much larger volume, so quote the control premium explicitly.</p>
 <h2 id="recommendation-and-phased-rollout">Recommendation and phased rollout</h2>
 <p><strong>Recommendation.</strong> Deliver the in-VPC deployment with signed artefacts, default-deny egress and offline licence checks. Phase 1 (weeks 1-2): network/IAM design, egress allowlist agreed and tested with blocked-destination probes. Phase 2: staging deployment, golden-set evals and load test at 1.5x peak inside the VPC. Phase 3: production cutover with blue/green namespaces, restore drill and joint runbook sign-off. Success is proven by drills — egress failure tests, rollback rehearsal, backup restore — witnessed by customer security. Telemetry stays aggregated and customer-reviewed; any expansion of data leaving the boundary is a contract change, not a config change.</p>
 <h2 id="alternates-and-when-each-wins">Alternates — and when each wins</h2>
@@ -179,6 +211,21 @@ Local observability; redacted health bundle exported by customer</code></pre>
 <p><strong>What if the customer forks configuration?</strong> Config is code in a shared repo; drift detection alerts, and support terms define supported deltas.</p>
 <p><strong>How is model quality proven without data leaving?</strong> Golden-set evals run in-VPC; vendor sees aggregate scores under NDA or customer attestation.</p>
 <p><strong>Exit plan?</strong> Export of indexes, prompts, configs and logs in open formats; weights licence terms for wind-down stated upfront.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-two-different-10-times-stories-only-one-is-about-gpus">Sensitivity: two different \(10\times\) stories, only one is about GPUs</h3>
+<p>Scaling one customer's workload is arithmetic. Holding 2,000 input plus 600 output tokens and the case's \(2{,}500\) output tokens/second/GPU at a \(0.55\) utilisation target:</p>
+<div class="math-display">\[\text{GPUs}=\frac{\text{peak req/s}\times600}{2500\times0.55}\]</div>
+<p>Baseline peak 90 req/s needs about 39 GPUs, rounded to 40 with headroom. At \(3\times\) — 7.5M requests/day, 270 req/s peak, 162k output tokens/second — the fleet is roughly 118–120 H100-equivalents and, at $2.40/GPU-hour over 730 hours, about $210k/month before storage and network. At \(10\times\) — 25M requests/day, 900 req/s, 540k output tokens/second — it is roughly 390 GPUs and about $700k/month, at which point the SaaS comparison flips: API inference that cost about $55k/month at baseline would be roughly $550k/month, so private deployment can finally win on cost as well as control, provided utilisation really holds at \(0.55\) and sequence lengths do not creep. The bundle, however, does not shrink: 140 GB of weights plus 18 GB of images per upgrade, and blue/green namespaces mean staging that 158 GB alongside the running stack inside a change-controlled VPC.</p>
+<p>Scaling the <em>number of customers</em> breaks different things first. Ten deployments at baseline size are still only about 400 GPUs in aggregate, but they are ten network designs, ten egress allowlists, ten golden sets, ten upgrade windows and, at 0.5 FTE of forward-deployed engineering each in year one, five engineers who cannot be pooled because each customer's data and access approvals are separate. Version skew becomes the dominant risk: customers upgrade on their own change calendars, so the vendor must support several signed bundle versions simultaneously, backport critical CVE fixes to each, and keep the offline licence grace logic correct across all of them. Telemetry stays tiny by design — under 50 KB/day per deployment, so even \(10\times\) customers produce under 500 KB/day — which means the vendor's fleet-wide health picture remains deliberately coarse, and a defect that only manifests on one customer's document mix may never be visible centrally. What breaks first, in short, is not inference but the operating seam: change control, support staffing and multi-version maintenance.</p>
+<h3 id="failure-drill-an-upgrade-bundle-is-rejected-at-02-00-mid-window">Failure drill: an upgrade bundle is rejected at 02:00, mid-window</h3>
+<p>Scenario: during a customer's four-hour upgrade window, the admission controller rejects the new model-serving image because its signature chains to a rotated signing key the customer's policy bundle does not yet trust, while the old namespace has already been drained for the blue/green switch. Detection is immediate and mechanical — admission-denial events, pods stuck pending, internal load-balancer health checks failing on the new namespace — but the drill tests the human path: who is paged on each side, and does anyone propose the forbidden shortcut of disabling signature verification "temporarily"? The correct degradation is to halt the switch, restore traffic to the previous namespace (which must therefore never be deleted until the new one passes golden-set evals), and ship the trust-root update as its own small signed bundle through the customer's expedited change path. Inference continues on the old version; the licence token's grace period ensures nothing fails closed. Pass criteria: production p95 latency back within 15% of baseline within 30 minutes, zero unsigned workloads admitted, rollback completed inside the original window, audit log shows every admin action including the rejected attempts, and the post-drill fix adds a pre-flight signature-chain check against the customer's actual policy bundle in staging.</p>
+<h3 id="operating-plan-sell-drills-and-version-discipline-not-just-deployment">Operating plan: sell drills and version discipline, not just deployment</h3>
+<p>The vendor forward-deployed lead owns artefact signing, bundle contents and the joint runbook; the customer cloud/platform owner owns IAM, network policy and change approval; customer security owns egress allowlist and blocked-destination probes; the vendor support lead owns multi-version backport policy. Roll out per customer in the three phases already described — network/IAM design, staging with golden-set and \(1.5\times\) peak load tests, production cutover with restore drill — and stagger customers so no more than a fixed number of upgrade windows run in the same week. Gates per deployment: egress probes to non-allowlisted destinations fail, eval regression under 2% relative on the customer golden set, p95 latency within 15% of the SaaS baseline, rollback and backup-restore rehearsed with customer witnesses, audit-log completeness 100% for admin actions. Abort or pause a deployment if egress testing finds any unauthorised path, if the customer cannot staff change windows for critical patches inside the 72-hour target, or if configuration drift from the shared repo exceeds the supported delta. Quarterly joint ops reviews version skew across the fleet and forces an upgrade-or-explicitly-accept-risk decision for any deployment more than two versions behind.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/vpc/latest/privatelink/what-is-privatelink.html">AWS documentation, What is AWS PrivateLink?</a></li>
+<li><a href="https://docs.sigstore.dev/cosign/signing/overview/">Sigstore documentation, Cosign signing overview</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +238,7 @@ Local observability; redacted health bundle exported by customer</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Private deployment is a trust architecture: signed artefacts, default-deny egress, local data and evals, and an operating seam both sides can audit. Cost roughly ties SaaS at scale; the product being bought is control, so prove control with egress and restore drills, not promises.</p></article><nav class='pager'><a href='0066-design-insurance-claims-ai-fnol-to-settlement-support.html'>&larr; Design Insurance Claims AI (FNOL to Settlement Support)</a><a class='next' href='0068-design-a-multi-cloud-llm-gateway-routing-fallback-governance.html'>Design a Multi-Cloud LLM Gateway (Routing, Fallback, Governance) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-two-different-10-times-stories-only-one-is-about-gpus'>Sensitivity: two different $10\times$ stories, only one is about GPUs</a><a class='toc-3' href='#failure-drill-an-upgrade-bundle-is-rejected-at-02-00-mid-window'>Failure drill: an upgrade bundle is rejected at 02:00, mid-window</a><a class='toc-3' href='#operating-plan-sell-drills-and-version-discipline-not-just-deployment'>Operating plan: sell drills and version discipline, not just deployment</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

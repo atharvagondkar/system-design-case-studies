@@ -113,6 +113,29 @@ Datasets and grader definitions in git/object storage with hashes; platform must
 
 **Production quality drops despite green gates.** Mine new failures into dataset, check distribution shift (new user segment/language), add online canary proxies; eval set is a living sample, not a monument.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: compute is purchasable, reviewers and power are not
+
+Tripling CI volume gives 600 eval runs/day, 600k candidate generations, about 1.5B eval tokens/day and 300k judge calls/day. At $10\times$ those become 2,000 runs, 2M generations, roughly 5B tokens and 1M judge calls daily, with trace storage rising from 4 GB/day to 40 GB/day. Batch pricing makes the generation bill negotiable; the judge bill is not, if the judge stays a flagship model — at that point judge cost, already capable of exceeding generation cost, dominates and forces a tiered judge strategy: deterministic graders first, small calibrated judge for routine slices, flagship judge only for safety and disputed cases. Human review breaks first and hardest: 500 reviews/day at 3 minutes is 25 reviewer-hours today, 75 hours at $3\times$ and 250 hours/day at $10\times$ for the same 2% sampling policy. That is a hiring plan, not a queue, so sampling must become risk- and uncertainty-weighted rather than proportional. Statistical power does not scale with run count at all. For a 1,000-case suite at 85% pass rate,
+
+$$\text{SE} = \sqrt{\frac{p(1-p)}{n}} = \sqrt{\frac{0.85 \times 0.15}{1{,}000}} \approx 1.1\ \text{percentage points},$$
+
+so more runs of the same size just produce more arguments about noise — and with 40 features gating daily, multiple comparisons guarantee false blocks unless slice thresholds account for it. At $10\times$ feature count, expect several spurious gate failures per day by chance alone; paired per-case analysis and false-discovery control become structural. CI latency is the operational wall: holding the under-30-minute PR gate while runs triple requires caching and case sampling to improve faster than volume grows.
+
+### Failure drill: the judge quietly changes its mind
+
+Each quarter, and on every judge model change, replay a frozen calibration set: candidate outputs with human labels, scored by the old judge, the new judge, and a deliberately verbosity-biased variant. Detection metrics: judge–human agreement (Cohen's kappa or raw agreement by slice), mean score shift on identical outputs, and correlation of score with response length. Thresholds: agreement drop above 3 percentage points, mean shift above 1 percentage point on unchanged outputs, or length correlation rising materially all block promotion of the new judge. The production analogue is monitored continuously — judge version is recorded with every score, and a canary slice of production traffic is dual-scored during any judge transition. Rollback: pin gates back to the previous judge version and re-baseline; degradation mode falls back to deterministic graders plus a warn verdict, never a silent pass, with human review absorbing safety slices. Pass criteria: the drifted judge is caught by calibration before any gate verdict uses it, re-baselining completes within one nightly cycle, and historical scores remain reproducible under their recorded grader versions.
+
+### Rollout and operating plan
+
+Phase 0 (evals platform team): dataset registry, runner and deterministic graders for five pilot features, gates in warn-only mode. Phase 1 (feature owners plus evals team): calibrated LLM judge, paired baseline comparison, blocking gates on safety slices only. Phase 2 (release owner): shadow scoring and canary proxies wired to automatic rollback for the top features by traffic. Phase 3 (human-review operations lead): uncertainty-prioritised review queues, reviewer agreement tracking, failure mining from production into datasets. Named owners: platform on-call for runner and gates, dataset owner per feature, judge calibration owner, review-ops lead. Success gates: PR gate p95 under 30 minutes, gate override rate below 5% with all overrides logged and expiring, judge–human agreement within 3 points of calibration baseline, and at least one production regression per quarter caught by canary rather than users — or an honest review of why not. Abort criteria: a safety regression reaching production through a green gate, contamination found in a golden set, or teams bypassing gates above the override ceiling; any of these freezes new feature onboarding until fixed.
+
+### Sources
+
+- [Liang et al., Holistic Evaluation of Language Models (HELM)](https://arxiv.org/abs/2211.09110)
+- [Zheng et al., Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685)
+
 ## Rubric
 
 Gate design and slice thresholds 25; grader calibration 20; dataset provenance/power 20; online shadow/canary 20; cost/latency of evals 15.

@@ -4,6 +4,9 @@
 <title>Design a Notification System · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-notification-system">Design a Notification System</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Notification System</span></nav><div class='page-meta'>Core System Design · 2,015 words · ~10 min read</div><article><h1 id="design-a-notification-system">Design a Notification System</h1>
 <blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
 <h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
 <p>One internal API sends notifications across push (APNs/FCM), email, SMS, WhatsApp-style messaging and in-app inbox. Callers specify user, template, data, priority (transactional vs marketing) and an idempotency key; the system resolves user preferences and quiet hours, renders localised templates, routes to providers, retries transient failures, tracks delivery/open events, and honours opt-outs and frequency caps.</p>
@@ -136,13 +139,104 @@ deliveries(notification_id, channel, provider, status, attempts, last_error, upd
 devices(user_id, device_id, platform, token, app_version, last_seen, valid)
 preferences(user_id, channel, category, opted_in, quiet_hours, timezone)</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Product svc -&gt; Notification API -&gt; priority queues (per channel)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Product svc</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Notification API</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">priority queues (per channel)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">router (prefs, quiet hours, caps)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">template render</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">push workers</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">APNs/FCM email workers</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">SES/IP pools</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">SMS workers</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">aggregators</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="374" text-anchor="middle">Provider webhooks</text>
+<line class="dg-arrow" x1="258" y1="370" x2="306" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">status store + analytics; DLQ</text>
+<line class="dg-arrow" x1="554" y1="370" x2="602" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="350" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="374" text-anchor="middle">ops replay</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Product svc -&gt; Notification API -&gt; priority queues (per channel)
   -&gt; router (prefs, quiet hours, caps) -&gt; template render
   -&gt; push workers -&gt; APNs/FCM   email workers -&gt; SES/IP pools
   -&gt; SMS workers -&gt; aggregators
-Provider webhooks -&gt; status store + analytics;  DLQ -&gt; ops replay</code></pre>
+Provider webhooks -&gt; status store + analytics;  DLQ -&gt; ops replay</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Product services --POST--&gt; Notification API (auth, validate, idempotency)
+<figure class="diagram"><svg viewBox="0 0 860 740" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Product services --POST</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Notification API (auth, validate, idempotency)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">priority queues (transactional / marketing, per channel)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">router: preferences, quiet hours, frequency caps, channel selection</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">template rendering (localised)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">provider workers</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">push workers</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">APNs / FCM</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">email workers</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">SES/SendGrid (IP pools by stream)</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="542" text-anchor="middle">SMS workers</text>
+<line class="dg-arrow" x1="406" y1="538" x2="454" y2="538" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="518" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="542" text-anchor="middle">aggregators (multi-route)</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="626" text-anchor="middle">delivery events &lt;-- provider webhooks</text>
+<line class="dg-arrow" x1="406" y1="622" x2="454" y2="622" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="626" text-anchor="middle">status store + analytics</text>
+<line class="dg-arrow" x1="430" y1="646" x2="430" y2="680" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="710" text-anchor="middle">Dead-letter queue</text>
+<line class="dg-arrow" x1="406" y1="706" x2="454" y2="706" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="686" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="710" text-anchor="middle">ops dashboard, replay tooling</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Product services --POST--&gt; Notification API (auth, validate, idempotency)
    --&gt; priority queues (transactional / marketing, per channel)
    --&gt; router: preferences, quiet hours, frequency caps, channel selection
    --&gt; template rendering (localised) --&gt; provider workers
@@ -150,7 +244,7 @@ Provider webhooks -&gt; status store + analytics;  DLQ -&gt; ops replay</code></
         |- email workers --&gt; SES/SendGrid (IP pools by stream)
         |- SMS workers --&gt; aggregators (multi-route)
    --&gt; delivery events &lt;-- provider webhooks --&gt; status store + analytics
-Dead-letter queue --&gt; ops dashboard, replay tooling</code></pre>
+Dead-letter queue --&gt; ops dashboard, replay tooling</code></pre></details></figure>
 <p>Queues are the shock absorber and the priority mechanism: separate topics per priority × channel, workers scale per queue, and marketing workers are throttled or paused when transactional lag grows. The router is where policy lives — one place decides "user opted out of marketing email, it is 23:00 in their timezone, they already got 3 pushes today" — rather than every product team reimplementing it badly.</p>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Channel selection and fallback.</strong> For an OTP: SMS primary, voice/WhatsApp fallback after 60 s without verification (the caller signals success, cancelling pending fallbacks). For order updates: push if the app is installed and token valid, else email/SMS.</p>
@@ -189,11 +283,27 @@ Dead-letter queue --&gt; ops dashboard, replay tooling</code></pre>
 <p><strong>A campaign must reach 100M devices in 5 minutes.</strong> Pre-warm workers, fan out ingestion in parallel shards, use provider batch APIs, and accept that provider quotas set the floor — negotiate quota ahead of known events.</p>
 <p><strong>User has 3 devices; notify all or one?</strong> Transactional: all active devices with collapse keys. Marketing: most recently active device only, to reduce fatigue. In-app inbox is the durable record regardless.</p>
 <p><strong>Cost control?</strong> SMS is the expensive channel: route by country cost, prefer push/WhatsApp where consented, cap marketing SMS, and report cost per delivered notification by campaign.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-provider-ceilings-arrive-before-queue-ceilings">Sensitivity: provider ceilings arrive before queue ceilings</h3>
+<p>The design carries \(500\) million notifications/day, averaging about \(5{,}800\)/s, split into \(350\) million push, \(100\) million email, \(30\) million SMS, and \(20\) million in-app. At \(3\times\), volume is \(1.5\) billion/day or roughly \(17{,}400\)/s average; at \(10\times\), \(5\) billion/day or \(58{,}000\)/s average. A campaign that reaches \(50\) million users in ten minutes already needs about \(83{,}000\)/s of ingestion and routing. The equivalent campaign becomes \(250{,}000\)/s at \(3\times\) audience and \(830{,}000\)/s at \(10\times\), although sensible campaign pacing should stretch send windows rather than demand that burst.</p>
+<p>Storage scales linearly and unpleasantly. Notification records at \(1\) KB each consume \(500\) GB/day now, \(1.5\) TB/day at \(3\times\), and \(5\) TB/day at \(10\times\); thirty hot days grow from \(15\) TB to \(45\) TB and \(150\) TB. Provider quotas bite earlier. If a warmed email IP can send \(100{,}000\) messages/hour, it handles \(2.4\) million/day, so \(100\) million daily emails need about \(42\) such IPs before redundancy:</p>
+<div class="math-display">\[N_{\text{IP}} = \frac{100{,}000{,}000}{100{,}000 \times 24} \approx 42, \qquad N_{\text{IP},10\times} \approx 417\]</div>
+<p>SMS averages \(347\)/s today, about \(1{,}040\)/s at \(3\times\), and \(3{,}470\)/s at \(10\times\), far beyond a single \(100\)–\(1{,}000\) TPS aggregator route during peaks. Push token hygiene also becomes a capacity issue: with \(300\) million devices, even a \(1\%\) stale-token rate creates millions of doomed sends. What breaks first is therefore email reputation and SMS route capacity, then status-store write throughput; internal queues can be scaled, but external trust cannot be provisioned overnight.</p>
+<h3 id="drill-otps-age-behind-a-marketing-blast">Drill: OTPs age behind a marketing blast</h3>
+<p>Start a \(50\)-million-user campaign, then throttle one SMS aggregator to half its contracted TPS while OTP traffic rises. The paging metric is queue age, not depth: transactional p95 handoff above five seconds, OTP queue age above \(30\) seconds, provider \(429\) responses above \(2\%\) for five minutes, or delivery-receipt lag doubling all trigger action. The incident commander pauses marketing workers first, preserving push and email capacity for transactional traffic, then shifts SMS volume to a second route by country where sender IDs are already approved. OTPs older than their validity window are dropped rather than delivered late, and callers receive a clear expired status so users can request a fresh code. If push is healthy, eligible users receive an in-app or push fallback, but marketing consent rules still apply. Rollback of the campaign resumes at \(10\%\) of its former rate only after OTP p95 stays below two seconds for twenty minutes and provider throttling disappears. The drill fails if dashboards show messages merely accepted by providers while users still wait.</p>
+<h3 id="adding-a-whatsapp-style-channel-safely">Adding a WhatsApp-style channel safely</h3>
+<p>The lifecycle PM owns use cases and frequency policy, a deliverability lead owns provider approval and template quality, the SRE lead owns queues and failover, Compliance owns consent evidence, and Support owns user-facing explanations. Launch begins with transactional templates for one country, explicit opt-in checks, and a small set of senders whose quality ratings can be monitored hourly. Volume rises from \(1\%\) to \(10\%\), \(50\%\), and \(100\%\) of eligible traffic only if delivery rate, block rate, opt-out rate, and cost per delivered message stay within agreed bands. Abort if blocks exceed the provider warning threshold, template rejections spike, or transactional latency regresses because the new channel steals worker capacity. Rollback is a router rule returning traffic to SMS or push; templates and consent records remain intact for a later retry. Marketing use waits until transactional quality has survived a full month-end peak.</p>
+<p>The operating budget should separate internal compute from provider spend per delivered message by channel and country. SMS and email reputation work can dwarf queue costs, so a campaign that looks cheap in worker utilisation may still be expensive once aggregator fees, dedicated IPs, and opt-out damage are included in the same report.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://developer.apple.com/documentation/usernotifications">Apple User Notifications</a></li>
+<li><a href="https://firebase.google.com/docs/cloud-messaging">Firebase Cloud Messaging</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements incl. priority separation (20), capacity and provider-limit maths (15), queue/router architecture (20), retries/dedupe/expiry semantics (20), preferences/caps/compliance (15), failure and deliverability handling (10).</p>
 <p>Closing: "One API, policy in one router, and queues separating transactional from marketing so a 50-million-user campaign can never delay an OTP. Ingestion absorbs 100k messages a second; per-channel workers drain at provider-safe rates with classified retries, dead-lettering, and token invalidation. Idempotency keys prevent duplicate sends, expiry timestamps drop stale messages instead of delivering them late, and per-user frequency caps plus quiet hours protect the channel from our own teams.</p></article><nav class='pager'><a href='0003-design-search-autocomplete-typeahead.html'>&larr; Design Search Autocomplete (Typeahead)</a><a class='next' href='0005-design-a-real-time-leaderboard.html'>Design a Real-Time Leaderboard &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-provider-ceilings-arrive-before-queue-ceilings'>Sensitivity: provider ceilings arrive before queue ceilings</a><a class='toc-3' href='#drill-otps-age-behind-a-marketing-blast'>Drill: OTPs age behind a marketing blast</a><a class='toc-3' href='#adding-a-whatsapp-style-channel-safely'>Adding a WhatsApp-style channel safely</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

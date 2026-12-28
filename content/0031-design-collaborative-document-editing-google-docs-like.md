@@ -77,8 +77,7 @@ One session service instance owns a document's sequencing at a time (consistent 
                      v            v             v
                 [Op log]     [Snapshots]  [Presence]
                      +--> history, search, export (async)
- Offline: local queue -> reconnect -> version exchange
- Permissions: connect + per op; comments anchored
+ Offline queue -> reconnect -> version exchange; per-op auth
 ```
 
 ## Alternates and trade-offs
@@ -103,7 +102,7 @@ Shard by doc_id; hot doc gets dedicated session capacity, viewers separated from
 | Presence/pub-sub | ElastiCache for Valkey/Redis OSS | Memorystore for Valkey/Redis | Azure Managed Redis |
 | Search/export | OpenSearch + ECS workers | Vertex AI Search + Cloud Run | AI Search + Container Apps |
 
-Verify current service names in vendor docs: Microsoft Azure Managed Redis https://azure.microsoft.com/en-ca/products/managed-redis ; Google Cloud Memorystore https://docs.cloud.google.com/memorystore/docs . Check hot-doc op-log partitions against per-partition write limits.
+Verify service names: Microsoft Azure Managed Redis https://azure.microsoft.com/en-ca/products/managed-redis ; Google Cloud Memorystore https://docs.cloud.google.com/memorystore/docs . Check hot-doc write limits.
 
 ## Traps
 
@@ -125,6 +124,35 @@ Verify current service names in vendor docs: Microsoft Azure Managed Redis https
 **Anonymous link editors abuse?** Rate limits, captcha, owner controls, vandalism rollback via history, edit suggestions for untrusted.
 
 **Real-time comments/notifications?** Comment events on same WS channel; offline mentions via notification system.
+
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Where the collaboration numbers bend
+
+The model assumes 100M DAU, 5M concurrent editing sessions ($S=5\times10^6$), 2M operations/s at peak, 200 MB/s ingress, about 400 MB/s broadcast egress, and 10M presence updates/s. Tripling sessions gives 15M concurrent editors, roughly 6M ops/s, 600 MB/s in, 1.2 GB/s out, and 30M presence updates/s. At ten times, those become 50M sessions, 20M ops/s, 2 GB/s ingress, 4 GB/s egress, and 100M presence updates/s. Bandwidth remains purchasable; fan-out and ordering do not scale as politely. Presence breaks first because cursor movement is high-frequency and low-value, followed by hot documents where one operation must reach thousands of viewers without delaying the handful of editors.
+
+Snapshot storage has a different sensitivity. Ten billion documents at an average 50 KB snapshot imply about 500 TB before history. If document count triples, snapshots approach 1.5 PB; at ten times, roughly 5 PB, again before op logs and retained versions. The governing relation for live traffic is
+
+$$
+\text{egress} \approx \text{ops/s} \times \text{op bytes} \times (\text{editors per doc}-1),
+$$
+
+so raising average editors from 3 to 6 more than doubles broadcast cost even if typing rate is unchanged. A viral document with 10k viewers is the extreme: one 100 B op fanned out naively is about 1 MB of egress, and 100 such ops/s become 100 MB/s for a single document. That is why viewer batching, editor caps, and presence coalescing are capacity features. CRDT tombstones add a slower leak: documents edited for years carry metadata for deleted content unless garbage collection is coordinated with history retention.
+
+### Drill: lose the session owner for a hot document
+
+Kill the node holding the lease for a document with 50 editors and 5,000 viewers while clients continue typing offline for 60 seconds. Detection uses op acknowledgement p95 above 200 ms, reconnect rate, unacked-op queue depth, snapshot load time, presence lag, and a convergence checksum sampled across replicas. Clients keep local edits, reconnect with jitter, resend unacked operations, and dedupe by `client_op_id`; viewers receive batched catch-up rather than individual ops. Degrade in order: freeze presence, reduce viewer update frequency to one batch per second or slower, disable comments and suggestions rendering, and only then make the document read-only for new joiners. If a corrupt operation or bad transform is suspected, roll back the client or session-service version and restore from the last verified snapshot as a new version, never by rewriting history. The drill passes when every synthetic edit appears exactly once, replicas converge to the same checksum, and editor acknowledgement latency recovers without a reconnect thundering herd.
+
+### Rollout for a new op type or CRDT migration
+
+Introduce new operations behind a document-level capability flag: old clients must render a safe placeholder, and the server must reject unknown ops from clients that cannot round-trip them. Migrate low-activity documents first, then shared team documents, then hot documents during announced windows; keep dual-read of snapshot formats until history restore is proven on migrated documents. The editor-client team owns optimistic apply and undo, collaboration backend owns sequencing and leases, infrastructure owns WebSocket capacity, and trust-and-safety owns permission revocation and abuse limits. Promote when document load stays under 1 second, op p95 remains under 200 ms same-region, divergence checks are clean, and permission-revocation tests pass. Abort on any confirmed lost edit, checksum mismatch, restore failure, or a rise in unacked ops that does not drain after reconnect; in collaborative editing, a small correctness failure outweighs a large latency win.
+
+Comment and suggestion traffic should be modelled separately from body edits. A document review can generate bursts of anchored comments, mentions, and notifications while producing few text operations, yet still overload permission checks and notification fan-out. Cap mention expansion for large groups, batch email digests, and keep comment resolution events off the critical operation path so a review storm cannot delay typing.
+
+### Sources
+
+- [Yjs Docs, Shared Types](https://beta.yjs.dev/docs/getting-started/working-with-shared-types/)
+- [Automerge project](https://automerge.org/)
 
 ## Rubric and closing
 

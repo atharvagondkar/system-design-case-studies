@@ -118,6 +118,38 @@ Partition scheduler by time bucket/hash; dispatch queues shard by tenant. Worker
 
 **Audit/compliance history?** Immutable run records archived to object storage; who created/modified job from API audit log.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### The midnight herd, multiplied
+
+Baseline executions are $100$ million/day, averaging about $1{,}160$/s, with $50{,}000$/s due in the midnight minute and, at ten seconds per job, roughly $500{,}000$ concurrent executions at peak. Definitions occupy about $500$ GB and hot history about $1.5$ TB for thirty days. Triple executions and the average becomes $3{,}480$/s, the herd $150{,}000$/s, concurrency about $1.5$ million, and history generation $150$ GB/day. Scheduler nodes promoting due runs from time buckets can be partitioned; worker capacity and downstream dependencies cannot be wished into existence. A tenant whose jobs all call the same payment API will discover that fair dispatch into a saturated dependency is just organised failure, hence handler circuit breakers and per-tenant concurrency caps.
+
+At $10\times$, executions reach $1$ billion/day and the synchronised burst $500{,}000$/s:
+
+$$
+500{,}000\ \mathrm{dispatches/s}\times10\ \mathrm{s}
+=5{,}000{,}000\ \mathrm{concurrent\ executions}
+$$
+
+History alone would be $500$ GB/day, or $15$ TB for thirty hot days before indexes and replication. What breaks first is claim throughput and queue fairness: every run needs an atomic claim, lease and completion record, so the run store sees several writes per execution even when handlers are trivial. Jitter is the cheapest capacity ever invented — spreading `0 0 * * *` jobs over even $\pm5$ minutes cuts the burst by roughly an order of magnitude — but precision-sensitive tenants will resist unless the product distinguishes due time from start-time guarantee. Autoscaling workers after the herd arrives is too late; known peaks need pre-scaling based on the schedule itself, which is one advantage a scheduler has over ordinary request traffic.
+
+### Drill: a scheduler partition leader flaps during daylight-saving change
+
+On spring-forward night, make one partition leader repeatedly lose and regain its lease while $2{:}30$ a.m. jobs are being resolved. Detection: duplicate dispatch attempts per run rising, claim conflicts above baseline, dispatch latency p95 beyond five seconds, and jobs scheduled inside the skipped hour lacking an explicit policy outcome. The scheduler on-call fences the flapping partition to a single leader, pauses promotion for that slice for under a minute, and lets atomic run claiming prevent concurrent duplicate execution. Affected recurring jobs follow their stored policy — shift forward by default — rather than being converted through UTC guesses. Tenants see delayed, not duplicated, runs; idempotency keys equal to run ids protect handlers whose first attempt actually started. Recovery requires claim-conflict rate normal for fifteen minutes and an audit listing every skipped-hour job with its chosen outcome.
+
+### Migrating from database polling to a timing wheel
+
+Platform engineering owns the scheduler tier; tenant-facing API owners own schedule semantics; SRE owns peak pre-scaling; support owns missed-run communication. Shadow mode first: the timing wheel predicts due runs while polling still dispatches, and differences are logged by tenant and schedule type. Then one time-bucket partition cuts over during a quiet hour, followed by a rehearsed midnight with jitter defaults enabled for new recurring jobs. Success metrics are dispatch p95 under five seconds, zero lost definitions, duplicate concurrent executions at zero, and oldest pending run age inside its priority-class bound. Abort if shadow divergence exceeds $0.01\%$ of runs, if daylight-saving cases disagree with stored policy, or if worker claim latency rises enough to eat the precision budget. Polling remains deployable for one release cycle; deleting the old path is a separate decision after a month-end peak.
+
+### Tenants need a cost view of retries
+
+Retry policy is often set once and forgotten, yet a handler failing against a down dependency can multiply executions precisely when the fleet is busiest. Give tenants a per-handler view of attempts, dead-letter rate, worker-seconds consumed and the share caused by infrastructure loss rather than handler errors. Charge or quota against worker-seconds, not merely scheduled jobs, so a ten-minute timeout loop is visibly expensive. Automatic retry-budget exhaustion should page the tenant's owner with sample errors, not silently convert their schedule into a dead-letter archive.
+
+### Sources
+
+- [AWS documentation, EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html)
+- [Temporal documentation](https://docs.temporal.io/)
+
 ## Rubric and closing
 
 Rubric: requirements/execution contract (20), capacity incl. midnight herd (15), due discovery + DST (20), leasing/retries/idempotency (25), fairness/quotas (10), failure/missed runs (10).

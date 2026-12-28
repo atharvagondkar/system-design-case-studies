@@ -4,6 +4,9 @@
 <title>Design E-Commerce: Catalogue, Cart &amp; Orders · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-e-commerce-catalogue-cart-orders">Design E-Commerce: Catalogue, Cart &amp; Orders</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design E-Commerce: Catalogue, Cart &amp; Orders</span></nav><div class='page-meta'>Core System Design · 1,834 words · ~9 min read</div><article><h1 id="design-e-commerce-catalogue-cart-orders">Design E-Commerce: Catalogue, Cart &amp; Orders</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Browse/search a catalogue of 100M products from many sellers, product pages with price/stock by region, cart (guest + logged-in, merged on login), checkout with address/payment, order placement with inventory reservation, order tracking/cancellation/returns initiation. Sale events: 10x traffic spikes, flash deals on few SKUs. Out of scope: seller onboarding, logistics routing, recommendation ranking depth.</p>
@@ -140,12 +143,68 @@ order_items(order_id, sku, qty, unit_price_minor, seller_id, status)
 payments(order_id, provider_ref, status, amount_minor)</code></pre>
 <p>Money in integer minor units; order_items snapshot price/title at purchase (catalogue changes must not rewrite history).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Browse/search -&gt; CDN -&gt; catalogue/search (index + cache)
+<figure class="diagram"><svg viewBox="0 0 860 518" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Browse/search</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">CDN</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">catalogue/search (index + cache)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="128" text-anchor="middle">Product page</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="128" text-anchor="middle">cache</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="119" text-anchor="middle">offer svc (price/stock, short</text>
+<text class="dg-text" x="726" y="136" text-anchor="middle">TTL)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">Cart</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">cart svc (Redis, async persist)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="166" height="50" rx="10"/>
+<text class="dg-text" x="97" y="297" text-anchor="middle">Checkout saga:</text>
+<text class="dg-text" x="97" y="314" text-anchor="middle">validate</text>
+<line class="dg-arrow" x1="184" y1="301" x2="232" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="281" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="306" text-anchor="middle">reserve stock</text>
+<line class="dg-arrow" x1="406" y1="301" x2="454" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="281" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="306" text-anchor="middle">order</text>
+<line class="dg-arrow" x1="628" y1="301" x2="676" y2="301" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="281" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="306" text-anchor="middle">payment</text>
+<line class="dg-arrow" x1="430" y1="330" x2="430" y2="364" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="394" text-anchor="middle">confirm allocation | failure</text>
+<line class="dg-arrow" x1="406" y1="390" x2="454" y2="390" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="370" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="394" text-anchor="middle">release stock / void pay</text>
+<line class="dg-arrow" x1="430" y1="414" x2="430" y2="448" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="459" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="484" text-anchor="middle">Order events</text>
+<line class="dg-arrow" x1="258" y1="479" x2="306" y2="479" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="459" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="484" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="479" x2="602" y2="479" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="454" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="475" text-anchor="middle">fulfilment, notifications,</text>
+<text class="dg-text" x="726" y="492" text-anchor="middle">analytics</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Browse/search -&gt; CDN -&gt; catalogue/search (index + cache)
 Product page -&gt; cache -&gt; offer svc (price/stock, short TTL)
 Cart -&gt; cart svc (Redis, async persist)
 Checkout saga: validate -&gt; reserve stock -&gt; order -&gt; payment
   -&gt; confirm allocation  |  failure -&gt; release stock / void pay
-Order events -&gt; Kafka -&gt; fulfilment, notifications, analytics</code></pre>
+Order events -&gt; Kafka -&gt; fulfilment, notifications, analytics</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Browse/search -&gt; CDN -&gt; catalogue/search service (index + cache) 
 Product page  -&gt; cache -&gt; product service; price/stock via offer service (short TTL)
@@ -192,11 +251,29 @@ Inventory     -&gt; reservation service (sharded counters for hot SKUs)</code></
 <p><strong>Seller price wars / buy-box?</strong> Offers per seller; buy-box winner by price+delivery+seller rating computed async, cached; checkout binds to chosen offer.</p>
 <p><strong>Fraud checks?</strong> Risk scoring before payment capture (velocity, device, address mismatch); hold high-risk orders for review without blocking browsing.</p>
 <p><strong>Exactly-once order confirmation email?</strong> Outbox pattern: order event written in same DB transaction, relayed to Kafka; consumers dedupe by order_id.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-around-sale-day">Sensitivity around sale day</h3>
+<p>The baseline already assumes violence: \(100{,}000\) product-page views/s at peak, \(10{,}000\) checkouts/s, \(50\) GB of active carts, and one flash SKU taking \(1{,}700\) stock decrements/s. Tripling demand gives \(300{,}000\) views/s and \(30{,}000\) checkouts/s; catalogue reads remain purchasable with CDN hit-ratio and search replicas, provided personalised pricing does not fragment the cache. The hot SKU at roughly \(5{,}100\) decrements/s is different. Split across the proposed \(64\) buckets that is about \(80\) updates/s per bucket, which sounds trivial until bucket imbalance, retries and multi-item baskets make a few buckets carry several times the mean. Payment authorisation and fraud scoring, with external latency and rate limits, become the checkout ceiling before order-row inserts do.</p>
+<p>At \(10\times\) — \(1\) million views/s, \(100{,}000\) checkouts/s, \(500\) GB of carts if active carts scale too, and \(17{,}000\) decrements/s aimed at one SKU — browsing is still mostly a caching bill, whereas checkout becomes an admission-control problem:</p>
+<div class="math-display">\[\lambda_{\mathrm{checkout,10}}=10\times10{,}000=100{,}000\ \mathrm{s^{-1}},\qquad
+\frac{17{,}000}{64}\approx266\ \mathrm{decrements/s/bucket}\]</div>
+<p>Order storage at sale-day volume would approach \(100\) million orders \(\times 2\) KB \(\times 10 = 2\) TB/day, so archival and index maintenance matter, yet they do not break the sale in real time. What breaks first is any synchronous dependency without a queue: payment-provider quotas, address validation, coupon counters and warehouse allocation calls. A waiting room that admits buyers at the rate reservations actually complete preserves revenue better than letting \(100{,}000\) hopeful checkouts time out and retry, multiplying load. Search facet aggregations over several terabytes also need precomputation or sampled counts at this level; exact facet counts are a luxury, exact stock reservation is not.</p>
+<h3 id="drill-payment-webhooks-arrive-twenty-minutes-late">Drill: payment webhooks arrive twenty minutes late</h3>
+<p>Simulate the provider accepting authorisations while its webhook stream stalls during a flash sale. Orders accumulate in <code>payment_pending</code>, reservations approach their ten-minute TTL, and customers retry checkout. Detection thresholds: webhook lag above \(120\) s, pending-order age p95 above five minutes, reservation-expiry rate above \(2\%\), and duplicate-checkout attempts sharing an idempotency key spiking. The commerce SRE extends reservations only for orders with a provider authorisation reference, pauses new admissions for the affected SKU rather than releasing paid stock to the queue, and switches new attempts to the secondary provider if its error budget is clean. Reconciliation polls the provider by order reference — never by customer email or amount — and any order confirmed after its stock was reallocated is refunded automatically with a support-visible reason. The drill passes if oversold paid orders remain exactly zero and no card is charged twice.</p>
+<h3 id="migration-to-bucketed-hot-sku-inventory">Migration to bucketed hot-SKU inventory</h3>
+<p>The inventory lead first shadows bucket counters beside the single-row counter for ordinary SKUs, comparing totals every minute. Merchandising nominates upcoming flash SKUs; checkout engineering enables bucketing for one low-risk promotion, then one genuine sale, with the order-service owner holding the abort switch. Success metrics are reservation p95 under \(100\) ms, bucket-total drift of zero, oversell count zero, and checkout conversion within \(1\%\) of the control sale. Abort and revert to the per-SKU sequencer if drift is nonzero for two consecutive checks, if reservation errors exceed \(0.5\%\), or if support contacts about vanished carts rise materially. Finance reconciles authorisations against confirmed orders hourly during the first sale, because a technically elegant counter that loses money quietly is still a failure.</p>
+<h3 id="repricing-is-part-of-capacity-too">Repricing is part of capacity too</h3>
+<p>Checkout repricing looks like a correctness detail until sale traffic makes it a load multiplier. Every price, coupon and delivery promise revalidated synchronously adds calls to offer, promotion and warehouse services at exactly the moment they are least able to answer. Cache the components that may be seconds stale, but keep the final reservation and total calculation authoritative and small. If the displayed total changes, say so before payment rather than silently absorbing or passing on the difference. Trust lost to a surprise total costs more than the conversion saved by hiding it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL documentation, transaction isolation</a></li>
+<li><a href="https://docs.stripe.com/api/idempotent_requests">Stripe documentation, idempotent requests</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/consistency split (15), capacity maths (15), catalogue/search caching (15), inventory reservation and hot SKU (25), checkout saga/payments idempotency (20), sale-day failure handling (10).</p>
 <p>Closing: "Browsing is a caching and search problem at 100k views a second; checkout is a correctness problem at 10k orders a second. I keep them separate: CDN and index for catalogue with indicative prices, exact repricing and atomic inventory reservation at checkout, a saga across reservation, payment and confirmation with idempotency keys throughout, and bucketed counters or a sequencer for flash-sale SKUs. If anything must fail on sale day, it is recommendations and then checkout admission queues — never oversold stock or double charges."</p></article><nav class='pager'><a href='0010-design-a-social-news-feed.html'>&larr; Design a Social News Feed</a><a class='next' href='0012-design-hotel-booking-booking-com-like.html'>Design Hotel Booking (Booking.com-like) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-around-sale-day'>Sensitivity around sale day</a><a class='toc-3' href='#drill-payment-webhooks-arrive-twenty-minutes-late'>Drill: payment webhooks arrive twenty minutes late</a><a class='toc-3' href='#migration-to-bucketed-hot-sku-inventory'>Migration to bucketed hot-SKU inventory</a><a class='toc-3' href='#repricing-is-part-of-capacity-too'>Repricing is part of capacity too</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

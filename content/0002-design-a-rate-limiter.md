@@ -105,6 +105,35 @@ The strict check is a single Lua script in Redis so read-modify-write is atomic:
 
 **DDoS at 10x normal volume?** The limiter protects upstreams but the gateway itself needs edge absorption — CDN/WAF rate rules and anycast; application-layer limiting is not a DDoS defence.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: counters are cheap, exactness is not
+
+The baseline is $50{,}000$ requests/s at peak, about $5$ million live counters, and roughly $500$ MB of counter state. At $3\times$ traffic the gateway must judge $150{,}000$ requests/s; at $10\times$, $500{,}000$/s. If the active-key population grows in proportion, state rises to $15$ million counters ($1.5$ GB) and then $50$ million ($5$ GB), still shardable. The harder question is how many checks must be exact. Suppose strict rules cover $20\%$ of requests. Redis then executes $10{,}000$ Lua checks/s now, $30{,}000$/s at $3\times$, and $100{,}000$/s at $10\times$. If a security review makes every rule strict, those figures become $50{,}000$, $150{,}000$, and $500{,}000$ atomic operations/s, with hot API keys no longer spreading evenly across shards.
+
+Local buckets change the error term rather than abolishing cost. With $N$ gateway nodes syncing every $\Delta t$ seconds, a client bursting at rate $r$ can overshoot by approximately
+
+$$
+E_{\text{overshoot}} \approx N \cdot r \cdot \Delta t
+$$
+
+For $20$ nodes, a $100$-request/s client, and $\Delta t=0.1$ s, the bound is about $200$ extra admissions before nodes converge — tolerable against $1{,}000$/minute, unacceptable against ten login attempts in five minutes. Scaling to $200$ nodes at $10\times$ makes that same bound roughly $2{,}000$ unless sync intervals shrink or per-node sub-limits are assigned. Latency also tightens: the $2$ ms p99 budget leaves little room for a cross-AZ Redis hop plus TLS and queueing. What breaks first is therefore not memory but a hot strict key or tail latency in the Lua path; next comes over-admission from an enlarged local fleet. Sub-bucketing giant customers and keeping auth rules exact are the pressure valves.
+
+### Drill: one enterprise key melts its shard
+
+Simulate a partner retry storm that sends $30{,}000$ requests/s under a single API key while normal traffic continues. Alerts fire when that key exceeds five times its seven-day peak for three minutes, Redis Lua p99 crosses $2$ ms, shard CPU passes $75\%$, or the global $429$ rate doubles without a matching rise in distinct keys. The incident lead first enables pre-created sub-buckets for the key, splitting its allowance across eight counters, and asks the partner-success owner to contact the customer with the request IDs and retry guidance. If shard latency still climbs, ordinary API rules for that tenant fall back to local buckets with a conservative per-node allowance, while login and password-reset checks stay on Redis and fail closed. A temporary concurrency cap prevents retries from occupying upstream workers. Recovery is staged: remove the concurrency cap after fifteen minutes below thresholds, merge sub-bucket accounting in analytics, and only then restore the single exact counter. Any period of local fallback is reported as approximate enforcement, never silently treated as exact.
+
+### Rolling out a stricter login rule
+
+Security engineering owns the threat model, the API PM owns developer impact, the SRE lead owns enforcement switches, and Support owns macros for locked-out users. The rule begins in `log_only` for two weeks, segmented by account age, ASN, and geography so shared carrier NATs are visible before anyone is blocked. Next it enforces for $1\%$ of accounts, then $10\%$, $50\%$, and $100\%$, with at least one full weekday peak at each step. Success means credential-stuffing successes fall, legitimate login completion drops by no more than $0.2$ percentage points, and limiter-added p99 stays under $2$ ms. Abort to log-only if false-positive appeals exceed the pre-agreed daily threshold, challenge completion collapses, or fail-closed responses appear outside the auth surface. Rollback is a config version change, not a deploy, and the previous rule remains available for instant restoration.
+
+Cost is mostly gateway CPU and Redis operations, so the finance view should be cost per million admitted requests separated by strict and local checks. If strict coverage expands for security reasons, that unit cost will rise deliberately; the review should approve the security benefit explicitly rather than discovering it as an unexplained infrastructure increase.
+
+### Sources
+
+- [Stripe: Scaling your API with rate limiters](https://stripe.com/blog/rate-limiters)
+- [Google Cloud: Rate-limiting strategies and techniques](https://cloud.google.com/architecture/rate-limiting-strategies-techniques)
+
 ## Rubric and closing
 
 Rubric: requirements incl. fail-open/closed split (20), capacity and latency maths (15), algorithm comparison (25), atomicity and distribution (20), abuse layering (10), operability — config, log-only mode, headers (10).

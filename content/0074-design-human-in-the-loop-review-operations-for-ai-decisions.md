@@ -98,6 +98,29 @@ AWS: SQS + Step Functions queues, custom review queues (SageMaker Ground Truth/A
 
 **Prove review improves the model?** Track label yield and run periodic training ablations excluding review labels to quantify lift.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: reviewers do not shard like servers
+
+The staffing identity is unforgiving. At 210k items/day and 70 s median handling, the operation burns 4,083 reviewer-hours/day, or 628 reviewers at 6.5 productive hours before shrinkage. At $3\times$ volume (630k items/day) that becomes 12,250 hours and about 1,885 reviewers, costing roughly $233k/day at $19/h loaded; at $10\times$ (2.1M items/day) it is 40,833 hours, about 6,282 reviewers and $776k/day. Adding a realistic 15% shrinkage for breaks, training and absence lifts the $10\times$ roster toward 7,400 people.
+
+$$R=\frac{N \times t_h}{3600 \times 6.5 \times (1-s)}$$
+
+Tooling is the only lever that bends this curve without touching risk: cutting handling from 70 s to 55 s saves about $16.6k/day today, but $166k/day at $10\times$, which reframes console investment as the cheapest capacity. Conversely, the audit sample (2% of auto-decisions, 38k/day today) does not need to scale linearly — prevalence estimation needs absolute sample size per queue, so at $10\times$ a 0.5% sample gives the same precision per queue while freeing roughly 300k reviews/day; keeping 2% out of habit would waste about $110k/day. What breaks first is not aggregate headcount but scarce slices: certified reviewers for sensitive queues and low-resource languages cannot be hired at $10\times$ speed, so those queues breach SLA while the global average looks fine. Second, calibration: gold items at 5% of volume grow from 10.5k/day to 105k/day at $10\times$, and authoring fresh gold at that rate becomes a content operation of its own; kappa $\geq 0.7$ must be maintained per queue, not pooled. Third, queueing delay: at utilisation near 100%, waiting time explodes nonlinearly, so the 2.2$\times$ incident peak (462k items/day today, 4.62M at $10\times$ scale) must be absorbed by surge contracts and threshold policy, not by hoping reviewers type faster.
+
+### Failure drill: viral incident meets a vendor outage
+
+Scenario: a viral harmful-content event drives one queue to $2.2\times$ volume while the vendor supplying 40% of that queue's reviewers suffers an outage; high-risk SLA (95% within 4 h) is forecast to breach within two hours. Detection: queue-age p95 and projected SLA attainment per queue, reviewer login counts versus roster, and gold-item accuracy to confirm remaining reviewers are not rushing. Response, pre-authorised by the risk owner: raise auto-action thresholds only for low-severity classes in the affected queue, extend SLAs transparently for low-risk queues, pull surge capacity from the second vendor, and pause active-learning sampling (audit sampling continues, since it measures the error being risked). Rollback: thresholds return to baseline once queue age recovers for four consecutive hours, and every auto-actioned item above the old threshold is retrospectively sampled at 10% to price the error incurred. Pass criteria for the drill, run quarterly as a live-fire exercise on one queue: high-risk SLA held, no queue starves beyond max wait, kappa stays $\geq 0.7$, and the retrospective audit estimates added error cost within the pre-agreed incident budget.
+
+### Rollout and operating plan
+
+Phase 1 (review-operations lead + policy owner): queue taxonomy across the 9 queues, risk-based routing with priority ageing, evidence-bundle console; baseline SLA, handling time and agreement before any threshold changes. Phase 2 (workforce planner + vendor manager): gold-item calibration at 5%, forecasting by queue with seasonality and launch calendars, surge contracts with SLA penalties and bonuses. Phase 3 (model lead + risk owner): auto-decision threshold expansion per queue, each 1% of volume shifted priced against audited error cost (about $780/day saved per point today) rather than assumed free. Success gates: 95% of high-risk items inside 4 h, kappa $\geq 0.7$ per queue, reviewer cost per decision down 30% via tooling and sampling efficiency, appeal overturn rate stable. Abort triggers: kappa below 0.6 in any queue freezes threshold expansion there; attrition in graphic-content queues above the agreed ceiling triggers exposure-cap review before further volume is routed. Wellbeing limits are treated as capacity constraints in the roster model, not as discretionary benefits.
+
+### Sources
+
+- [NIST, AI Risk Management Framework (AI RMF)](https://www.nist.gov/itl/ai-risk-management-framework)
+- [Regulation (EU) 2024/1689 (EU AI Act), including Article 14 on human oversight](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

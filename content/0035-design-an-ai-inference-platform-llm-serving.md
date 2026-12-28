@@ -115,6 +115,35 @@ Reserve capacity for base load (savings plans/committed use), spot for batch; GP
 
 **GPU supply is cut 20% next quarter.** Protect interactive SLO, shed batch to APIs, tighten quotas by tenant priority, accelerate small-model routing; communicate token budgets before the cut lands.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Token growth, context growth and GPU count
+
+The platform baseline is $30\text{M}$ requests/day, 33B tokens/day, 9B output tokens/day, and about 312k output tokens/s at peak. The flagship share needs roughly 50 H100-class GPUs at peak and about 90 after headroom, redundancy, and residency pinning; the 8B specialists need about 12. Tripling demand gives 90M requests, 99B tokens/day, about 936k peak output tokens/s, roughly 150 flagship GPUs before headroom or 270 provisioned on the same policy, and about 36 specialist GPUs. At ten times, demand is 300M requests, 330B tokens/day, about 3.12M peak output tokens/s, around 500 flagship GPUs before headroom and 900 provisioned, plus roughly 120 specialist GPUs. Those numbers assume output length and model mix stay fixed, which is precisely what product changes violate.
+
+KV cache is the sharper sensitivity. For the stated 70B GQA model, KV memory is about 328 KB per token, so a 1,100-token request carries roughly 360 MB and 40 concurrent requests need about 14 GB before fragmentation and prefix sharing. Concurrency per GPU is bounded by
+
+$$
+C_{\max} \approx \frac{\text{usable KV memory}}{328\ \text{KB} \times \text{tokens per request}}.
+$$
+
+Double average context and concurrency halves even if decode throughput per token is unchanged; a single 200k-token request needs about 66 GB of KV, turning one tenant's prompt into a capacity event. At 3x traffic, warm headroom and model-load time break first because autoscaling cannot conjure loaded GPUs in seconds. At 10x, procurement, power, regional quota, and residency pinning dominate: regulated tenants cannot simply spill to whichever region has spare H100s. Cost follows utilisation, so batch backfill and routing easy requests to 8B models matter as much as kernel speed.
+
+### Drill: lose a flagship pool while KV occupancy is already high
+
+Drain one flagship pool during a simulated launch peak with KV occupancy above 85%, queue wait rising, and batch jobs running on spot capacity. Detection uses TTFT p95 against the 800 ms interactive target, inter-token latency, queue depth by tenant, KV occupancy, prefix-cache hit rate, 429 rate, and per-tenant quota consumption. Admission control should reject or queue low-priority work with retry-after rather than letting every interactive request miss TTFT. Batch is preempted first, embeddings and rerankers stay on their separate pools, and overflow goes to managed APIs only for tenants whose residency and data rules allow it. If the trigger is a bad quantisation or prompt-template deploy, rollback the model version and compare canary against control on queue wait, prefill time, cache hits, and quality smoke tests. The drill passes if paid interactive traffic keeps its SLO, no tenant exceeds quota by retrying, and billing records still reconcile tokens to GPU-seconds after the drain.
+
+### Rollout and capacity governance
+
+Deploy models by tenant percentage with automatic rollback on error rate, TTFT, output-quality smoke tests, and cost per million tokens. Platform engineering owns gateway quotas and admission control, model owners own eval gates, capacity planning owns reservations and spot strategy, security owns residency pins, and tenant teams own prompt budgets. Promote a pool when sustained utilisation is high enough to justify self-hosting, roughly above the 40-50% break-even band, while TTFT and error budgets hold through peak. Abort expansion if queue wait becomes the hidden latency, prefix-cache hits collapse after a template change, or a tenant's long-context usage crowds out interactive traffic. Publish daily token and cost attribution; otherwise every team experiences the platform as free until the GPU bill arrives.
+
+Embedding and reranker traffic should not be treated as rounding error. A retrieval product can issue many small embedding calls for every chat request, and reranking 100 documents per query may rival generation cost in aggregate. Give those pools their own quotas, batching windows, and latency budgets; otherwise a search launch can starve chat while every dashboard still labels the incident as an LLM-serving problem.
+
+### Sources
+
+- [Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+- [vLLM project](https://github.com/vllm-project/vllm)
+
 ## Rubric
 
 Token/KV capacity maths 25; batching and scheduling design 25; tenancy, quotas, cost attribution 20; rollout and failure handling 15; build-versus-buy economics 15.

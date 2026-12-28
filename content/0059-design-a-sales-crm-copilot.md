@@ -126,6 +126,29 @@ API check: CRM reads/writes go through Salesforce's versioned REST API resources
 
 **Customer asks for call data deletion.** Consent/deletion workflow removes recording, transcript, index entries, and derived summaries, with audit confirmation.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: transcription is linear, CRM write-back is not
+
+Scale reps and calls together. At $3\times$ — 6,000 reps, 60k calls/day, 300k emails/day — audio reaches 30k hours/day, transcription at $20\times$ realtime needs about 1,500 GPU/CPU-hours/day, summaries plus drafts total 210k LLM calls/day, and call-summary input alone is roughly 360M tokens/day. Time saved triples to 3,600 hours/day, about $216k/day at the hypothetical $60/hour. At $10\times$ (20k reps, 200k calls/day):
+
+$$A_{10\times}=200\mathrm{k}\times0.5\mathrm{h}=100\mathrm{k\ audio\ hours/day}\;\Rightarrow\;5{,}000\ \mathrm{transcription\ hours/day\ at\ }20\times$$
+
+Storage is trivial by comparison — transcripts grow from 800 MB/day to 2.4 GB and 8 GB/day — which is the trap: the cheap parts scale, the trust parts do not. First break is CRM API and permission sync: 100k account briefs/day at $10\times$ plus proposed updates from 200k calls will exhaust Salesforce-class API quotas and, worse, any lag between CRM sharing-rule changes and the permission-scoped index becomes a data-leak window multiplied across 20k reps. Incremental sync with tombstones and per-rep retrieval checks must be proven at that rate, not assumed. Second break is entity resolution: linking 1M emails/day to the right account/opportunity at even 99% accuracy misfiles 10k messages/day, each a potential confidentiality incident inside another customer's brief. Confidence-gated linking with rep confirmation stops being a nicety. Third, forecast and pipeline-risk labels do not scale with volume: 500k open opportunities scored nightly is easy compute, but won/lost reason quality, stage hygiene and rep gaming determine whether risk flags mean anything, and more reps means more heterogeneous selling motions for one model to average over. Segment-level calibration becomes mandatory.
+
+### Failure drill: brief leaks another customer's pricing
+
+Scenario: an email thread about a shared parent company is mislinked to a subsidiary account owned by a different rep; the pre-call brief cites the other customer's negotiated discount, and the rep nearly quotes it. Detection: canary accounts with unique marker strings planted in CRM/email fixtures, retrieval-audit sampling that checks every cited source's permissions against the requesting rep, and a one-click "this isn't my account" report whose rate is dashboarded per data source. Any confirmed cross-account citation is severity-one, because the failure mode is confidentiality, not quality. Containment: RevOps/CRM Platform freezes brief generation for the affected linking rule (not the whole copilot), purges derived briefs and index entries for the mislinked entities, and identifies every rep who viewed the brief from access logs so Sales Leadership can assess customer impact honestly. Degradation path: briefs fall back to CRM-only sources with citations, email/calendar content excluded, until entity-resolution precision on a labelled sample returns above the agreed bar. Rollback covers the linking model/config version and any proposed CRM updates sourced from mislinked calls, which are quarantined rather than applied. Pass criteria: canary leak detected by automated audit within one sync cycle, affected-brief enumeration complete within 2 hours, zero proposed updates from quarantined sources reaching CRM, and rep-facing communication sent that explains the freeze without blaming the reporting rep.
+
+### Rollout and operating plan
+
+Phase 1 (call summaries plus proposed updates, 200 volunteer reps): Sales Enablement owns adoption and the anti-surveillance charter, CRM Platform owns write-back audit; gate is summary acceptance above 60% and zero silent writes by construction. Phase 2 (account briefs with citations, one segment): Data/Privacy owns consent and retention rules per region, RevOps owns brief accuracy sampling; abort if citation-permission audit finds any cross-account source. Phase 3 (pipeline risk and forecast variance for managers, aggregate only): Sales Leadership owns how flags are used in reviews, with an explicit rule that disputing a flag carries no penalty; gate is flag precision measured against closed outcomes, not manager enthusiasm. Phase 4 (draft outreach at scale): Marketing/Compliance own claims library and suppression lists; no auto-send at any phase. Success metrics throughout: admin hours saved by time study, CRM completeness, forecast error by segment, draft edit rate — and a standing abort trigger if adoption drops after any manager-visibility change, because perceived surveillance is an existential risk to the data flywheel.
+
+### Sources
+
+- [Salesforce Developers, REST API resources guide](https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html)
+- [EUR-Lex, General Data Protection Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj)
+
 ## Rubric
 
 Adoption/trust design 25; permission-scoped data layer 20; proposed-write CRM quality 20; capacity/time-saving maths 15; forecast/risk explainability 20.

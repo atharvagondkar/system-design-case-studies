@@ -4,6 +4,9 @@
 <title>Design Ride-Hailing (Uber-like) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ride-hailing-uber-like">Design Ride-Hailing (Uber-like)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Ride-Hailing (Uber-like)</span></nav><div class='page-meta'>Core System Design · 1,782 words · ~9 min read</div><article><h1 id="design-ride-hailing-uber-like">Design Ride-Hailing (Uber-like)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Rider requests trip A→B, sees upfront fare/ETA, matched to nearby driver, live tracking, trip lifecycle (arriving, started, completed), payment, rating, receipt. Drivers go online, receive offers, navigate, earnings. Surge/dynamic pricing by supply-demand per area. Safety: trip sharing, SOS, driver/rider verification. Out of scope: mapping/routing engine internals, autonomous vehicles.</p>
@@ -147,7 +150,15 @@ Trip service: lifecycle, fare finalisation, payment, ratings, receipts
 Supply/demand service: zone ratios -&gt; surge multipliers -&gt; quotes + driver heatmaps</code></pre>
 <p>Geo index: drivers stored in S2/geohash cells in Redis-like store; location updates move driver between cells; matching queries neighbouring cells expanding until enough candidates.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Rider app] --quote: fare+surge--&gt; [Pricing: zone supply/demand]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">request (idempotent)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">batch-optimise in dense zones</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Rider app] --quote: fare+surge--&gt; [Pricing: zone supply/demand]
      | request (idempotent)                  |
      v                                       v
 [Matching svc] &lt;-candidates-- [Geo index: S2/geohash cells in Redis]
@@ -158,7 +169,7 @@ Supply/demand service: zone ratios -&gt; surge multipliers -&gt; quotes + driver
 [Live tracking pub/sub] &lt;--- trip state ------+
      |                                        v
      +--&gt; rider map                    [Trip svc -&gt; payment, rating]
-[City-sharded cells/trips]   [Safety: share link, SOS, verification]</code></pre>
+[City-sharded cells/trips]   [Safety: share link, SOS, verification]</code></pre></details></figure>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Matching quality.</strong> Nearest driver by straight-line distance is wrong (river, one-ways); pickup ETA via road network approximation ranks candidates. Batch matching: collect requests for a few seconds in a zone and solve assignment optimisation (min total pickup time) — better globally than greedy per-request, at small latency cost; used in dense areas/events. Acceptance prediction: offer order accounts for driver preferences/direction (destination filter), reducing declines. Fairness: idle-time and earnings balancing so new/returning drivers get trips; long-trip fairness after airport queues (FIFO queue zones).</p>
 <p><strong>Surge pricing.</strong> Multiplier from demand/supply ratio per zone with smoothing and caps; purpose is balancing (attract supply, defer discretionary demand), not pure extraction — show upfront fare, surge reason, notify-me-when-lower option. Driver incentives mirror rider surge so supply actually responds. Regulatory caps and emergency-event policies override algorithm. Oscillation control: hysteresis, gradual decay, zone size tuning (too small = noisy, too large = unfair).</p>
@@ -198,11 +209,26 @@ Supply/demand service: zone ratios -&gt; surge multipliers -&gt; quotes + driver
 <p><strong>Driver destination filter / going home?</strong> Preference input to scoring with usage limits so it does not cherry-pick the marketplace apart.</p>
 <p><strong>Upfront fare dispute (traffic)?</strong> Quote snapshot + route trace explain fare; adjustments policy for road closures/rider changes.</p>
 <p><strong>EV fleet constraints?</strong> Battery/range as driver state in matching; charging station routing between trips.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-cells-get-hot-before-stores-get-big">Sensitivity: cells get hot before stores get big</h3>
+<p>The baseline carries \(20\)M trips/day, \(2{,}000\) requests/s at peak, \(2\)M online drivers pinging every four seconds (\(500\)k location updates/s), \(200\)k tracking pushes/s and a naive \(100\)k routing queries/s if fifty candidates were scored exactly per request. At \(3\times\): \(60\)M trips/day, \(6{,}000\) requests/s, \(6\)M drivers, \(1.5\)M location updates/s, \(600\)k pushes/s and \(300\)k naive routing queries/s. At \(10\times\): \(200\)M trips/day, \(20{,}000\) requests/s, \(20\)M drivers, \(5\)M updates/s, \(2\)M pushes/s and a million routing queries/s:</p>
+<div class="math-display">\[R_{\text{naive}}=\lambda_{\text{request}}\times 50,\qquad L=\frac{N_{\text{drivers}}}{4\,\mathrm{s}}\]</div>
+<p>Latest-location memory is almost a rounding error by comparison — \(200\,\mathrm{MB}\) becoming \(600\,\mathrm{MB}\) and \(2\,\mathrm{GB}\) before replication. What breaks first is locality: a stadium cell holding \(5{,}000\) drivers turns candidate retrieval and batch assignment into a hotspot, while surge zones that are too small oscillate as demand and supply chase each other. Trip records grow from \(40\,\mathrm{GB/day}\) to \(120\) and \(400\,\mathrm{GB/day}\), manageable with city sharding. The design responses are approximate road-ETA from cell graphs with exact routing only for the chosen driver, batch matching windows in dense zones, adaptive ping frequency, and surge smoothing with hysteresis. Adding database capacity does none of that.</p>
+<h3 id="drill-stadium-exit-plus-a-city-shard-fault">Drill: stadium exit plus a city-shard fault</h3>
+<p>Rehearse \(30{,}000\) requests leaving one venue in fifteen minutes while one matching shard restarts. Detection: match p95 beyond the \(10\)-second target, offer acceptance falling below \(60\%\), driver location freshness worse than \(5\) seconds for on-trip drivers, double-assignment attempts rejected by compare-and-swap spiking, and surge multiplier changing more than twice in five minutes in adjacent zones. City operations opens designated pickup zones, pre-positions incentives and applies any regulatory or emergency fare cap. Engineering widens candidate radius, falls back from batch optimisation to greedy assignment for the affected cells, sheds idle-driver ping frequency from four to ten seconds while protecting on-trip tracking, and keeps assignment atomic even if that means queueing requests honestly. Rollback re-enables batch matching cell by cell after match p95 and acceptance recover for thirty minutes; abort and hold new requests with clear messaging if trip state cannot be persisted, because a matched ride that vanishes is a safety failure, not a latency event.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Roll matching changes out by zone type: airport queues, downtown grid and suburbs behave differently and should not share one launch verdict. Marketplace engineering owns matching and geo-index cells, pricing owns surge smoothing and caps, safety owns share-trip and SOS paths, city operations owns pickup zones and driver communication, and payments owns fare finalisation. Use geographic holdouts for at least two weekend peaks. Success means pickup ETA improves or holds, match p95 stays under \(10\) seconds in dense areas, driver earnings dispersion does not widen materially, and upfront fares are honoured. Abort if cancellations after assignment rise by a percentage point, if destination-filter abuse concentrates long trips on a few drivers, or if surge oscillation complaints cluster in newly sized zones.</p>
+<p>Shared rides and airport queues each bend the matching maths in opposite directions. Pooling turns assignment into route-insertion optimisation — every candidate rider adds detour checks against passengers already aboard — so compute per request rises sharply and only dense corridors justify it. Airports are the reverse: demand is predictable, supply queues for hours, and fairness (first-in-first-out with rematch priority after a rider cancellation) matters more than shaving seconds off pickup ETA. Electric fleets add state that decays: a driver at \(15\%\) charge is not equivalent supply for a \(40\,\mathrm{km}\) trip, so battery and charger proximity belong in matching features before low-charge drivers are offered trips they must decline. Fare disputes scale with trip volume even at a constant dispute rate; keeping the quote snapshot, route trace and surge inputs per trip turns most disputes into a lookup rather than an investigation. Safety tooling has a similar quiet scaling law — trip-share links and SOS events are rare per trip, but at \(20\)M trips/day even a \(0.01\%\) rate is \(2{,}000\) events/day needing staffed response paths.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://s2geometry.io/">S2 geometry library</a></li>
+<li><a href="https://h3geo.org/docs/core-library/overview/">H3 geospatial indexing overview</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/trip lifecycle (15), location/matching capacity maths (25), geo index + matching optimisation (25), surge/ETA/fare integrity (20), safety/fraud (10), failure isolation (5).</p>
 <p>Closing: "Drivers live in a geo-cell index fed by half a million location updates a second; matching retrieves candidates by cell, ranks by road-network pickup ETA, and in dense zones batches requests for a few seconds to optimise assignment globally. Assignment is atomic, fares are quoted upfront with surge from smoothed zone supply-demand, and trip state is a strict machine that survives phones dying. Cities shard independently, location frequency sheds before matching does, and safety tooling is part of the platform, not an afterthought."</p></article><nav class='pager'><a href='0023-design-food-delivery-doordash-swiggy-like.html'>&larr; Design Food Delivery (DoorDash / Swiggy-like)</a><a class='next' href='0025-design-web-search-crawler-index-ranking.html'>Design Web Search: Crawler + Index + Ranking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-cells-get-hot-before-stores-get-big'>Sensitivity: cells get hot before stores get big</a><a class='toc-3' href='#drill-stadium-exit-plus-a-city-shard-fault'>Drill: stadium exit plus a city-shard fault</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

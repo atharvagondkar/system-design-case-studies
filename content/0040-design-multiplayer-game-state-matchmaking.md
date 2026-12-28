@@ -113,6 +113,31 @@ Choose regions by player ping maps, not by cloud preference; server placement is
 
 **Reconnect abuse: players disconnect to dodge losses.** Abandonment counts as loss after grace period, escalating queue penalties, rating protection only for verified server-side failures.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: hosts, egress and the thin tails
+
+Tripling concurrency to $4.5$M players in match means $450{,}000$ concurrent $5$v$5$ matches and, at four matches per eight-core host, about $112{,}500$ hosts at peak. Raw snapshot egress scales from $1.5$ Tbps to $4.6$ Tbps, or roughly $0.9$ Tbps after the assumed $5\times$ delta-compression and relevance-culling gain; queue arrivals approach $75{,}000$ players/s. Regional fleets, not the matcher algorithm, become the procurement problem, because warm capacity must exist where ping is acceptable rather than wherever hosts are cheap. At $10\times$ — $15$M concurrent, $1.5$M matches, $375{,}000$ hosts, $15$ Tbps raw and about $3$ Tbps culled — tick CPU is the binding constraint: every match must simulate inside $15.6$ ms at $64$ Hz, so packing more matches per host trades directly against hit-registration quality. Matchmaking also changes character. Median bands fill instantly, but the top $0.1\%$ band grows in absolute numbers while remaining thin per region, mode and input pool; splitting queues by platform or input method can make a bigger game feel emptier at the extremes. Cost per concurrent player-hour, not DAU, is the number finance should watch.
+
+$$Hosts_{peak} \approx \frac{Players_{concurrent}}{10 \times MatchesPerHost} = \frac{1{,}500{,}000}{40} \approx 37{,}500$$
+
+Any sensitivity that changes tick rate, players per match or matches per host moves this denominator, and with it the entire regional fleet bill.
+
+### Failure drill: an AZ loss during ranked peak
+
+Simulate losing one availability zone holding $20\%$ of a region's ranked matches at evening peak. Detection is immediate and specific: game-server health failures above $2\%$ of the regional fleet in two minutes, allocator success rate below $98\%$, and queue p95 for median skill crossing $60$ s. Existing matches on surviving hosts continue untouched; matches on lost hosts restore from five-second snapshots onto standby capacity where state is intact, otherwise they void with no rating change and no abandonment penalty. New ranked allocation pre-empts casual warm pools, casual tick rate may drop before ranked does, and cross-region overflow is offered only with the ping consequence shown to the player. Rollback here means draining the impaired zone from allocation until host health, snapshot restore time and tick overruns return to baseline for thirty minutes. The drill passes if no player is charged a loss for a server failure, reconnect succeeds within $30$ s for restored matches, and matchmaker shards for other regions show no queue contagion. Rating integrity is audited afterwards from server-signed results alone.
+
+### Rollout and ownership
+
+Roll netcode, matchmaking and rating changes separately, because each has a different blast radius. A new matcher policy shadows live queues first, scoring the matches it would have formed against actual wait time, skill spread and predicted win probability; then it serves one casual mode in one region, then ranked off-peak, then ranked peak. Gameplay engineering owns simulation and tick budget, matchmaking owns queue quality, live operations owns fleet capacity and incident policy, and anti-cheat owns detection thresholds and ban waves. Promotion gates: median-skill queue p95 under $60$ s, expected win probability concentrated near $50\%$, tick overruns below $0.1\%$ of ticks, disconnect and reconnect success at baseline, and no rise in one-sided match rate. Abort if top-band waits double, party-versus-solo fairness complaints spike with telemetry to match, or server CPU headroom falls under $20\%$ at peak. Seasonal resets and placement changes are announced as rating events, never smuggled in as matcher tweaks.
+
+Seasonal content releases distort every average in this plan, because a new mode splits queues while a ranked reset floods placement matches with high-uncertainty players. Capacity and matcher tuning therefore need event calendars: warm pools sized for launch weekends, placement pools monitored separately, and rating-change communications prepared before queues lengthen. Treating launch day as ordinary peak traffic guarantees that the players most eager to return meet the worst matchmaking of the season.
+
+### Sources
+
+- [Agones game server fleet documentation](https://agones.dev/site/docs/getting-started/create-fleet/)
+- [Microsoft Research, TrueSkill 2 rating system](https://www.microsoft.com/en-us/research/wp-content/uploads/2018/03/trueskill2.pdf)
+
 ## Rubric
 
 Matchmaking quality/wait tradeoff 25; authoritative simulation and netcode 25; fleet capacity maths 20; rating and integrity 15; failure/reconnect handling 15.

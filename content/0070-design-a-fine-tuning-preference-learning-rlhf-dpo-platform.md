@@ -97,6 +97,31 @@ AWS: SageMaker HyperPod / EKS with FSx for Lustre, S3 checkpoints. GCP: Agent Pl
 
 **When is PPO worth it over DPO?** When online exploration or multi-step reward matters and you can afford reward-model ops; otherwise DPO's stability wins.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: data and evaluation saturate long before the GPU fleet
+
+Hold the fleet at 256 H100s and the flagship cycle at 1,344 GPU-hours (64 GPUs $\times$ 18 h SFT plus 32 $\times$ 6 h DPO). Usable capacity at the 65% utilisation guardrail is:
+
+$$256\times730\times0.65\approx121{,}472\ \text{used GPU-hours/month}$$
+
+or roughly 90 flagship-equivalent cycles/month if nothing else ran — which is precisely the current 90 runs/month, except real runs are mostly smaller than flagship, so today's queue works only because the mix is heterogeneous. At $3\times$ demand, 270 runs/month with up to 36 concurrent, the same fleet either triples queue wait (breaking the five-day idea-to-evaluated-checkpoint objective) or needs roughly 768 GPUs at about \$1.07M/month; at $10\times$, 900 runs/month and 120 concurrent, roughly 2,560 GPUs and about \$3.55M/month at the blended \$1.90/GPU-hour. Those are purchasable numbers. The unpurchasable ones scale with run count, not GPU count.
+
+Human preference data is the clearest: 60k human-labelled pairs at \$1.20 is \$72k per flagship run, dwarfing its \$3.9k of compute. If flagship-style runs scale with total runs, annotation spend and annotator capacity — including agreement auditing and guideline fixes for low-agreement slices — become the budget and the bottleneck, and the temptation to substitute unfiltered synthetic pairs grows exactly as verifier bias risk does. Checkpoint storage follows: keeping three 140 GB checkpoints per 70B run is 420 GB per run, so 90 runs/month is an upper bound near 37.8 TB/month of retained checkpoints before cold-storage lifecycle, rising toward 113 TB at $3\times$ and 378 TB at $10\times$ if model size mix held. Worse, simultaneous saves collide: 12 concurrent runs checkpointing at once move about 1.68 TB in one wave; 120 concurrent runs move roughly 16.8 TB, turning storage bandwidth into a training-throughput tax unless saves are staggered and throttled. Finally, evaluation: every candidate needs capability, safety, refusal-calibration and product suites plus a 500-prompt length-controlled human win-rate read, so eval throughput and human raters, not trainers, set the promotion rate at scale.
+
+### Failure drill: DPO learns verbosity and the aggregate score applauds
+
+Scenario: a new synthetic-pair pipeline quietly favours longer, more confident-sounding answers; the DPO run's raw win rate climbs, product-task scores hold, but length-controlled win rate is flat and refusal calibration on borderline prompts drifts toward over-compliance. Detection is designed into the gates: length-controlled human evaluation on 500 prompts, safety-suite slice reporting rather than aggregates, response-length distribution monitoring in shadow deployment at 1% traffic, and pair-margin/length-correlation statistics computed before training starts. In the drill, a deliberately length-confounded pair set must be caught either at pair-construction audit or at the promotion gate — promotion on aggregate score alone is the failure being tested. Response: the checkpoint is blocked in the registry, serving stays on the previous promoted model, the pair set is rebuilt with margin filtering and length-matched sampling, and the rerun uses stronger SFT regularisation data or a lower effective step count, with beta and reference-model choice reviewed as config, not folklore. Pass criteria: the confounded checkpoint never reaches shadow traffic beyond the drill's controlled slice, the blocking gate cites the length-controlled metric explicitly, rollback to the prior checkpoint is a registry operation completed in under an hour, and the incident produces a permanent pair-construction check.
+
+### Operating plan: quotas, data budgets and promotion discipline
+
+The platform lead owns the orchestrator, GPU quotas and preemption classes; the data lead owns versioned SFT/preference sets, decontamination and annotator quality; the eval lead owns capability/safety/product suites and length-controlled win-rate methodology; product model owners own promotion decisions for their models within the gates. Roll out self-serve access team by team, each first reproducing an existing model end-to-end from config plus data snapshot before receiving quota. Gates for widening access: GPU utilisation above 65% without queue-wait SLO breaches for small teams, every promoted checkpoint carrying a model card with data versions and eval deltas, safety suite no regression beyond noise, general-capability drop under one point. Abort or freeze a team's quota expansion if a checkpoint is promoted around a gate, if eval contamination is found in a training set, or if human-data spend grows without corresponding win-rate improvement — that pattern means buying labels instead of fixing guidelines. Monthly review tracks cost per evaluated checkpoint, split into compute, human data and evaluation, so the dominant line is never a surprise.
+
+### Sources
+
+- [Rafailov et al., Direct Preference Optimization (arXiv:2305.18290)](https://arxiv.org/abs/2305.18290)
+- [Hugging Face TRL documentation](https://huggingface.co/docs/trl/index)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

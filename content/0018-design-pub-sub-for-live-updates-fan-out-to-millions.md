@@ -117,6 +117,38 @@ Gateway death: clients reconnect (jitter) to other gateways, resume by seq; subs
 
 **Ordering across topics?** Not guaranteed; embed timestamps/versions in payload if client must merge.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Fan-out arithmetic and the egress bill
+
+The baseline is $50$ million concurrent connections, $100{,}000$ published events/s, average fan-out of $1{,}000$, hence $100$ million deliveries/s and, at $500$ B each, $50$ GB/s or $400$ Gbps of egress. Gateways holding $500{,}000$ to $1$ million connections imply $50$–$100$ servers minimum and roughly three times that provisioned. Triple connections and deliveries together and the system faces $150$ million sockets, $300$ million deliveries/s and $150$ GB/s egress. Gateway count rises to perhaps $450$–$900$ provisioned, but the harder problem is subscription churn and reconnect behaviour: $150$ million clients each interested in about $20$ topics is $3$ billion logical subscriptions, tolerable only because brokers track gateway-level interest, not per-user lists.
+
+At $10\times$:
+
+$$
+500\mathrm{M\ connections},\qquad
+1\mathrm{B\ deliveries/s}\times500\ \mathrm{B}=500\ \mathrm{GB/s}=4\ \mathrm{Tbps}
+$$
+
+A single hot topic with $20$ million subscribers at ten updates/s already needs $200$ million deliveries/s and $100$ GB/s; scale that audience tenfold and coalescing stops being an optimisation and becomes the product. Sending the latest score four times per second per subscriber still multiplies by audience, so delta encoding, binary framing and CDN snapshot polling for overflow are economic necessities. What breaks first is egress cost and gateway memory for send queues, followed by relay-tree imbalance when one region holds a disproportionate share of fans. Publishers remain easy to protect: ingest acknowledges at the broker and never waits for a phone on a train to acknowledge a score tick.
+
+### Drill: a goal, then a gateway availability zone fails
+
+During a final, drop one gateway AZ holding several million subscribers seconds after a goal event. Detection: connection count falls off a cliff, reconnect attempts exceed five times baseline, per-topic sequence gaps appear in client telemetry, and surviving gateways show send-queue depth and coalescing rates climbing. Load balancers steer reconnects with jitter enforced by client backoff; admission control sheds new low-priority subscriptions to CDN snapshot polling while protecting already-connected clients. Gateways replay from per-topic ring buffers where `last_seq` is recent, otherwise send a snapshot with a resync marker rather than pretending continuity. Important alerts also go through the mobile push bridge, because a dead WebSocket must not swallow a goal notification. Recovery requires reconnect rate normal, p95 publish-to-subscriber latency back under one second, duplicate deliveries deduplicated by sequence, and no gateway above its per-connection byte budget.
+
+### Rolling out harder coalescing for mega-topics
+
+Real-time platform owns gateways and relays; product owns which topics may coalesce and how stale a score may feel; mobile engineering owns reconnect jitter and snapshot fallback; SRE owns event-day pre-scaling. Start with a high-volume but non-final match, capping score updates at four per second per subscriber and comparing perceived freshness, egress per connected user, battery complaints and alert latency against control. Success is at least a $40\%$ egress reduction on the hot topic with p95 latency still under one second and no increase in sequence-gap resyncs. Abort if clients show visibly stale scores beside broadcast, if coalescing accidentally applies to at-least-once alert topics, or if slow-consumer evictions rise. The policy is per topic class, reviewed before each marquee event, and never improvised mid-final by whoever is holding the pager.
+
+### Presence is not the same as interest
+
+It is tempting to reuse connection state for presence, typing indicators or viewer counts, but each has different freshness and privacy properties from topic subscription. Viewer counts for a hot topic can be approximated from gateway aggregates with deliberate rounding; exact counts invite both cost and manipulation. Presence should expire aggressively and never be inferred from a socket that a mobile operating system has quietly frozen. Keeping these signals separate prevents a fan-out system optimised for scores from becoming an accidental surveillance system for people.
+
+### Sources
+
+- [RFC 6455, The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455)
+- [Firebase documentation, Cloud Messaging](https://firebase.google.com/docs/cloud-messaging)
+
 ## Rubric and closing
 
 Rubric: requirements/delivery classes (15), fan-out and bandwidth maths (25), tree distribution + gateway aggregation (25), backpressure/coalescing (15), resume/ordering (10), failure/shedding (10).

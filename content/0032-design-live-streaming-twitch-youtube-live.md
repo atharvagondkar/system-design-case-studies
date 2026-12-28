@@ -116,6 +116,35 @@ Managed IVS-style ingest wins until transcode customisation or egress pricing at
 
 **Chat raid with 20k bot accounts.** Account-age and follower-only modes, per-IP/ASN rate limits, shadow-drop filtered messages so bots get no signal, human mods get a bulk-action queue.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Viewer growth and creator growth are different incidents
+
+At baseline, 50k concurrent streams ingest about 300 Gbps, a full rendition ladder would produce roughly 570 Gbps into origin, 2M viewers at $2.5\ \text{Mbps}$ average require 5 Tbps egress, and storage before expiry is about 513 TB/day. If viewers triple to 6M while creators stay fixed, egress rises to about 15 Tbps, but ingest and transcoding barely move; the bill and CDN contracts break first. If creators also triple to 150k streams, ingest reaches roughly 900 Gbps, full-ladder output about 1.71 Tbps, and daily stored media about 1.54 PB. At ten times both dimensions, the design faces 500k streams, 3 Tbps ingest, 20M viewers, 50 Tbps egress, and about 5.13 PB/day before VOD expiry. No single scaling knob covers that: egress is a CDN and codec problem, creator growth is an ingest and transcode-scheduling problem.
+
+Egress cost sensitivity can be written as
+
+$$
+\text{egress} = \text{viewers} \times \text{average bitrate} \times (1-\text{cache offload benefit on origin}),
+$$
+
+with the last term affecting origin rather than viewer-facing delivery. Cutting average bitrate from 2.5 Mbps to 1.75 Mbps through AV1 on popular streams and saner mobile defaults saves about 1.5 Tbps at baseline and 15 Tbps at 10x viewer scale. Just-in-time transcoding matters most in the long tail: if the median stream has 12 viewers, producing five renditions for every creator wastes encode capacity that a viral stream later needs. Chat is the hidden fan-out: average volume near 333 messages/s is trivial, while one viral channel at 50k messages/s can exceed the video control plane if it shares queues or databases with playback.
+
+### Drill: a final goes viral while one CDN region degrades
+
+Replay a stream growing from 1k to 800k viewers in three minutes while injecting manifest 5xx errors and cache misses in one region. Page on rebuffering above 0.5% of watch time, segment age at the packager above two segment durations, manifest error rate above 0.1%, cache hit ratio falling by more than 5 percentage points, or glass-to-glass delay above 8 seconds in standard mode and 2 seconds in low-latency mode. Mitigation is to steer affected ASNs to the second CDN, pin current segments at mid-tier caches, serve slightly stale manifests rather than errors, collapse origin requests, and pre-warm the next rendition segments. Degrade deliberately: drop 1080p before delaying segments, switch chat to slow mode with sampled display, and pause VOD post-processing and fingerprint backfills. Rollback means reverting the steering or packager release that preceded the errors, not restarting ingest for creators who are already live. The drill succeeds if playback starts recover, rebuffering returns under target, and chat degradation does not leak into video latency.
+
+### Launch plan for low-latency mode
+
+Enable partial-segment low-latency playback for internal channels, then small interactive categories, then partner events with rehearsed rollback to standard 2-second segments. Ingest engineering owns SRT/RTMP stability, transcoding owns ladder policy, playback owns player ABR behaviour, CDN operations owns steering and cache-hit targets, and trust-and-safety owns fingerprint muting and takedown slates. Promote a cohort when p95 delay meets its tier target, rebuffering stays below 0.5%, startup failure does not rise against control, and cost per viewer-hour is inside the approved envelope. Abort if delay improves only by pushing rebuffering up, if manifest request rate threatens origin, or if takedown-to-slate exceeds one segment. A latency feature that makes the biggest event fragile is not ready, however good the median stream looks.
+
+Retention policy is another cost lever with product consequences. Keeping partner VOD for 60 days at the baseline storage rate implies roughly 30 PB before replication and expiry, while non-partner 14-day retention is far smaller but still material. Tier older VOD to colder storage, delete unwatched renditions before deleting source, and regenerate a rendition on demand when a long-tail replay suddenly matters.
+
+### Sources
+
+- [RFC 8216, HTTP Live Streaming](https://datatracker.ietf.org/doc/html/rfc8216)
+- [Apple, HLS authoring specification for Apple devices](https://developer.apple.com/streaming/hls-authoring-specification-for-apple-devices.html)
+
 ## Rubric
 
 Capacity maths with ladder/egress numbers 25; ingest-transcode-CDN architecture 25; latency tier trade-offs 15; chat and moderation separation 15; failure and hot-stream handling 10; cost awareness 10.

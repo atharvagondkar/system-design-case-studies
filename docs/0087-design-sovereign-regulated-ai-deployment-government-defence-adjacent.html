@@ -4,6 +4,9 @@
 <title>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-sovereign-regulated-ai-deployment-government-defence-adjacent">Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</span></nav><div class='page-meta'>AI System Design · 1,827 words · ~9 min read</div><article><h1 id="design-sovereign-regulated-ai-deployment-government-defence-adjacent">Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A government/defence-adjacent organisation needs sovereign AI deployment: classified-adjacent data, accredited enclave, air-gapped or restricted networks, supply-chain assurance and personnel controls — capability without compromising sovereignty.</p>
@@ -135,13 +138,36 @@
 <tr><td>Audit</td><td>100% admin and model-access logging to sovereign SIEM</td><td>Retention per records schedule</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Accredited enclave (sovereign cloud/on-prem, separated network)
+<figure class="diagram"><svg viewBox="0 0 860 572" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Accredited enclave (sovereign cloud/on-prem, separated network)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Model supply chain: provenance, scanning, reproducible builds, SBOM</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Cleared users (hardware tokens, least privilege, two-person rule)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">AI workloads (doc analysis, translation, logistics support)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Classification tags + cross-domain guard + DLP (default-deny egress)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Sovereign SOC, in-enclave vuln management, exercised incident plan</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">Updates: quarterly accredited bundles + pre-approved emergency path</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Accredited enclave (sovereign cloud/on-prem, separated network)
 Model supply chain: provenance, scanning, reproducible builds, SBOM
 Cleared users (hardware tokens, least privilege, two-person rule)
   -&gt; AI workloads (doc analysis, translation, logistics support)
 Classification tags + cross-domain guard + DLP (default-deny egress)
 Sovereign SOC, in-enclave vuln management, exercised incident plan
-Updates: quarterly accredited bundles + pre-approved emergency path</code></pre>
+Updates: quarterly accredited bundles + pre-approved emergency path</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design Sovereign / Regulated AI Deployment (Government &amp; Defence-Adjacent)” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -180,6 +206,20 @@ Updates: quarterly accredited bundles + pre-approved emergency path</code></pre>
 <p><strong>Model memorises enclave document — detection?</strong> Canary strings, extraction red-teaming, output filtering by classification tag; retraining data governance review.</p>
 <p><strong>Cleared staff shortage?</strong> Train-the-trainer, automation of routine ops, vendor staff only where clearance and contract allow — plan assumes scarcity.</p>
 <p><strong>Allied interoperability request?</strong> Cross-domain guard review per data type; share models/evals only under formal agreement.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-cleared-people-saturate-before-gpus-do">Sensitivity: cleared people saturate before GPUs do</h3>
+<p>The baseline is 96 GPUs, 8,000 cleared users across two data centres, and roughly $410k/month fully loaded, i.e. about $51 per cleared user per month before the 30–50% cleared-staffing premium is separated out. Holding workload mix (document analysis, translation, logistics support) and utilisation constant gives a deliberately naive linear bound:</p>
+<div class="math-display">\[C(k)\approx k\times \$410\mathrm{k/month},\qquad G(k)=96k\ \mathrm{GPUs},\qquad U(k)=8{,}000k\ \mathrm{users}\]</div>
+<p>At \(k=3\): 288 GPUs, 24,000 users and about \(1.23M/month. At\)k=10$: 960 GPUs, 80,000 users and about $4.1M/month. Neither figure is a forecast, because three costs refuse to scale linearly. First, power, cooling and physically separated space arrive in tranches: 960 GPUs cannot be absorbed by the original two halls merely by buying cards, so facilities lead time, not GPU purchase orders, sets the \(10\times\) schedule. Second, quarterly access recertification is human work. If each recertification plus exception handling averages only 15 minutes of reviewer and manager time, the baseline consumes \(8{,}000\times0.25=2{,}000\) hours per quarter; \(3\times\) needs 6,000 hours and \(10\times\) needs 20,000 hours, roughly 12 full-time equivalents doing nothing else. Third, 100% admin and model-access logging into the sovereign SIEM grows with users and with model calls, while cleared SOC analysts who can legally see the content do not grow at market speed. What breaks first at \(3\times\) is therefore the authorising and review pipeline — provenance review of new model bundles, recertification queues, SOC triage — showing up as onboarding delay rather than inference latency. At \(10\times\) the binding constraint becomes cleared labour supply itself: automation and train-the-trainer help, but two-person rules for sensitive operations impose a hard floor of cleared pairs per shift per site, and diluting that rule to save money would void the accreditation premise. The honest lever at \(10\times\) is federation into additional accredited enclaves with cross-domain guards, accepting duplicated fixed costs per enclave in exchange for keeping each authorisation boundary reviewable.</p>
+<h3 id="failure-drill-quarterly-bundle-contains-a-poisoned-model-artefact">Failure drill: quarterly bundle contains a poisoned model artefact</h3>
+<p>Scenario: a quarterly accredited bundle passes malware scanning, but a translation model in it has subtly memorised canary strings planted in enclave evaluation data, indicating training-data contamination or a supply-chain substitution; simultaneously its SBOM hash matches the manifest, so the failure is provenance, not file corruption. Detection: pre-production canary-extraction red-team must show zero verbatim canary reproduction above a pre-set threshold (any exact canary at temperature 0 is a stop), weight-hash comparison against the independently rebuilt artefact, and behaviour diffing on the enclave eval set with a greater than 2-point accuracy swing on any language pair treated as suspect. Containment is to quarantine the bundle in the staging enclave, keep production on the previous accredited bundle, revoke the bundle-signing approval, and notify the authorising official within the incident-plan window rather than waiting for the quarterly review. Rollback is trivial technically — the prior bundle never left production — but the programme must also re-verify every artefact from the same supplier lot and re-run extraction tests on models already live. Pass criteria: drill completes with no production exposure, quarantine decision within four working hours of the canary hit, a written provenance finding the authorising official accepts, and a re-issued bundle only after independent rebuild reproduces the weights. If any canary reaches production, the drill is failed regardless of detection speed.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase A (authorising official and chief security architect own): classification and data-flow design, provenance standards, and the accreditation evidence plan; gate is written authorisation to build, abort if connectivity assumptions (air-gap versus data diode) remain undecided. Phase B (enclave platform lead and sovereign SOC lead own): build one data centre, cleared operations rota, SIEM ingestion and the emergency-patch path; gates are penetration-test findings closed or formally risk-accepted, restore-from-backup demonstrated inside the enclave, and two-person-rule coverage for every shift. Phase C (use-case owners with cleared linguist/analyst leads own): onboard document analysis first, then translation, then logistics support, each per classification level; success metrics are task accuracy against the incumbent manual process on enclave eval sets, zero verified egress outside the boundary, and recertification completion above 98% on time. Abort or pause triggers: any unverified data flow, canary leakage, SOC alert backlog older than the agreed triage SLA for two consecutive weeks, or cleared-staff attrition that breaks shift pairing. Expansion to the second data centre and to \(3\times\) user numbers requires a fresh capacity tranche decision, not a quiet over-subscription of the first enclave.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final">NIST SP 800-53 Rev. 5, security and privacy controls catalogue</a></li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -192,7 +232,7 @@ Updates: quarterly accredited bundles + pre-approved emergency path</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Sovereign AI is an accreditation and supply-chain programme with models inside it. Provenance, boundary verification and cleared operations decide success; capability claims wait for enclave evals.</p></article><nav class='pager'><a href='0086-design-permission-aware-enterprise-search-beyond-rag.html'>&larr; Design Permission-Aware Enterprise Search (Beyond RAG)</a><a class='next' href='0088-design-an-sre-incident-response-ai-copilot.html'>Design an SRE / Incident-Response AI Copilot &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-cleared-people-saturate-before-gpus-do'>Sensitivity: cleared people saturate before GPUs do</a><a class='toc-3' href='#failure-drill-quarterly-bundle-contains-a-poisoned-model-artefact'>Failure drill: quarterly bundle contains a poisoned model artefact</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

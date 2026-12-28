@@ -4,6 +4,9 @@
 <title>Design an AI Inference Platform (LLM Serving) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-ai-inference-platform-llm-serving">Design an AI Inference Platform (LLM Serving)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design an AI Inference Platform (LLM Serving)</span></nav><div class='page-meta'>Core System Design · 1,970 words · ~10 min read</div><article><h1 id="design-an-ai-inference-platform-llm-serving">Design an AI Inference Platform (LLM Serving)</h1>
 <blockquote>Hypothetical teaching numbers for case 35; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a multi-tenant platform serving several LLMs (chat, embeddings, rerankers) to internal product teams, with quotas, cost attribution, and SLOs per tenant. Objective: p95 time-to-first-token under 800 ms for interactive traffic, predictable cost per million tokens, no tenant able to starve others. Constraints: GPUs are scarce and expensive; models range from 8B to 70B parameters; some tenants need data residency; batch jobs must not hurt interactive latency.</p>
@@ -149,12 +152,41 @@ requests(request_id, tenant_id, model, in_tokens, out_tokens, ttft_ms, total_ms,
 deployments(model_id, version, weights_ref, quantisation, replicas, state)</code></pre>
 <p>Usage records are written asynchronously from the serving path; billing must never add latency to token generation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client -&gt; gateway (auth, token quota, routing by model tier)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">gateway (auth, token quota, routing by model tier)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">model pools: continuous batching + paged KV cache</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">flagship 70B pool (prefix cache, speculative decoding)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">8B specialist pool |- batch pool (spot, preemptible)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Admission control on KV occupancy</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">429 + retry-after when full</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Per-request TTFT/token/cost records</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">billing + capacity planning</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client -&gt; gateway (auth, token quota, routing by model tier)
   -&gt; model pools: continuous batching + paged KV cache
      |- flagship 70B pool (prefix cache, speculative decoding)
      |- 8B specialist pool      |- batch pool (spot, preemptible)
 Admission control on KV occupancy -&gt; 429 + retry-after when full
-Per-request TTFT/token/cost records -&gt; billing + capacity planning</code></pre>
+Per-request TTFT/token/cost records -&gt; billing + capacity planning</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Gateway handles auth, tenant quota (token-bucket per tenant per model), request validation, and routing to a model pool. Each pool runs an inference engine with continuous batching and paged attention (vLLM/TensorRT-LLM class): requests join the running batch at each decode step instead of waiting for a fixed batch to finish, which is what makes GPU utilisation and latency compatible. Prefix caching reuses KV for shared system prompts — with a 600-token shared prompt across tenants of the same product, prefill cost drops sharply. Speculative decoding with a small draft model is enabled where acceptance rates justify it, measured per model pair.</p>
 <p>Scheduling separates latency classes: interactive requests preempt batch; batch runs on spare capacity and spot GPUs with checkpointed progress. Admission control rejects or queues when KV cache occupancy exceeds a threshold, returning 429 with retry-after rather than letting TTFT collapse for everyone. Autoscaling signals are queue depth and KV occupancy, not CPU; scale-up is slow (model load minutes), so keep warm headroom for the flagship and pre-warm before known launches. Model rollout is canary by tenant percentage with automatic rollback on error rate, TTFT, or output-quality smoke tests. Embeddings and rerankers run on separate cheaper pools so a chat spike cannot starve retrieval.</p>
@@ -189,12 +221,28 @@ Per-request TTFT/token/cost records -&gt; billing + capacity planning</code></pr
 <p><strong>A tenant wants 200k context.</strong> Price it: KV memory per request limits concurrency, so offer a dedicated long-context pool with its own quota and rate; suggest retrieval/chunking if the use case allows.</p>
 <p><strong>How do you cut cost 30%?</strong> Raise utilisation via batch backfill, route easy requests to the 8B model with a classifier, quantise flagship weights (FP8) after eval, and expand prefix caching. Verify quality on eval sets per change.</p>
 <p><strong>GPU supply is cut 20% next quarter.</strong> Protect interactive SLO, shed batch to APIs, tighten quotas by tenant priority, accelerate small-model routing; communicate token budgets before the cut lands.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="token-growth-context-growth-and-gpu-count">Token growth, context growth and GPU count</h3>
+<p>The platform baseline is \(30\text{M}\) requests/day, 33B tokens/day, 9B output tokens/day, and about 312k output tokens/s at peak. The flagship share needs roughly 50 H100-class GPUs at peak and about 90 after headroom, redundancy, and residency pinning; the 8B specialists need about 12. Tripling demand gives 90M requests, 99B tokens/day, about 936k peak output tokens/s, roughly 150 flagship GPUs before headroom or 270 provisioned on the same policy, and about 36 specialist GPUs. At ten times, demand is 300M requests, 330B tokens/day, about 3.12M peak output tokens/s, around 500 flagship GPUs before headroom and 900 provisioned, plus roughly 120 specialist GPUs. Those numbers assume output length and model mix stay fixed, which is precisely what product changes violate.</p>
+<p>KV cache is the sharper sensitivity. For the stated 70B GQA model, KV memory is about 328 KB per token, so a 1,100-token request carries roughly 360 MB and 40 concurrent requests need about 14 GB before fragmentation and prefix sharing. Concurrency per GPU is bounded by</p>
+<div class="math-display">\[C_{\max} \approx \frac{\text{usable KV memory}}{328\ \text{KB} \times \text{tokens per request}}.\]</div>
+<p>Double average context and concurrency halves even if decode throughput per token is unchanged; a single 200k-token request needs about 66 GB of KV, turning one tenant's prompt into a capacity event. At 3x traffic, warm headroom and model-load time break first because autoscaling cannot conjure loaded GPUs in seconds. At 10x, procurement, power, regional quota, and residency pinning dominate: regulated tenants cannot simply spill to whichever region has spare H100s. Cost follows utilisation, so batch backfill and routing easy requests to 8B models matter as much as kernel speed.</p>
+<h3 id="drill-lose-a-flagship-pool-while-kv-occupancy-is-already-high">Drill: lose a flagship pool while KV occupancy is already high</h3>
+<p>Drain one flagship pool during a simulated launch peak with KV occupancy above 85%, queue wait rising, and batch jobs running on spot capacity. Detection uses TTFT p95 against the 800 ms interactive target, inter-token latency, queue depth by tenant, KV occupancy, prefix-cache hit rate, 429 rate, and per-tenant quota consumption. Admission control should reject or queue low-priority work with retry-after rather than letting every interactive request miss TTFT. Batch is preempted first, embeddings and rerankers stay on their separate pools, and overflow goes to managed APIs only for tenants whose residency and data rules allow it. If the trigger is a bad quantisation or prompt-template deploy, rollback the model version and compare canary against control on queue wait, prefill time, cache hits, and quality smoke tests. The drill passes if paid interactive traffic keeps its SLO, no tenant exceeds quota by retrying, and billing records still reconcile tokens to GPU-seconds after the drain.</p>
+<h3 id="rollout-and-capacity-governance">Rollout and capacity governance</h3>
+<p>Deploy models by tenant percentage with automatic rollback on error rate, TTFT, output-quality smoke tests, and cost per million tokens. Platform engineering owns gateway quotas and admission control, model owners own eval gates, capacity planning owns reservations and spot strategy, security owns residency pins, and tenant teams own prompt budgets. Promote a pool when sustained utilisation is high enough to justify self-hosting, roughly above the 40-50% break-even band, while TTFT and error budgets hold through peak. Abort expansion if queue wait becomes the hidden latency, prefix-cache hits collapse after a template change, or a tenant's long-context usage crowds out interactive traffic. Publish daily token and cost attribution; otherwise every team experiences the platform as free until the GPU bill arrives.</p>
+<p>Embedding and reranker traffic should not be treated as rounding error. A retrieval product can issue many small embedding calls for every chat request, and reranking 100 documents per query may rival generation cost in aggregate. Give those pools their own quotas, batching windows, and latency budgets; otherwise a search launch can starve chat while every dashboard still labels the incident as an LLM-serving problem.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.06180">Kwon et al., Efficient Memory Management for Large Language Model Serving with PagedAttention</a></li>
+<li><a href="https://github.com/vllm-project/vllm">vLLM project</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Token/KV capacity maths 25; batching and scheduling design 25; tenancy, quotas, cost attribution 20; rollout and failure handling 15; build-versus-buy economics 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"A gateway enforcing per-tenant token quotas in front of model pools running continuous batching with paged KV cache, prefix sharing, and admission control based on KV occupancy — because at a hypothetical 33B tokens a day, memory, not FLOPs, limits concurrency. Interactive and batch traffic are separate classes, batch backfills spare and spot capacity, and every request emits TTFT, token, and cost records so teams see what their prompts cost. Self-host the base load, burst to managed APIs, and canary every model version with automatic rollback."</p></article><nav class='pager'><a href='0034-design-real-time-fraud-detection-payments.html'>&larr; Design Real-Time Fraud Detection (Payments)</a><a class='next' href='0036-design-llm-chat-at-scale-chatgpt-like-product.html'>Design LLM Chat at Scale (ChatGPT-like Product) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#token-growth-context-growth-and-gpu-count'>Token growth, context growth and GPU count</a><a class='toc-3' href='#drill-lose-a-flagship-pool-while-kv-occupancy-is-already-high'>Drill: lose a flagship pool while KV occupancy is already high</a><a class='toc-3' href='#rollout-and-capacity-governance'>Rollout and capacity governance</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

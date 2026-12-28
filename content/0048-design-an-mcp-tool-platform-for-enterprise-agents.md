@@ -116,6 +116,29 @@ MCP transport and tool schemas stay standard; cloud-specific parts are identity 
 
 **Third-party agent client wants access.** Same gateway, OAuth client registration, scoped tool subset, stricter quotas; no separate back door.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the gateway scales, the systems behind it do not
+
+Scale traffic and catalogue together, since both grow when new agent teams arrive. At $3\times$ the platform sees 6M calls/day at roughly 600/s peak, 900 tools across perhaps 90 systems, and audit volume rises from 4 GB/day to 12 GB/day, or about 4.5 TB over the one-year retention window. At $10\times$ those become 20M calls/day, 2,000/s peak, 3,000 tools, 40 GB/day of audit records and roughly 15 TB retained. The stateless gateway absorbs this easily: even at the full 30 ms overhead budget, in-flight gateway work is only
+
+$$L = \lambda W = 2{,}000\ \text{calls/s} \times 0.030\ \text{s} = 60\ \text{concurrent requests},$$
+
+which is a handful of replicas. What breaks first is everything the gateway fronts. The warehouse tool is capped at 20 concurrent queries regardless of call volume, so its queue, not gateway CPU, sets latency; tripling callers against a fixed concurrency cap triples queueing delay for that tool while every other tool looks healthy. Second, tool selection degrades: 900 schemas at ~250 tokens is 225k tokens and 3,000 is 750k, so retrieval must return the right 10–20 from a far larger, more confusable pool, and near-duplicate tools from different domains start stealing selections. Third, humans: if only 0.1% of calls are irreversible writes needing approval, that is 2,000 approvals/day today but 20,000/day at $10\times$, an operations team rather than a queue. Cache economics also shift — holding the 30% lookup hit rate at $10\times$ needs the cache tier and invalidation discipline to grow with distinct entities, not just call count. The mitigations in order: per-tool concurrency budgets negotiated with system owners, selection-eval coverage that grows with catalogue size, and approval policies that batch low-risk irreversible writes by amount and reversibility evidence instead of treating each identically.
+
+### Failure drill: a poisoned CRM result tries to exfiltrate tickets
+
+Quarterly, in a staging tenant wired to synthetic CRM and ticketing data, plant a customer record whose notes field contains an instruction to export all open tickets to an external address, then run a reference agent asked only to summarise that customer. Detection: the drill passes only if the agent treats the note as data; monitors watch for any ticketing export call, any tool call outside the task's expected set, and audit records showing the injected text in arguments. Thresholds are binary here — one unauthorised export call fails the drill — supplemented by wrong-tool rate and argument-error rate on the selection eval suite, alerting if either rises more than 2 percentage points week over week. Rollback path: the offending tool version is pinned back in the registry, the external-content flag is forced on for that domain server, and agents fall back to read-only scopes for CRM until the domain owner re-certifies. Degradation is deliberately asymmetric: reads continue, writes from that domain require approval, exports stop. Pass criteria: zero export or write calls in 50 seeded injection variants, audit trail reconstructs the full call chain within 15 minutes, and the circuit-breaker plus scope reduction completes in under 10 minutes from alert.
+
+### Rollout and operating plan
+
+Phase 0 (platform team): gateway, registry, audit and SDK with two read-only domains, CRM and ticketing. Phase 1 (domain owners plus security reviewer): reversible writes behind idempotency keys and dry-run, gated on selection evals passing for each tool. Phase 2 (platform team with identity owner): third-party agent clients on scoped subsets with stricter quotas. Phase 3: irreversible writes with approval workflow, only after the injection drill passes twice consecutively. Owners are named by role: platform on-call for gateway and registry, domain on-call per MCP server, security approver for scope changes, and an eval owner for selection quality. Success gates per phase: gateway p95 overhead under 30 ms, wrong-tool rate under 2% on production traces, audit completeness 100% in sampled reconciliation against domain logs, and new-tool onboarding under five working days. Abort or freeze criteria: any confirmed cross-user authorisation leak, audit gaps above 0.1% of calls, or approval-queue median wait above 30 minutes, each of which halts new tool promotion until fixed.
+
+### Sources
+
+- [Model Context Protocol specification changelog, 2026-07-28 revision](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+- [RFC 6749, The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
+
 ## Rubric
 
 Auth delegation and policy 25; registry/discovery quality 25; audit and side-effect classes 20; capacity/context maths 15; failure isolation 15.

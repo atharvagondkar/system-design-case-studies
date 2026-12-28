@@ -4,6 +4,9 @@
 <title>Design AI Supply-Chain Forecasting &amp; Planning Copilot · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-ai-supply-chain-forecasting-planning-copilot">Design AI Supply-Chain Forecasting &amp; Planning Copilot</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design AI Supply-Chain Forecasting &amp; Planning Copilot</span></nav><div class='page-meta'>AI System Design · 1,682 words · ~8 min read</div><article><h1 id="design-ai-supply-chain-forecasting-planning-copilot">Design AI Supply-Chain Forecasting &amp; Planning Copilot</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>A supply-chain forecasting and planning copilot predicts demand by SKU/location, recommends inventory and replenishment, and explains drivers to planners who can override with reasons that feed back into models.</p>
@@ -135,12 +138,38 @@
 <tr><td>Inventory at stake</td><td>$640M working capital</td><td>1% reduction = $6.4M cash released</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sales/inventory/promo/price/weather -&gt; point-in-time data platform
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Sales/inventory/promo/price/weather</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">point-in-time data platform</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">forecast ensemble (GBM dense series, Croston sparse series)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">hierarchical reconciliation (SKU sums = category/region)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">probabilistic quantiles</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">safety-stock optimisation</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Planner copilot: driver explanations, scenarios, override capture</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Exception engine: stockout/overstock ranked by margin impact</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sales/inventory/promo/price/weather -&gt; point-in-time data platform
   -&gt; forecast ensemble (GBM dense series, Croston sparse series)
   -&gt; hierarchical reconciliation (SKU sums = category/region)
   -&gt; probabilistic quantiles -&gt; safety-stock optimisation
 Planner copilot: driver explanations, scenarios, override capture
-Exception engine: stockout/overstock ranked by margin impact</code></pre>
+Exception engine: stockout/overstock ranked by margin impact</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>The “Design AI Supply-Chain Forecasting &amp; Planning Copilot” architecture separates the fast path from the judgement path, so expensive or human steps only touch the traffic that needs them.</p>
 <ul>
@@ -179,6 +208,23 @@ Exception engine: stockout/overstock ranked by margin impact</code></pre>
 <p><strong>Promotion effect misestimated causing overstock?</strong> Post-event review with causal baseline; uplift model recalibrated, promo-flag data quality fixed at source.</p>
 <p><strong>Supplier lead times suddenly double?</strong> Scenario mode re-optimises safety stock and order timing; exception queue reprioritises by margin at risk.</p>
 <p><strong>New product launch with no history?</strong> Analogue-based forecast with wide quantiles, rapid weekly reforecast as sales land, launch inventory staged.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-series-multiply-planners-do-not">Sensitivity: series multiply, planners do not</h3>
+<p>The assortment maths is 85k SKUs across 420 locations, giving 35.7M SKU-location series, of which 61% — about 21.8M series — sell less than once a week. A daily forecast over the 12-week horizon means roughly</p>
+<div class="math-display">\[P_{\mathrm{cycle}} = 35.7\mathrm{M\ series} \times 84\ \mathrm{days} \approx 3.0\mathrm{B\ forecast\ points}\]</div>
+<p>per planning cycle. Grow the business \(3\times\) (more locations, wider assortment, or both) and that becomes 107M series and about 9.0B points; at \(10\times\) it is 357M series and 30B points, with the sparse long tail alone reaching roughly 218M series. Compute at $74k/month extrapolates to $222k and $740k, but that is the easy part: hierarchical reconciliation across SKU, category, region and location must still close exactly, and reconciliation cost grows with the number of hierarchy nodes and constraints, not just leaf series. Safety stock is where errors turn into cash:</p>
+<div class="math-display">\[SS = z_{\alpha}\,\sigma_{\mathrm{demand\ over\ lead\ time}}\]</div>
+<p>so a 10% overestimate of \(\sigma\) inflates safety stock by 10% on every series it touches; against $640M of working capital, each 1% of inventory is $6.4M, and at \(10\times\) scale the same percentage error is $64M of trapped cash.</p>
+<p>The first break is human, again: the exception queue is targeted below 800/day, and if the exception rate per series merely stays constant, \(3\times\) growth produces about 2,400 exceptions/day and \(10\times\) about 8,000 — an order of magnitude beyond planner review capacity. Exception ranking by margin impact must therefore get sharper as scale grows, or planners rubber-stamp and override quality collapses. The second break is data latency: promo, price and weather joins at location-day grain must remain point-in-time correct across 357M series, and a single late ERP feed silently poisons a whole category's vintage. Forecast accuracy itself is comparatively scale-robust — WMAPE on dense head SKUs may even improve with more data — which is why the sensitivity story is queue capacity and working-capital exposure, not model quality.</p>
+<h3 id="failure-drill-a-duplicated-promo-flag-doubles-a-category-forecast">Failure drill: a duplicated promo flag doubles a category forecast</h3>
+<p>Scenario: an ERP interface replay duplicates promotion flags for a beverage category across all 420 locations, and the uplift model reads a double promotion where none exists; the weekly forecast for the category jumps 38% and replenishment recommendations follow. Detection: forecast-vintage diffing alerts when any category's week-1 forecast moves more than 15% versus the prior vintage without a corresponding price or distribution change; promo-flag counts per category breach their historical envelope; inventory simulation shows cover weeks breaching category maxima. Response: freeze auto-replenishment for the category, revert planning to the previous forecast vintage, and require planner approval for orders above the value threshold until the feed is reconciled. Degradation is surgical — other categories keep the new vintage. Pass criteria: alert before purchase orders are released in the drill, zero auto-orders placed against the poisoned vintage, root cause identified to the specific interface replay, and a point-in-time data-quality check on promo flags added to the ingestion contract before the category unfreezes.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 1 (data platform and backtests): data-engineering owner accountable for point-in-time promo/price history; demand-planning lead owns rolling-origin backtests across promo and holiday periods. Gate: WMAPE and bias reported by category and location tier, including the sparse tail, not just head SKUs. Phase 2 (pilot categories with planner copilot): category planners own override reason codes; inventory simulation must show stockout reduction without inventory value rising before any live order uses the recommendations. Abort: override value-add persistently negative (planners beating the model and being ignored), or exception queue above 800/day sustained, pauses expansion. Phase 3 (auto-replenish stable C-class, S&amp;OP integration): supply-chain VP owns service-level targets per category, finance verifies working-capital release; auto-replenish expands only where forecast bias stays within tolerance for a full quarter. Standing operation: monthly override-bias review by category, quarterly lead-time and service-level recalibration, and forecast vintages retained so every order can be traced to the exact forecast that justified it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://otexts.com/fpp3/">Hyndman &amp; Athanasopoulos, Forecasting: Principles and Practice (3rd ed.)</a></li>
+<li><a href="https://doi.org/10.1057/jors.1972.47">Croston (1972), Forecasting and stock control for intermittent demands</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Problem framing</td><td>Constraints, objective and guardrails stated with numbers before components</td></tr>
@@ -191,7 +237,7 @@ Exception engine: stockout/overstock ranked by margin impact</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Probabilistic forecasts plus inventory optimisation plus planner override learning is the system; accuracy alone is a vanity metric. Stockouts, inventory value and override value-add, verified with finance, prove the copilot earns its place in S&amp;OP.</p></article><nav class='pager'><a href='0083-design-an-ai-tutor-for-k-12-test-prep-safe-pedagogical.html'>&larr; Design an AI Tutor for K-12 / Test Prep (Safe, Pedagogical)</a><a class='next' href='0085-design-churn-prediction-retention-ai.html'>Design Churn Prediction &amp; Retention AI &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-series-multiply-planners-do-not'>Sensitivity: series multiply, planners do not</a><a class='toc-3' href='#failure-drill-a-duplicated-promo-flag-doubles-a-category-forecast'>Failure drill: a duplicated promo flag doubles a category forecast</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

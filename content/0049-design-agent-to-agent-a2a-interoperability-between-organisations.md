@@ -116,6 +116,29 @@ Each org runs its side in its own cloud; interoperability is protocol and signat
 
 **Regulator asks who authorised a purchase.** Transcript shows delegating org, human approval record above threshold, budget cap, and signed acceptance; accountability is assignable.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: messages stay cheap, trust and exposure do not
+
+Tripling volume gives 3M tasks/day and 15M signed messages/day — about 180/s average and 1,800/s peak — with evidence storage rising from 50 GB/day to 150 GB/day. At $10\times$ it is 10M tasks, 50M messages, roughly 600/s average and 6,000/s peak, and 500 GB/day of signed transcripts before artefact storage. None of that stresses a gateway. The binding constraints are exposure and relationships. If an average task stays open one hour, in-flight tasks follow Little's law:
+
+$$L = \lambda W = \frac{1{,}000{,}000}{86{,}400}\ \text{tasks/s} \times 3{,}600\ \text{s} \approx 41{,}700\ \text{open tasks},$$
+
+so at the illustrative $500 per-task cap the theoretical in-flight exposure is already near $21M if every task spent to its cap; at $3\times$ that ceiling is about $63M and at $10\times$ roughly $208M. Real spend will sit far below cap, but aggregate per-partner caps, not per-task caps, are what keep a misbehaving partner from converting that ceiling into loss. Relationships break earlier still: 10k organisations cannot hold pairwise bilateral agreements with everyone — that is on the order of 50M pairs — so growth forces tiered trust, standard-form agreements for low caps, and directory-verified identity doing work that contracts did at small scale. Human approval is the third wall: if 5% of tasks need a person on one side, that is 50,000 approvals/day today and 500,000/day at $10\times$, so approval thresholds must rise with partner track record or the protocol's latency becomes human latency. Dispute volume scales linearly too; even a 0.1% dispute rate means 10,000 evidence reviews/day at $10\times$, requiring automated transcript verification rather than manual reading.
+
+### Failure drill: partner key compromise with in-flight bookings
+
+Twice a year, simulate a supplier partner's signing key leaking: from a test partner identity, submit validly signed tasks at ten times its normal rate, each just under the $500 cap, while genuine tasks from that partner are mid-flight. Detection metrics: per-partner task rate and aggregate committed spend against its caps, signature-valid but behaviourally anomalous patterns (new capabilities, unusual hours, quote-to-accept ratios collapsing), and directory revocation propagation time. Alert thresholds: committed spend above 70% of the partner's aggregate cap within one hour, or task rate above $3\times$ its 28-day baseline. Response: freeze new tasks from that partner, let already-accepted tasks complete only where cancellation would cost more than completion, revoke the key in the directory, and require out-of-band re-keying under the bilateral agreement. Rollback here means unwinding: holds released, unaccepted quotes voided, accepted bookings listed from the signed transcript for the partner to honour or dispute. Pass criteria: freeze effective within 15 minutes of threshold breach, zero tasks accepted after revocation timestamp, exposure from the simulated burst bounded by the aggregate cap, and a complete evidence pack generated for every affected task without manual log archaeology.
+
+### Rollout and operating plan
+
+Phase 0 (partnerships lead plus protocol engineering): five design partners, quote-only capabilities, no spend. Phase 1 (risk owner): book/confirm with low per-task and aggregate caps, human approval above a small threshold, daily reconciliation against payment rails. Phase 2 (trust and safety owner): standard-form agreements and trust tiers so onboarding drops from weeks to days for low-cap partners, reputation signals feeding cap changes automatically. Phase 3: sub-delegation enabled, depth-capped, only for partners with clean dispute history. Named owners: protocol on-call for gateway and directory, partner manager per strategic relationship, risk owner for caps and freezes, legal owner for agreement templates. Success gates: task completion rate above 95% excluding partner-declared failures, dispute rate below 0.1%, webhook delivery p95 under one minute with polling reconciliation catching the rest, and zero spend above cap in reconciliation. Abort criteria: any cap breach, signature verification bypass, or dispute evidence found incomplete — each pauses new partner onboarding and cap increases until root-caused.
+
+### Sources
+
+- [Agent2Agent (A2A) Protocol specification v1.0.0](https://a2a-protocol.org/v1.0.0/specification)
+- [RFC 9421, HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421)
+
 ## Rubric
 
 Trust/identity/bilateral model 25; async task protocol and state machine 25; budget/liability controls 20; injection boundary 15; evidence/disputes 15.

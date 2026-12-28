@@ -4,6 +4,9 @@
 <title>Design an LLM Evals Platform (Offline, Online, Release Gates) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-llm-evals-platform-offline-online-release-gates">Design an LLM Evals Platform (Offline, Online, Release Gates)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design an LLM Evals Platform (Offline, Online, Release Gates)</span></nav><div class='page-meta'>AI System Design · 1,816 words · ~9 min read</div><article><h1 id="design-an-llm-evals-platform-offline-online-release-gates">Design an LLM Evals Platform (Offline, Online, Release Gates)</h1>
 <blockquote>Hypothetical teaching numbers for case 51; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design evals for LLM features across many teams: offline datasets and graders, CI release gates, online shadow/canary evaluation, human review queues. Objective: no model/prompt change ships without measured quality, safety, latency, and cost deltas; regressions caught before users see them; eval results comparable across versions. Constraints: graders include LLM judges that drift and can be gamed; datasets leak into training; human labelling is slow and expensive; teams want fast iteration, gates must not take days.</p>
@@ -138,11 +141,38 @@ Statistical power: 1,000 cases, pass rate 85% -&gt; SE ~1.1 pp;
   detecting 1 pp regression needs ~4,000+ paired cases or paired analysis</code></pre>
 <p>Power maths sets dataset size: a 200-case suite cannot detect the regressions teams argue about, so paired comparisons and larger nightly suites are structural, not gold-plating.</p>
 <h2 id="api-and-schema">API and schema</h2>
-<pre><code>POST /v1/datasets {name, owner, cases_ref, version}     -- immutable versions
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="API and schema" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">POST /v1/datasets {name, owner, cases_ref, version} -- immutable versions</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">POST /v1/eval-runs {feature, candidate_version, dataset_version, graders[]}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="212" text-anchor="middle">GET /v1/eval-runs/{id}</text>
+<line class="dg-arrow" x1="406" y1="207" x2="454" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="203" text-anchor="middle">scores by grader/slice, diffs vs baseline, gate</text>
+<text class="dg-text" x="652" y="220" text-anchor="middle">verdict</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">POST /v1/gates/check {feature, candidate}</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">pass|warn|block with reasons (CI calls this)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">POST /v1/review-tasks {trace_ref, rubric}</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">human queue</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>POST /v1/datasets {name, owner, cases_ref, version}     -- immutable versions
 POST /v1/eval-runs {feature, candidate_version, dataset_version, graders[]}
 GET  /v1/eval-runs/{id} -&gt; scores by grader/slice, diffs vs baseline, gate verdict
 POST /v1/gates/check {feature, candidate} -&gt; pass|warn|block with reasons (CI calls this)
-POST /v1/review-tasks {trace_ref, rubric} -&gt; human queue</code></pre>
+POST /v1/review-tasks {trace_ref, rubric} -&gt; human queue</code></pre></details></figure>
 <pre><code>datasets(dataset_id, version, owner, case_count, source_mix, created_at, hash)
 eval_runs(run_id, feature, candidate_version, dataset_id, baseline_run_id, state, cost, started_at)
 case_results(run_id, case_id, output_ref, scores JSONB, grader_versions, latency_ms, tokens)
@@ -150,11 +180,35 @@ gate_decisions(feature, candidate_version, verdict, reasons JSONB, override_by, 
 review_labels(task_id, reviewer, label, rubric_version, ts)</code></pre>
 <p>Grader versions are recorded with every score; a judge model upgrade re-baselines rather than silently shifting history.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Datasets: versioned snapshots (golden, prod-sampled, adversarial)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Datasets: versioned snapshots (golden, prod-sampled, adversarial)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">slice tags + contamination checks; failures mined into candidates</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="212" text-anchor="middle">Eval runner</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="203" text-anchor="middle">candidate endpoint (batch,</text>
+<text class="dg-text" x="430" y="220" text-anchor="middle">cached)</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="212" text-anchor="middle">outputs/cost</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Graders: deterministic + reference metrics + calibrated LLM judge</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Release gate: paired comparison vs baseline, power-checked slices</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Datasets: versioned snapshots (golden, prod-sampled, adversarial)
   slice tags + contamination checks; failures mined into candidates
 Eval runner -&gt; candidate endpoint (batch, cached) -&gt; outputs/cost
 Graders: deterministic + reference metrics + calibrated LLM judge
-Release gate: paired comparison vs baseline, power-checked slices</code></pre>
+Release gate: paired comparison vs baseline, power-checked slices</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Dataset management: versioned, immutable snapshots with provenance (golden authored, production sampled with PII scrubbing, adversarial red-team), slice tags (language, difficulty, safety category), and contamination checks against training corpora. Production sampling pipeline continuously mines failures (thumbs-down, refusals, escalations) into candidate cases, human-verified before entering golden sets.</p>
 <p>Execution: eval runner fans cases to candidate endpoint in batch mode with caching (same candidate+case+grader is not re-run), records output, latency, tokens, cost. Graders run as versioned services: deterministic (schema, exact/regex, tool-call correctness), reference metrics where ground truth exists, LLM judge with rubric and calibration set, safety classifiers. Judge calibration: judge scores compared against human labels on a held set; judge drift or bias (verbosity, self-preference) monitored, judge model pinned per baseline.</p>
@@ -188,12 +242,26 @@ Release gate: paired comparison vs baseline, power-checked slices</code></pre>
 <p><strong>Judge scores rose after judge model upgrade, candidate unchanged.</strong> Re-baseline: rerun baseline with new judge, compare paired; judge version pinned in gate config until re-baselined.</p>
 <p><strong>CI gate takes 3 hours, teams bypass it.</strong> Sample cases for PR gate with power-aware subset, cache unchanged cases, parallelise; nightly full suite catches depth. Bypass requires logged override with expiry.</p>
 <p><strong>Production quality drops despite green gates.</strong> Mine new failures into dataset, check distribution shift (new user segment/language), add online canary proxies; eval set is a living sample, not a monument.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-compute-is-purchasable-reviewers-and-power-are-not">Sensitivity: compute is purchasable, reviewers and power are not</h3>
+<p>Tripling CI volume gives 600 eval runs/day, 600k candidate generations, about 1.5B eval tokens/day and 300k judge calls/day. At \(10\times\) those become 2,000 runs, 2M generations, roughly 5B tokens and 1M judge calls daily, with trace storage rising from 4 GB/day to 40 GB/day. Batch pricing makes the generation bill negotiable; the judge bill is not, if the judge stays a flagship model — at that point judge cost, already capable of exceeding generation cost, dominates and forces a tiered judge strategy: deterministic graders first, small calibrated judge for routine slices, flagship judge only for safety and disputed cases. Human review breaks first and hardest: 500 reviews/day at 3 minutes is 25 reviewer-hours today, 75 hours at \(3\times\) and 250 hours/day at \(10\times\) for the same 2% sampling policy. That is a hiring plan, not a queue, so sampling must become risk- and uncertainty-weighted rather than proportional. Statistical power does not scale with run count at all. For a 1,000-case suite at 85% pass rate,</p>
+<div class="math-display">\[\text{SE} = \sqrt{\frac{p(1-p)}{n}} = \sqrt{\frac{0.85 \times 0.15}{1{,}000}} \approx 1.1\ \text{percentage points},\]</div>
+<p>so more runs of the same size just produce more arguments about noise — and with 40 features gating daily, multiple comparisons guarantee false blocks unless slice thresholds account for it. At \(10\times\) feature count, expect several spurious gate failures per day by chance alone; paired per-case analysis and false-discovery control become structural. CI latency is the operational wall: holding the under-30-minute PR gate while runs triple requires caching and case sampling to improve faster than volume grows.</p>
+<h3 id="failure-drill-the-judge-quietly-changes-its-mind">Failure drill: the judge quietly changes its mind</h3>
+<p>Each quarter, and on every judge model change, replay a frozen calibration set: candidate outputs with human labels, scored by the old judge, the new judge, and a deliberately verbosity-biased variant. Detection metrics: judge–human agreement (Cohen's kappa or raw agreement by slice), mean score shift on identical outputs, and correlation of score with response length. Thresholds: agreement drop above 3 percentage points, mean shift above 1 percentage point on unchanged outputs, or length correlation rising materially all block promotion of the new judge. The production analogue is monitored continuously — judge version is recorded with every score, and a canary slice of production traffic is dual-scored during any judge transition. Rollback: pin gates back to the previous judge version and re-baseline; degradation mode falls back to deterministic graders plus a warn verdict, never a silent pass, with human review absorbing safety slices. Pass criteria: the drifted judge is caught by calibration before any gate verdict uses it, re-baselining completes within one nightly cycle, and historical scores remain reproducible under their recorded grader versions.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (evals platform team): dataset registry, runner and deterministic graders for five pilot features, gates in warn-only mode. Phase 1 (feature owners plus evals team): calibrated LLM judge, paired baseline comparison, blocking gates on safety slices only. Phase 2 (release owner): shadow scoring and canary proxies wired to automatic rollback for the top features by traffic. Phase 3 (human-review operations lead): uncertainty-prioritised review queues, reviewer agreement tracking, failure mining from production into datasets. Named owners: platform on-call for runner and gates, dataset owner per feature, judge calibration owner, review-ops lead. Success gates: PR gate p95 under 30 minutes, gate override rate below 5% with all overrides logged and expiring, judge–human agreement within 3 points of calibration baseline, and at least one production regression per quarter caught by canary rather than users — or an honest review of why not. Abort criteria: a safety regression reaching production through a green gate, contamination found in a golden set, or teams bypassing gates above the override ceiling; any of these freezes new feature onboarding until fixed.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2211.09110">Liang et al., Holistic Evaluation of Language Models (HELM)</a></li>
+<li><a href="https://arxiv.org/abs/2306.05685">Zheng et al., Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Gate design and slice thresholds 25; grader calibration 20; dataset provenance/power 20; online shadow/canary 20; cost/latency of evals 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Versioned datasets with provenance, versioned graders including a calibrated LLM judge, paired candidate-versus-baseline runs, and CI gates with independent slice thresholds so safety regressions cannot hide inside average gains. A 1,000-case suite detects roughly 2-point swings, so PR gates sample smartly and nightly suites run deep; shadow and canary evaluation close the loop online. Every score records dataset, grader, and candidate versions, making results comparable and overrides auditable."</p></article><nav class='pager'><a href='0050-design-an-agent-harness-memory-context-and-tool-runtime.html'>&larr; Design an Agent Harness: Memory, Context and Tool Runtime</a><a class='next' href='0052-design-llm-observability-and-telemetry-platform.html'>Design LLM Observability and Telemetry Platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-compute-is-purchasable-reviewers-and-power-are-not'>Sensitivity: compute is purchasable, reviewers and power are not</a><a class='toc-3' href='#failure-drill-the-judge-quietly-changes-its-mind'>Failure drill: the judge quietly changes its mind</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

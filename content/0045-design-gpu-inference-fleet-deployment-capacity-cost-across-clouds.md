@@ -114,6 +114,31 @@ Normalise instance names to measured tokens/s and dollars; cloud marketing units
 
 **New model doubles tokens/s/GPU.** Re-run capacity plan before renewing commitments; hardware refresh is a chance to shrink fleet, not just grow throughput.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: quota and valleys at three and ten times demand
+
+Tripling peak demand to $1.2$M output tokens/s makes the flagship tier $600{,}000$ tokens/s, or $240$ H100-class GPUs at $2{,}500$ tokens/s each, about $312$ with $30\%$ headroom. At the assumed committed $2.20$ per GPU-hour that is roughly $686$ per hour, near $501{,}000$ per month for flagship peak capacity alone; the $8$B tier needs about $42$ GPUs and embeddings about $24$. At $10\times$ — $4$M output tokens/s peak — flagship alone requires $2{,}000$ GPUs before headroom and about $2{,}600$ with it, roughly $5{,}720$ per hour or $4.18$M monthly at the same rate, plus about $140$ GPUs for $8$B models and $80$ for embeddings. Long before that, quota by cloud and region, power and weights-load time break the plan, and the $3.5\times$ diurnal swing means a peak-sized fleet still idles near $35$–$40\%$ average utilisation unless batch backfill and follow-the-sun routing genuinely move work. Growth at $8\%$ monthly compounds to about $2.5\times$ in a year, so a $3\times$ sensitivity is next year's forecast error, not a thought experiment; commitments must ladder accordingly.
+
+$$GPUs_{flagship} \approx \frac{PeakTokensPerSecond}{TokensPerSecondPerGPU} \times 1.3$$
+
+The $1.3$ headroom factor is where latency SLOs live; removing it to hit a cost target converts every peak into a TTFT incident.
+
+### Failure drill: spot preemption storm plus a regional capacity loss
+
+Combine two rehearsed failures: spot pools lose $15\%$ of batch capacity in an hour while one region's flagship pool is drained for a driver fault. Detection thresholds are pool-level tokens/s per GPU falling $10\%$ below the measured baseline, TTFT p95 approaching the $800$ ms SLO, queue age for interactive requests rising for five consecutive minutes, and preemption rate exceeding the $5$–$15\%$ daily planning band. Routing shifts placeable interactive traffic to healthy regions inside latency and residency caps, EU-pinned load degrades batch first, and checkpointed batch resumes on surviving spot or on-demand capacity. Interactive traffic never lands on spot to recover cost. Rollback is gradual re-admission of the drained region after driver matrix validation and warm-pool weights loading, with canary traffic proving tokens/s before full weight returns. The drill passes if TTFT SLO holds, cost per million tokens for the incident window is reported honestly rather than averaged away, and no commitment decision is made from panic pricing. Forecast bands and quota requests are updated from what the drill revealed.
+
+### Rollout and ownership
+
+Expand in quarterly capacity cycles: refresh demand forecast with confidence bands, load-test measured tokens/s per model and quantisation, place pools under residency, latency and no-cloud-above-$60\%$ constraints, then commit in laddered tranches. Capacity engineering owns forecast and placement, inference platform owns serving efficiency and routing, finance owns commitment structure, and product teams own demand signals and showback response. Success is cost per million tokens falling toward the $25\%$ yearly improvement goal while TTFT p95 holds at peak, utilisation rises above the $35$–$40\%$ trap through backfill, and quota headroom covers at least one quarter of growth. Abort or defer a commitment if utilisation stays near $32\%$ despite backfill, if a new model generation is about to double tokens/s per GPU, or if demand-miss scenarios strand more capacity than the discount saves. Managed-API burst contracts are negotiated before launch spikes, with rate limits tested, so overflow is a routing policy rather than an emergency purchase.
+
+Model-mix sensitivity can invalidate a sound fleet plan faster than demand growth. If flagship share rises from half of tokens to two thirds because a product launch defaults to the largest model, GPU needs jump without any change in total tokens, and deflection to $8$B models becomes a product decision with quality evidence. Routing defaults, tier pricing and launch reviews therefore belong inside capacity governance, not beside it.
+
+### Sources
+
+- [vLLM inference engine documentation](https://docs.vllm.ai/en/latest/)
+- [Kubernetes GPU scheduling documentation](https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/)
+
 ## Rubric
 
 Token-to-GPU capacity maths 25; utilisation strategy 25; commitment/spot economics 20; placement constraints 15; failure and quota risk 15.

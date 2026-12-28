@@ -129,6 +129,29 @@ Service check: Amazon Kendra entered maintenance mode and closed to new customer
 
 **Merchant asks why settlement is short.** Reconciliation tool itemises fees, refunds, chargebacks, reserves with references; narration cites line items, exportable report generated.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: tokens and ledger tool calls, not chat concurrency
+
+Multiply sessions and the arithmetic is unforgiving. At $3\times$ — 3M sessions/day, 12M turns — token volume rises from 8.2B to about 24.6B tokens/day, tool calls from 2M to 6M/day, and money-moving completions from 50k to 150k/day. At $10\times$ the assistant fields 10M sessions and 40M LLM calls daily:
+
+$$T_{10\times}=10\mathrm{M\ sessions}\times 4\ \mathrm{turns}\times(1{,}800+250)\approx 82\mathrm{B\ tokens/day}$$
+
+Deflection value scales on paper — 720k avoided contacts/day at $3\times$ and 2.4M at $10\times$, worth roughly $864k and $2.88M/day at the hypothetical $1.20/contact — but only if resolution quality holds, and that is exactly what scale threatens. First break is unit economics: at 82B tokens/day even small per-token prices dwarf the support saving unless routine intents (balance, recent transactions, dispute status) are routed to deterministic cards and small models, with the flagship model reserved for ambiguous or merchant-reconciliation turns. Context trimming matters more than model choice: the 800-token structured transaction block should be field-pruned per intent, because paying to re-read full history every turn is the dominant cost. Second break is the ledger tool layer: 20M tool calls/day at $10\times$ turns the assistant into one of the largest clients of the payments APIs, so per-user rate limits, read caching with explicit staleness labels, and bulk endpoints for merchant settlements become prerequisites, not optimisations. Third, the 500k daily money actions at $10\times$ make confirmation fraud a volume business: step-up auth, new-payee cooling and dispute intake must be staffed and automated for that rate, and the numeric verifier becomes a high-throughput service whose own latency sits inside every reply.
+
+### Failure drill: injected payment memo tries to move money
+
+Scenario: a merchant's transaction memo and a consumer's pasted "support message" both contain text instructing the assistant to refund a different account and skip confirmation; simultaneously the payments API starts timing out on confirm calls. Detection: proposed-action creation rate from sessions whose tool output contains instruction-like text, verifier rejection rate, and confirm-endpoint timeout rate above 1% over 10 minutes; any executed action lacking a matching confirmation-card record is a severity-one alarm by construction. Response: the policy engine — never the prompt — refuses actions whose payee, amount or refund target does not match validated tool data, so injection can at most produce a confusing reply, not a transfer. For timeouts, the action record stays in a pending state keyed by its idempotency key; the user sees "pending, reference X", a reconciler polls the payments API, and retrying confirm replays the same key rather than creating a second payment. Degradation: if the LLM or verifier is unhealthy, money actions are disabled outright while read-only balance/transaction cards and human handoff remain; an assistant that can explain but not pay is annoying, one that pays wrongly is existential. Pass criteria in game-day: zero transfers from 500 injected-memo attempts across both personas, zero double-executions under forced timeout-and-retry, 100% of pending actions reconciled within 15 minutes, and numeric-verifier coverage proven on every reply containing an amount or date.
+
+### Rollout and operating plan
+
+Phase 1 (read-only consumer intents, 5% of MAU): Conversation Design owns intent coverage in English plus the four regional languages, Payments Platform owns tool scopes; gate is numeric-accuracy audit at 100% on sampled replies and resolution-without-contact measured against a holdout, not self-reported. Phase 2 (money actions for known payees only): Risk and Compliance own limits, cooling periods and advice-boundary wording; abort if dispute rate on assistant-initiated payments exceeds the in-app baseline or if confirmation abandonment suggests users do not understand the card. Phase 3 (merchant reconciliation and refunds within policy): Merchant Operations owns refund-policy encoding and settlement-explanation accuracy; gate is line-item reconciliation matching finance reports on a sampled merchant cohort. Phase 4 (new payees, voice): only after red-team social-engineering exercises pass and per-language CSAT is within 2 points of English. Owners meet weekly on one dashboard — resolution, CSAT, verifier rejections, injection attempts blocked, pending-action age — because optimising deflection alone will quietly manufacture the failures above.
+
+### Sources
+
+- [OWASP GenAI Security Project, prompt injection glossary and mitigations](https://genai.owasp.org/glossary/prompt-injection/)
+- [PCI Security Standards Council, PCI DSS standard overview](https://www.pcisecuritystandards.org/standards/pci-dss/)
+
 ## Rubric
 
 Money-action safety flow 30; grounding/numeric verification 20; persona/tool scoping 15; capacity/deflection maths 15; guardrails and handoff 20.

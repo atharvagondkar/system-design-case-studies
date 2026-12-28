@@ -4,6 +4,9 @@
 <title>Design a Zero-Downtime Monolith-to-Cloud Migration · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-zero-downtime-monolith-to-cloud-migration">Design a Zero-Downtime Monolith-to-Cloud Migration</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Zero-Downtime Monolith-to-Cloud Migration</span></nav><div class='page-meta'>Core System Design · 1,802 words · ~9 min read</div><article><h1 id="design-a-zero-downtime-monolith-to-cloud-migration">Design a Zero-Downtime Monolith-to-Cloud Migration</h1>
 <blockquote>Hypothetical teaching numbers for case 43; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Migrate a revenue-critical monolith (orders, billing, customer accounts) from on-prem VMs to cloud with zero planned downtime and a rollback at every step. Objective: cutover invisible to customers, data loss zero (RPO 0 for orders/payments), performance equal or better, cost per transaction known before committing. Constraints: monolith shares one database across modules; batch jobs and cron are undocumented; some integrations use fixed IPs and file drops; team has never run the target cloud in production.</p>
@@ -151,12 +154,44 @@ table_checksums(table_name, row_count, checksum, checked_at, side)
 job_inventory(job_name, schedule, owner, target_state, last_run_source, last_run_target)</code></pre>
 <p>Expand-only schema discipline is what makes rollback possible: old code must run against new schema at every phase.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Phase 0 landing zone + inventory (crons, integrations, certs)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Phase 0 landing zone + inventory (crons, integrations, certs)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">On-prem DB --CDC/log shipping</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">cloud replica (checksum-verified)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Phase 2: cloud app tier</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">synthetic/internal</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">% real traffic</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">(DB still on-prem primary; +8ms RTT budget checked)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Phase 3: batch jobs dual-run, outputs compared, source disabled</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Phase 4: DB cutover (lag threshold + write fencing)</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">cloud primary</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Phase 0 landing zone + inventory (crons, integrations, certs)
 On-prem DB --CDC/log shipping--&gt; cloud replica (checksum-verified)
 Phase 2: cloud app tier -&gt; synthetic/internal -&gt; % real traffic
          (DB still on-prem primary; +8ms RTT budget checked)
 Phase 3: batch jobs dual-run, outputs compared, source disabled
-Phase 4: DB cutover (lag threshold + write fencing) -&gt; cloud primary</code></pre>
+Phase 4: DB cutover (lag threshold + write fencing) -&gt; cloud primary</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Strangler approach in phases. Phase 0: landing zone — accounts, network, IAM, logging, backup, audit — plus inventory: every cron, file drop, fixed-IP integration, and certificate, found by traffic capture and log mining, not by asking around. Phase 1: replicate database continuously to cloud (CDC/log shipping) with verification checksums; run read-only reporting against the replica to prove data fidelity and performance. Phase 2: deploy stateless app tier in cloud behind the same load-balancer/DNS controls, initially serving internal and synthetic traffic, then a small percentage of real traffic with session affinity; database still primary on-prem, latency budget checked against the +8 ms RTT.</p>
 <p>Phase 3: extract or relocate batch jobs one by one with dual-run comparison (run both, compare outputs, then disable source). Phase 4: database cutover in a low-traffic window without downtime: fence writes briefly at the app layer by queueing (seconds, with client retry), confirm replication lag zero, promote cloud replica, flip app config, unfence. Reverse replication is established immediately so rollback to on-prem remains possible for a defined window (for example 2 weeks) — with the explicit rule that rollback after new writes requires replaying them back, which reverse replication provides.</p>
@@ -190,12 +225,27 @@ Phase 4: DB cutover (lag threshold + write fencing) -&gt; cloud primary</code></
 <p><strong>Cloud p95 is 400 ms versus 250 ms on-prem.</strong> Profile: usually cross-site DB calls (N+1 queries now paying RTT) or undersized instances. Fix query patterns or co-locate before shifting more traffic; do not accept regression hoping it improves.</p>
 <p><strong>A fixed-IP partner integration cannot move.</strong> Keep a proxy/relay on-prem temporarily with its own decommission date, or negotiate DNS-based endpoint; log it in the inventory as accepted debt.</p>
 <p><strong>Finance asks when savings start.</strong> Honest answer: after dual-run ends and right-sizing; migration buys agility and exit from hardware refresh first, savings second, with per-transaction cost tracked from phase 2.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-the-replication-link-breaks-before-the-app-tier">Sensitivity: the replication link breaks before the app tier</h3>
+<p>Triple peak load and data together and the migration changes kind. Traffic reaches \(9{,}000\) req/s, the database is \(12\) TB, initial copy at an effective \(700\) Mbps takes roughly \(39\) hours, and peak WAL generation rises from \(60\) MB/s to \(180\) MB/s — about \(1.44\) Gbps, beyond the assumed \(1\) Gbps dedicated link before protocol overhead. Lag then grows during exactly the peaks when cutover safety matters, so link capacity, parallel apply and write-rate smoothing become prerequisites rather than tuning. At \(10\times\) — \(30{,}000\) req/s, \(40\) TB growing \(500\) GB/month, a \(130\)-hour initial copy and \(600\) MB/s peak WAL near \(4.8\) Gbps — a single-threaded CDC apply path and a seconds-long write fence both fail: queued writes during fencing become a visible order backlog, and checksum verification over \(40\) TB needs sampling plus incremental checksums designed in advance. Dual-run cost also stops being a rounding error, because \(1.8\times\) steady-state spend for three months on a fleet this size is a finance decision with its own approval. The sensitivity that matters most is therefore write rate at peak, not request rate; read-heavy growth is comparatively forgiving.</p>
+<div class="math-display">\[Lag_{bytes} \approx WriteRate_{MB/s} \times Lag_{s} = 60 \times 30 = 1{,}800\ \mathrm{MB}\]</div>
+<p>A thirty-second lag at base scale already means \(1.8\) GB of unapplied transactions; at \(3\times\) write rate the same clock lag hides \(5.4\) GB, which is why gates are set in seconds and bytes together.</p>
+<h3 id="failure-drill-replication-lag-spikes-ten-minutes-before-cutover">Failure drill: replication lag spikes ten minutes before cutover</h3>
+<p>Rehearse the abort, not just the cutover. During the second full rehearsal, introduce a long-running transaction and a bulk update so lag climbs past the two-second target toward ten minutes. Detection is unambiguous: lag alarm at \(10\) s, checksum divergence report, and a cutover checklist that turns red without operator interpretation. The migration lead aborts, traffic percentages stay where they are, writes remain fenced nowhere because fencing never started, and the team identifies whether the cause is a batch job that escaped inventory, schema drift, or apply parallelism. Rollback at this stage is trivial by design, which is precisely why the gate exists before promotion. A second drill covers post-cutover rollback inside the two-week reverse-replication window: promote back only after reverse lag reaches zero, replay verified, and order/payment row counts reconcile exactly. Success means aborting feels routine and blameless; a programme whose schedule punishes aborts will eventually cut over on hope. Any rehearsal that cannot restore cloud backups to a clean account also blocks production cutover, regardless of replication health.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Phases advance on evidence, not dates: landing-zone audit passed, inventory reconciled against traffic capture, replica checksums clean for seven days, cloud app tier holding p95 at or below \(250\) ms at \(1.5\times\) peak load test, batch dual-run outputs matching, then percentage traffic shifts with automatic revert. The migration lead owns phase gates and abort calls, database engineering owns replication and cutover mechanics, application owners own expand-only schema discipline, and finance owns the dual-run budget with per-transaction cost reported from phase two. Success metrics are zero data loss for orders and payments, error rate no worse than on-prem at each traffic step, replication lag under two seconds at peak, and rollback demonstrated in rehearsal. Abort triggers include checksum mismatch on any financial table, an uninventoried job writing to production, p95 regression beyond \(400\) ms unexplained, or reverse replication not established within an hour of cutover. On-prem decommission waits until the rollback window expires, restore tests pass, and fixed-IP partner relays have named removal dates.</p>
+<p>Organisational sensitivity matters as much as link bandwidth. A feature freeze that product teams experience as indefinite will be routed around, so expand-only schema rules come with a published end date, an exception path for regulatory changes, and weekly evidence that phases are advancing. Migration credibility is a finite resource; spending it on avoidable delays leaves none for the abort decision that protects orders and payments.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/logical-replication.html">PostgreSQL logical replication documentation</a></li>
+<li><a href="https://debezium.io/documentation/">Debezium change data capture documentation</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Phasing and rollback design 25; replication/cutover maths and gates 25; inventory and verification 20; performance/cost validation 15; failure handling 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Strangle, do not big-bang: landing zone and ruthless inventory first, continuous database replication with checksum verification, app tier shifted by percentage behind flags, batch jobs dual-run one by one, then a seconds-long write fence to promote the cloud database with reverse replication keeping rollback alive for two weeks. Expand-only schema changes throughout, hard lag gates at cutover, and two full rehearsals. At a hypothetical 4 TB database and 60 MB/s peak write rate, the link, lag budget, and dual-run cost are planned numbers, not surprises."</p></article><nav class='pager'><a href='0042-design-a-forward-deployed-ai-system-in-a-customer-vpc-restricted-egress.html'>&larr; Design a Forward-Deployed AI System in a Customer VPC (Restricted Egress)</a><a class='next' href='0044-design-global-multi-region-active-active-deployment-with-data-residency.html'>Design Global Multi-Region Active-Active Deployment with Data Residency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-the-replication-link-breaks-before-the-app-tier'>Sensitivity: the replication link breaks before the app tier</a><a class='toc-3' href='#failure-drill-replication-lag-spikes-ten-minutes-before-cutover'>Failure drill: replication lag spikes ten minutes before cutover</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

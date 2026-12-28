@@ -99,6 +99,29 @@ AWS: DMS/CDC partners, MSK, S3+Iceberg, Bedrock in landing zone. GCP: Datastream
 
 **Regulator asks for lineage of an AI decision?** End-to-end lineage from source table through transforms to feature/model version, exportable per decision.
 
+## Deep dive — sensitivity, failure drills and operating plan
+
+### Sensitivity: the batch window breaks before the lakehouse does
+
+Scale here means transaction growth against a fixed estate. Daily change volume rises from 240 GB to 720 GB at $3\times$ and 2.4 TB at $10\times$; the CDC peak at batch close grows from 38k changes/s to roughly 114k/s and 380k/s. Kafka buffering and lakehouse ingestion absorb that with partitions and compute — the $95k/month platform line might reach $200–300k/month at $10\times$, still small beside dual-run MIPS. The core database growing from 18 TB toward 54 TB or 180 TB is a storage and snapshot problem, solvable with money.
+
+$$H = 6\text{ h} \times (1-0.87) = 0.78\text{ h of headroom}$$
+
+The binding constraint is that headroom: the 23:00–05:00 window is already 87% utilised by 380 batch jobs, so even 15% growth in batch work — not $3\times$ — breaches the window unless jobs are re-sequenced, parallelised or moved to CDC-fed incremental processing. CDC capture itself adds overhead on the source: change-data tables and log reads consume the same sysplex capacity the batch needs, so capture for additional tables must be budgeted against the 0.78 h. Second to break is reconciliation throughput: record-by-record comparison of counts, sums and hashes must finish before the next business day; at $10\times$ change volume the nightly compare becomes a distributed job with its own window, and sampling-based reconciliation for non-financial domains becomes necessary while postings keep zero-tolerance full comparison. Third is people: rules extraction from 4.2M lines of COBOL is SME-bound and does not scale with transaction volume at all — it scales with domains migrated, so a $10\times$ business with the same estate mainly needs the programme finished before the few COBOL experts retire. AI value scales better: document-intake savings of $140k/month at today's volumes become roughly $420k and $1.4M/month if document volume tracks transactions, which can fund accelerating the migration — but decommission savings still count only after gates pass.
+
+### Failure drill: CDC lag plus a packed-decimal transform bug
+
+Scenario: during month-end batch close, CDC lag grows past the freshness SLA and, simultaneously, reconciliation flags systematic diffs in a payments domain — a packed-decimal sign nibble is being decoded wrongly for negative amounts. Detection: CDC lag per table against batch milestones, reconciliation hash-mismatch rate above the 0.01% unexplained-diff halt threshold, and feature-freshness flags turning stale in the fraud model. Response: that domain's cutover halts automatically; the strangler facade routes reads and writes for the domain back to the mainframe path (the rehearsed rollback), AI features for the domain are quarantined so models fall back to batch-fresh values with staleness flags, and the transform is fixed and replayed from the retained log offset over the affected window. Other domains continue migrating — blast radius by design. Pass criteria: rollback executed within the rehearsal-proven time, replayed data reconciles to zero unexplained diffs for postings, 12 months of golden-master replay passes with the corrected transform, and a negative-amount test pack joins the copybook transform suite before the domain re-enters dual-run.
+
+### Rollout and operating plan
+
+Phase 1 (data-platform lead + mainframe DBA): CDC from DB2 logs to Kafka and lakehouse with schema contracts, semantic layer for customer/account/claim, reconciliation engine against batch truth; gate is reconciliation pass rate and batch-window headroom never below 10%. Phase 2 (integration lead + COBOL SMEs): API facade, read paths migrated, rules extraction with golden-master replay for priority domains, SME knowledge capture front-loaded for retirement-risk areas. Phase 3 (domain owners + AI product lead): document intake, call summarisation and fraud features on governed replicated data, then write-path migration domain by domain behind flags. Each domain cutover requires reconciliation pass, rollback rehearsal and a freeze check against peak business periods such as year-end. Success gates: three AI use cases live within nine months, zero unreconciled financial discrepancies, batch window never breached. Abort triggers: unexplained diffs above 0.01% halt that domain; window headroom under 5% freezes new capture tables. The programme board reviews MIPS overlap cost monthly, because 18 months of dual-run is the real budget line.
+
+### Sources
+
+- [Debezium documentation, connector for Db2 (log-based CDC and change-data tables)](https://debezium.io/documentation/reference/3.5/connectors/db2.html)
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+
 ## Scoring rubric
 
 | Dimension | What earns full marks |

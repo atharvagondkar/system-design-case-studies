@@ -4,6 +4,9 @@
 <title>Design an Analytics / Logging Pipeline · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-an-analytics-logging-pipeline">Design an Analytics / Logging Pipeline</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design an Analytics / Logging Pipeline</span></nav><div class='page-meta'>Core System Design · 1,677 words · ~8 min read</div><article><h1 id="design-an-analytics-logging-pipeline">Design an Analytics / Logging Pipeline</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Collect product analytics events and application logs from web/mobile/backend, make them queryable for dashboards (near real time, &lt; 1 min), ad-hoc analysis (SQL over months), and ML features. Schema governance: events have names/properties, versioned, validated; bad events quarantined, not silently dropped or crashing ingestion. Privacy: PII minimisation, consent flags, deletion requests honoured in stored data.</p>
@@ -135,19 +138,104 @@ Rollups: metric cubes by minute/hour/day x dimensions; sketches for uniques
 Schema registry: event definitions, property types, owners, deprecation</code></pre>
 <p>Server timestamp is authoritative for ordering/partitioning; client ts kept for analysis with skew bounds (reject/clamp absurd values).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Clients/svcs -&gt; ingestion API (auth, consent, validate) -&gt; Kafka
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Clients/svcs</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">ingestion API (auth, consent,</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">validate)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">stream processors</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">rollups/sketches</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">dashboard store</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">sessionisation/funnels</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">derived topics</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">Parquet sink (partitioned)</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">lakehouse SQL</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">Invalid events</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">quarantine + schema alerts; logs filtered/sampled</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients/svcs -&gt; ingestion API (auth, consent, validate) -&gt; Kafka
   -&gt; stream processors --+-- rollups/sketches -&gt; dashboard store
                          +-- sessionisation/funnels -&gt; derived topics
   -&gt; Parquet sink (partitioned) -&gt; lakehouse SQL
-Invalid events -&gt; quarantine + schema alerts; logs filtered/sampled</code></pre>
+Invalid events -&gt; quarantine + schema alerts; logs filtered/sampled</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Clients/services -&gt; ingestion API (auth, validate, enrich coarse geo, consent filter)
+<figure class="diagram"><svg viewBox="0 0 860 592" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">Clients/services</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">ingestion API (auth, validate, enrich coarse geo,</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">consent filter)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">Kafka (partitioned by user_id)</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">stream processors:</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">real-time rollups/sketches</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">serving store (dashboards)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">sessionisation/funnels</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">derived topics</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="384" text-anchor="middle">sink to object storage Parquet (partitioned)</text>
+<line class="dg-arrow" x1="406" y1="380" x2="454" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="360" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="384" text-anchor="middle">warehouse/lakehouse SQL</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">quarantine topic for invalid events + schema violation alerts</text>
+<line class="dg-arrow" x1="430" y1="488" x2="430" y2="522" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="533" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="558" text-anchor="middle">Logs: agents</text>
+<line class="dg-arrow" x1="258" y1="553" x2="306" y2="553" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="533" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="558" text-anchor="middle">filter/sample</text>
+<line class="dg-arrow" x1="554" y1="553" x2="602" y2="553" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="528" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="549" text-anchor="middle">log store (hot 7-30d) + archive;</text>
+<text class="dg-text" x="726" y="566" text-anchor="middle">trace_id joins</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients/services -&gt; ingestion API (auth, validate, enrich coarse geo, consent filter)
   -&gt; Kafka (partitioned by user_id) -&gt; stream processors:
        |- real-time rollups/sketches -&gt; serving store (dashboards)
        |- sessionisation/funnels -&gt; derived topics
   -&gt; sink to object storage Parquet (partitioned) -&gt; warehouse/lakehouse SQL
   -&gt; quarantine topic for invalid events + schema violation alerts
-Logs: agents -&gt; filter/sample -&gt; log store (hot 7-30d) + archive; trace_id joins</code></pre>
+Logs: agents -&gt; filter/sample -&gt; log store (hot 7-30d) + archive; trace_id joins</code></pre></details></figure>
 <p>Kafka decouples ingestion spikes from processing; replay from Kafka (retention days) fixes processing bugs, replay from raw archive fixes older ones — raw events are the source of truth, everything else is derived.</p>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Schema governance.</strong> Registry with compatibility rules; ingestion validates types, required properties, enum values; violations quarantined with reason and alerted to owning team (data quality SLO per event). Property naming conventions and a tracking plan reviewed like API changes. Free-form properties allowed in overflow column but unqueryable at scale until promoted to typed columns — freedom with a price tag.</p>
@@ -187,11 +275,26 @@ Logs: agents -&gt; filter/sample -&gt; log store (hot 7-30d) + archive; trace_id
 <p><strong>Mobile offline events arriving a week late?</strong> Accept with original ts, restate partitions/rollups within window, flag beyond-window as archive-only.</p>
 <p><strong>Log-trace-metric correlation?</strong> trace_id in logs and events, exemplars from metrics to traces; sampling keeps error traces preferentially (tail sampling).</p>
 <p><strong>Backfill after a bug?</strong> Replay raw archive through fixed processor into versioned tables; swap views atomically.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="where-the-arithmetic-bends">Where the arithmetic bends</h3>
+<p>The baseline is \(10^{10}\) events/day at \(500\,\mathrm{B}\), i.e. \(5\,\mathrm{TB/day}\), \(58\,\mathrm{MB/s}\) average and roughly \(300\,\mathrm{MB/s}\) at peak, compressing to \(0.5\)–\(1\,\mathrm{TB/day}\) in Parquet. Tripling traffic gives \(30\)B events, \(15\,\mathrm{TB/day}\) raw, \(174\,\mathrm{MB/s}\) average and about \(900\,\mathrm{MB/s}\) peak; columnar growth becomes \(1.5\)–\(3\,\mathrm{TB/day}\), so thirteen months is nearer \(750\,\mathrm{TB}\) than the stated \(250\,\mathrm{TB}\). At \(10\times\) the figures are \(100\)B events, \(50\,\mathrm{TB/day}\) raw, \(580\,\mathrm{MB/s}\) average, \(3\,\mathrm{GB/s}\) peak and \(5\)–\(10\,\mathrm{TB/day}\) stored, or roughly \(2.5\,\mathrm{PB}\) over the retention window:</p>
+<div class="math-display">\[V_{13\mathrm{mo}}\approx 395\ \mathrm{days}\times \frac{5\ \mathrm{TB/day}\times k}{5\text{--}10},\qquad k\in\{3,10\}\]</div>
+<p>Ingestion bandwidth is purchasable; state is not so forgiving. A 24-hour exact dedupe window must remember \(30\)B identifiers at \(3\times\) and \(100\)B at \(10\times\) before Bloom-filter false positives are even considered, while sessionisation state grows with distinct users rather than events. Those two operators therefore break before Kafka disk does, especially if a new property such as full URL joins user, event and country in a rollup key. Query cost breaks next: \(10\)k dashboard queries/day is harmless against cubes, but if ad-hoc scans scale with data, each unpruned month scan reads ten times the bytes. Logs are the quiet multiplier — \(50\,\mathrm{TB/day}\) before filtering becomes \(150\) or \(500\,\mathrm{TB/day}\) if service count and verbosity grow in step, dwarfing product events unless WARN-plus filtering and INFO sampling are enforced at the agent. The first corrective levers are shorter exact-dedupe windows backed by warehouse merge dedupe, sketch-only uniques, partition pruning budgets per query, and per-team ingestion quotas with chargeback.</p>
+<h3 id="drill-a-bad-checkout-schema-at-peak">Drill: a bad checkout schema at peak</h3>
+<p>Rehearse a mobile release that emits <code>amount</code> as a localised string for <code>checkout_completed</code>, doubling quarantine volume during a sale. Detection is specific: quarantine rate above \(0.5\%\) of accepted events for five minutes, schema-violation alerts naming one <code>schema_version</code>, stream watermark lag beyond \(120\) seconds, and dashboard freshness breaching the one-minute target while raw Kafka lag stays flat — that combination separates a validation fault from a capacity fault. The data-platform on-call freezes promotion of that schema version, routes the offending version to quarantine without rejecting the whole batch, and keeps serving rollups from the last good version with a visible freshness banner. Rollback is a processor-version revert, not a data edit; once the client fix or a tolerant parser ships, quarantined and raw events replay into versioned rollup tables, late-window restatement covers seven days, and views swap atomically. Abort replay if reconciliation against warehouse recomputation differs by more than \(0.1\%\) for checkout counts, because a fast but wrong funnel is worse than a labelled stale one.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Migrate event families one at a time, starting with low-volume internal events, then checkout. The tracking-plan owner in product analytics approves names and properties; data platform owns registry, ingestion and replay tooling; privacy engineering signs consent and PII blocklists; SRE owns lag and quarantine alerts; client teams own SDK buffering behaviour. Dual-write old and new schemas for fourteen days, compare counts daily, and only then retire the old version. Success means quarantine below \(0.1\%\), duplicate rate after dedupe below \(0.01\%\), dashboard p95 under \(10\) seconds and cost per GB flat within \(10\%\). Abort and return to the prior schema if PII appears in properties, consent-dropped events are stored, or count divergence exceeds \(0.5\%\) for two consecutive days.</p>
+<p>A subtler sensitivity is property cardinality rather than event count. Adding one high-cardinality dimension — say a campaign identifier with \(2\)M values — to a minute rollup can multiply cube cells even while raw volume is unchanged, turning a dashboard query that pruned to one date partition into a scan across hundreds of small Parquet files. Guard this with a pre-launch cardinality estimate from sampled events: if projected distinct dimension tuples exceed the cube budget, the property stays in the raw overflow column until a typed, aggregated design is reviewed. Deletion work scales similarly awkwardly. A single user erasure touching thirteen months of partitions is a row-delete and compaction job, but a regulatory request covering a whole country cohort becomes a rewrite of much of the \(250\,\mathrm{TB}\) hot set; crypto-shredding per-user keys bounds that cost only if keys were separated from the start. Late mobile flushes after a holiday weekend are old by timestamp but new by arrival, so watermarks report event-time completeness and arrival backlog separately.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://iceberg.apache.org/docs/latest/">Apache Iceberg documentation</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/privacy (15), volume/compression/state maths (20), ingestion/schema/dedupe (25), stream rollups + lakehouse query design (20), identity/sessionisation (10), cost/failure handling (10).</p>
 <p>Closing: "Events are validated against a schema registry at ingestion, deduped by event id, and landed raw as the source of truth in Kafka and then columnar object storage. Stream processors maintain rollups and sketches for minute-fresh dashboards; SQL over partitioned Parquet answers everything else, with replay fixing processing bugs. Consent and PII rules are enforced before storage, late mobile events restate within a stated window, and cardinality and query-scan guardrails keep cost proportional to value."</p></article><nav class='pager'><a href='0018-design-pub-sub-for-live-updates-fan-out-to-millions.html'>&larr; Design Pub/Sub for Live Updates (Fan-out to Millions)</a><a class='next' href='0020-design-ads-click-aggregation-billing-counters.html'>Design Ads Click Aggregation &amp; Billing Counters &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#where-the-arithmetic-bends'>Where the arithmetic bends</a><a class='toc-3' href='#drill-a-bad-checkout-schema-at-peak'>Drill: a bad checkout schema at peak</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Design Latency &amp; Semantic Caching for LLM Applications · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-latency-semantic-caching-for-llm-applications">Design Latency &amp; Semantic Caching for LLM Applications</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; AI System Design &rsaquo; <span>Design Latency &amp; Semantic Caching for LLM Applications</span></nav><div class='page-meta'>AI System Design · 1,778 words · ~9 min read</div><article><h1 id="design-latency-semantic-caching-for-llm-applications">Design Latency &amp; Semantic Caching for LLM Applications</h1>
 <blockquote>All company volumes, prices and rates in this case are hypothetical teaching numbers. The structure, arithmetic and trade-offs are the deliverable.</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>An LLM application suite has p95 latency of 4.8 s and repeated similar questions. Design latency optimisation with semantic caching: tiered caches, safe similarity thresholds, invalidation, and streaming — without serving stale or cross-user answers.</p>
@@ -131,16 +134,55 @@
 <div class='table-wrap'><table><thead><tr><th>Quantity</th><th>Value</th><th>Derivation</th></tr></thead><tbody>
 <tr><td>Traffic</td><td>6.5M requests/day, 55% cache-eligible (hypothetical)</td><td>Peak 410 req/s</td></tr>
 <tr><td>Latency budget</td><td>Cache lookup p95 60 ms vs LLM p95 4.8 s</td><td>Embedding 25 ms + vector search 35 ms</td></tr>
-<tr><td>Hit economics</td><td>25% hit on eligible = 894k avoided LLM calls/day</td><td>At $0.012/call saves ~$10.7k/day</td></tr>
+<tr><td>Hit economics</td><td>25% hit on eligible = 894k avoided LLM calls/day</td><td>At \(0.012/call saves ~\)10.7k/day</td></tr>
 <tr><td>Cache size</td><td>2.1M entries, 1,024-dim embeddings + payload</td><td>~9 GB hot tier with metadata</td></tr>
 </tbody></table></div>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Request -&gt; exact cache (normalised prompt hash) --hit--&gt; answer
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Request</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">exact cache (normalised prompt</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">hash) --hit</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">answer</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">semantic cache (embedding + tenant/language/policy filters)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">hit (admission-checked, no PII/personalised spans)</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">answer</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="300" text-anchor="middle">miss</text>
+<line class="dg-arrow" x1="184" y1="296" x2="232" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="300" text-anchor="middle">LLM (streaming)</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="300" text-anchor="middle">quality check</text>
+<line class="dg-arrow" x1="628" y1="296" x2="676" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="276" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="300" text-anchor="middle">cache admission</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Invalidation bus: doc/policy updates purge entries by source tag</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">Shadow auditor samples hits, regenerates, scores divergence</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Request -&gt; exact cache (normalised prompt hash) --hit--&gt; answer
   -&gt; semantic cache (embedding + tenant/language/policy filters)
      |- hit (admission-checked, no PII/personalised spans) -&gt; answer
      |- miss -&gt; LLM (streaming) -&gt; quality check -&gt; cache admission
 Invalidation bus: doc/policy updates purge entries by source tag
-Shadow auditor samples hits, regenerates, scores divergence</code></pre>
+Shadow auditor samples hits, regenerates, scores divergence</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Components for “Design Latency &amp; Semantic Caching for LLM Applications” are split by latency and trust boundary; each box below has one job and a measurable failure mode.</p>
 <ul>
@@ -179,6 +221,20 @@ Shadow auditor samples hits, regenerates, scores divergence</code></pre>
 <p><strong>How do you handle multi-turn context?</strong> Cache only first-turn or context-free sub-questions; conversational state makes most later turns ineligible.</p>
 <p><strong>Embedding model upgrade?</strong> Dual-index with versioned keys, backfill hot entries, cut over when hit-rate parity proven.</p>
 <p><strong>Personalisation vs cache tension?</strong> Cache the shared core answer, personalise presentation layer separately; never cache the merged result.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-hit-rate-is-a-share-false-hits-are-a-count">Sensitivity: hit rate is a share, false hits are a count</h3>
+<p>At \(3\times\) traffic the suite sees 19.5M requests/day with peak near 1,230 req/s; at \(10\times\), 65M/day and about 4,100 req/s. Eligible traffic scales from 3.575M/day to 10.7M and 35.75M. If the 25% hit rate on eligible traffic held, avoided LLM calls rise from 894k/day to 2.68M and 8.94M, and gross saving at $0.012/call from $10.7k/day to roughly $32k and $107k/day. Cache infra at $2.9k/day would not scale linearly — embedding inference and ANN search do scale with lookups (eligible peak rises from ~226/s to ~2,255/s at $10\times$), so assume infra reaches perhaps $15–20k/day; the margin still widens.</p>
+<div class="math-display">\[\bar{L}=(1-h_e)\,L_{\text{LLM}}+h_e\,L_{\text{cache}},\qquad h_e=0.55\times0.25\approx0.14\]</div>
+<p>That equation exposes the uncomfortable point: hits are only about 14% of all requests, so mean latency barely moves and p95 is still determined by the miss path. The p95-under-1.8s objective therefore depends on streaming, fast-model routing and context trimming for misses, not on the cache alone — at any scale. What breaks first is absolute error volume. A stale-answer rate at the 0.5% guardrail is ~4,470 wrong answers/day today; at \(10\times\) the same rate is ~44,700/day, each potentially screenshot-able. Audit sampling must grow in absolute terms to keep the same confidence interval per domain, and the shadow auditor's regeneration cost stops being negligible. Second, the index: 2.1M entries at ~9 GB becomes ~21M entries and ~90 GB if distinct questions scale with traffic, forcing sharding by tenant/domain earlier and making embedding-model upgrades a multi-day dual-write. Third, invalidation fan-out: a single pricing-document update purging entries by source tag touches \(10\times\) the entries, and purge lag becomes the freshness bottleneck. Hit rate itself likely falls as growth brings long-tail questions, so plan on the 8% break-even being tested from above.</p>
+<h3 id="failure-drill-stale-pricing-answers-after-a-document-update">Failure drill: stale pricing answers after a document update</h3>
+<p>Scenario: a pricing page changes, the invalidation event is dropped by a consumer lagging during a deploy, and the semantic cache keeps serving last month's prices at cosine \(\geq 0.93\) because the questions barely changed. Detection: the shadow auditor's divergence rate for the pricing domain exceeds 2% over a rolling hour (against the 0.5% stale guardrail), source-version mismatches appear in sampled hits, and hit rate for pricing jumps abnormally because fresh questions match stale entries. Response: the cache on-call purges by source-document tag, disables semantic hits for the pricing content class (exact cache and fresh generation continue), and forces re-admission only from post-update generations. Rollback is therefore per-domain and does not sacrifice the whole cache. Pass criteria: purge completes within 15 minutes of detection, auditor divergence returns under 0.5% for two consecutive hours, no cross-tenant entries are found in the post-incident sample, and the dropped-event path gains a dead-letter alarm plus a periodic source-version sweep before the domain re-enables.</p>
+<h3 id="rollout-and-operating-plan">Rollout and operating plan</h3>
+<p>Phase 0 (ML engineer + support-domain owner): build labelled paraphrase/near-miss pairs per domain; gate is false-hit rate under 0.3% at the chosen threshold, with entity-bearing questions excluded by construction. Phase 1 (platform engineer): exact cache everywhere eligible, semantic cache in shadow — lookups logged, answers not served — for two weeks to measure would-be hit and false-hit rates on live traffic. Phase 2 (platform + product): serve semantic hits for FAQ/support domains at cosine \(\geq 0.93\), pricing-class TTLs in minutes, auditor sampling at a rate sized per domain. Phase 3: loosen thresholds domain by domain only with audit evidence; precompute head questions. Success gates: p95 under 1.8s, hit rate at least 25% of eligible, stale rate under 0.5%, zero cross-tenant leakage in audits. Abort triggers: false-hit rate above 0.3% in any domain reverts that domain to shadow; a leakage finding disables semantic serving globally pending review. Owners named per domain sign threshold changes, because a global threshold is exactly the trap this design avoids.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://aclanthology.org/2023.nlposs-1.24.pdf">Bang &amp; Feng, GPTCache: An Open-Source Semantic Cache for LLM Applications (NLP-OSS 2023)</a></li>
+<li><a href="https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/">Redis documentation, Vector search</a></li>
+</ul>
 <h2 id="scoring-rubric">Scoring rubric</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>What earns full marks</th></tr></thead><tbody>
 <tr><td>Framing</td><td>Objective plus guardrail metrics quantified up front</td></tr>
@@ -191,7 +247,7 @@ Shadow auditor samples hits, regenerates, scores divergence</code></pre>
 <h2 id="60-90-second-closing">60–90 second closing</h2>
 <p>Semantic caching is a correctness problem wearing a latency costume: admission policy, entity checks, invalidation and false-hit audits matter more than the vector store. Hit rate times avoided cost, minus stale-answer risk, is the equation to report weekly.</p></article><nav class='pager'><a href='0072-design-token-economics-llm-cost-optimisation-platform.html'>&larr; Design Token Economics &amp; LLM Cost Optimisation Platform</a><a class='next' href='0074-design-human-in-the-loop-review-operations-for-ai-decisions.html'>Design Human-in-the-Loop Review Operations for AI Decisions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#clarifying-questions-with-the-answers-assumed'>Clarifying questions (with the answers assumed)</a><a class='toc-2' href='#capacity-exhibit'>Capacity exhibit</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#data-and-model-design'>Data and model design</a><a class='toc-2' href='#evals-safety-and-observability'>Evals, safety and observability</a><a class='toc-2' href='#cost-exhibit'>Cost exhibit</a><a class='toc-2' href='#recommendation-and-phased-rollout'>Recommendation and phased rollout</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates — and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#cloud-deployment-aws-gcp-azure'>Cloud deployment (AWS / GCP / Azure)</a><a class='toc-2' href='#traps-that-fail-this-case'>Traps that fail this case</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-hit-rate-is-a-share-false-hits-are-a-count'>Sensitivity: hit rate is a share, false hits are a count</a><a class='toc-3' href='#failure-drill-stale-pricing-answers-after-a-document-update'>Failure drill: stale pricing answers after a document update</a><a class='toc-3' href='#rollout-and-operating-plan'>Rollout and operating plan</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#scoring-rubric'>Scoring rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

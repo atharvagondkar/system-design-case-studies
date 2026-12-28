@@ -4,6 +4,9 @@
 <title>Design Global Multi-Region Active-Active Deployment with Data Residency · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-global-multi-region-active-active-deployment-with-data-residency">Design Global Multi-Region Active-Active Deployment with Data Residency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Global Multi-Region Active-Active Deployment with Data Residency</span></nav><div class='page-meta'>Core System Design · 1,931 words · ~10 min read</div><article><h1 id="design-global-multi-region-active-active-deployment-with-data-residency">Design Global Multi-Region Active-Active Deployment with Data Residency</h1>
 <blockquote>Hypothetical teaching numbers for case 44; every figure is an assumption to be challenged, not a reported metric.</blockquote>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design active-active deployment across EU, US, and APAC for a SaaS product where EU customer data must stay in the EU, US data in the US, and users travel. Objective: p95 API latency under 150 ms in-region, region failure loses no committed data for in-region tenants and degrades gracefully for others, residency provable to auditors. Constraints: cross-region RTT 70-180 ms makes synchronous global consensus expensive; some data is global (product catalogue, feature flags), most is tenant-scoped; deletes and exports must honour residency too.</p>
@@ -150,12 +153,38 @@ outbox(region, event_id, tenant_id, type, payload, ts)   -- async integration ev
 audit_log(tenant_id, actor, action, region, ts)</code></pre>
 <p>Tenant home region is in the auth token and checked at the data layer, so a routing bug cannot silently write EU data to a US database.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Tenant -&gt; identity directory (tenant-&gt;home region, read-only)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Tenant</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">identity directory (tenant</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">home region, read-only)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">home-region cell: app + tenant DB + storage + queues + search</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">(no cross-region sync calls in request path)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Within jurisdiction: 2nd region (async replication, failover)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Global: catalogue/config replicated; analytics residency-safe only</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">EU tenants fail over inside EU or not at all (legal, not technical)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Tenant -&gt; identity directory (tenant-&gt;home region, read-only)
   -&gt; home-region cell: app + tenant DB + storage + queues + search
      (no cross-region sync calls in request path)
 Within jurisdiction: 2nd region (async replication, failover)
 Global: catalogue/config replicated; analytics residency-safe only
-EU tenants fail over inside EU or not at all (legal, not technical)</code></pre>
+EU tenants fail over inside EU or not at all (legal, not technical)</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <p>Cell-based design: each region is a full cell (app tier, tenant database, object storage, queues, search) serving its pinned tenants. No cross-region synchronous calls in the request path. Global services are limited to identity directory (tenant-to-region mapping, replicated read-only), catalogue/config replication, and aggregated analytics with residency-safe anonymisation. Travelling users are routed to their tenant's home region; latency from another continent is accepted and explained, or read replicas of non-personal data are served locally.</p>
 <p>Within a jurisdiction, two regions run active-passive or active-active per tenant shard for EU/US; APAC single region with backups in-jurisdiction where required. Replication within jurisdiction is asynchronous with RPO seconds, or synchronous across AZs within a region for RPO zero on commits. Conflict handling is mostly avoided by single-writer-per-tenant: a tenant writes only in its home cell; failover promotes the replica and fences the old primary to prevent split-brain writes when it returns.</p>
@@ -189,12 +218,27 @@ EU tenants fail over inside EU or not at all (legal, not technical)</code></pre>
 <p><strong>A global enterprise wants one tenant across regions.</strong> Offer tenant per region with federated identity and aggregated reporting, or a residency-waiver contract with data classes split; do not quietly make one tenant multi-home.</p>
 <p><strong>Latency complaints from travelling executives.</strong> Serve non-personal reads locally, keep writes home-region, show region indicator; measure how many users actually travel before re-architecting.</p>
 <p><strong>Auditor asks where deleted data went.</strong> Deletion propagates to replicas and backups on documented timelines per jurisdiction, with tombstone audit records; restore procedures re-apply deletions.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-bandwidth-stays-trivial-headroom-does-not">Sensitivity: bandwidth stays trivial, headroom does not</h3>
+<p>At \(3\times\) global traffic the split becomes \(9{,}000\) req/s US, \(4{,}500\) EU and \(1{,}500\) APAC, tenant data reaches roughly \(6\) TB per region, and write replication per stream rises to \(2{,}400\) rows/s or about \(4.8\) MB/s at \(2\) KB per row. Cross-region latency is unchanged by scale, so synchronous global writes remain disqualified by the \(70\)–\(180\) ms RTT against a \(150\) ms p95 budget; what grows is the cost of the promise that the second EU region can absorb all EU load. That headroom, already near \(+35\%\) of EU infrastructure, must be provisioned for \(4{,}500\) req/s of failover traffic that normally serves far less. At \(10\times\) — \(50{,}000\) req/s global, \(20\) TB per region, \(8{,}000\) rows/s and \(16\) MB/s per replication stream — bandwidth is still not the constraint. Identity-directory reads, tenant-shard rebalancing inside a jurisdiction, search indexing per cell and support-access auditing become the operational load, while travelling-user latency complaints scale with headcount rather than architecture. Adding a fourth jurisdiction multiplies cells, evidence and game days; it does not create a global database problem unless someone reintroduces synchronous cross-border writes for convenience.</p>
+<div class="math-display">\[B_{replication} = RowsPerSecond \times RowBytes = 800 \times 2\ \mathrm{KB} \approx 1.6\ \mathrm{MB/s}\]</div>
+<p>The equation's small answer is the trap: teams optimise bandwidth while the real limits are RTT, residency law and idle failover capacity.</p>
+<h3 id="failure-drill-eu-primary-region-loss-with-a-residency-trap">Failure drill: EU primary region loss with a residency trap</h3>
+<p>Game-day the loss of the primary EU region during business hours, with an inject in which a well-meaning operator proposes failing EU tenants to a US region with spare capacity. Detection and control are procedural as much as technical: region health declares failure, primaries are fenced, in-jurisdiction replicas promote, DNS shifts, and policy tooling must refuse any route or restore target outside the EU for pinned tenants. Metrics watched are replication lag per tenant shard against the seconds-level RPO, write-resume time, outbox backlog, and a post-drill residency scan proving no EU tenant data, logs or backups landed outside the jurisdiction. Degradation is honest: EU tenants may run read-only or slower in the second EU region, travelling users see home-region latency, and global catalogue updates pause rather than diverge. Rollback to the recovered region happens only after fencing is verified and divergent writes are reconciled, never by simply flipping DNS back. The drill fails if any step requires an engineer to remember the residency rule instead of the platform enforcing it.</p>
+<h3 id="rollout-and-ownership">Rollout and ownership</h3>
+<p>Expand cell by cell: prove one region end to end, add its in-jurisdiction partner, run failover game days, then repeat per jurisdiction with schema migrations kept expand-only because regions run different versions during rollout. Regional platform owners run cells and capacity, a global architecture owner guards cell discipline and the short list of global services, compliance owns residency evidence and auditor reporting, and product owns the tenant-region contract presented at signup. Success gates are in-region p95 under \(150\) ms, failover with RPO inside target, residency report generated from infrastructure metadata matching reality, and deletion propagation demonstrated across replicas and backups. Abort a regional launch if backups or analytics pipelines cannot be scoped in-jurisdiction, if support access cannot be region-gated and audit-logged, or if headroom funding for full failover load is deferred. Tenant home-region changes remain a migration workflow with data-movement proof, priced and scheduled, not a settings toggle support can flip under pressure.</p>
+<p>Data-class sensitivity should be reviewed whenever product adds a feature, because a harmless-looking global table can become personal data once it carries user identifiers, free text or precise timestamps. New global datasets therefore pass a residency classification before replication is enabled, with default-deny for tenant-scoped fields. Retrofitting classification after analytics copies exist is how residency programmes acquire exceptions that auditors quite reasonably refuse to accept.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj">EU General Data Protection Regulation, EUR-Lex text</a></li>
+<li><a href="https://cloud.google.com/spanner/docs">Google Cloud Spanner documentation</a></li>
+</ul>
 <h2 id="rubric">Rubric</h2>
 <p>Cell/residency architecture 30; consistency and latency maths 20; failover within jurisdiction 20; deployment/schema discipline 15; audit evidence 15.</p>
 <h2 id="60-90-second-closing">60-90 second closing</h2>
 <p>"Cells, not one global system: each region serves its pinned tenants end to end, no synchronous cross-region calls in the request path, global data limited to catalogue and config replicated eventually. EU tenants fail over to a second EU region or degrade — never silently to the US — and that headroom cost is stated up front. Home region travels in the auth token and is enforced at the data layer, backups and logs obey the same residency as primary data, and the residency report is generated from infrastructure metadata an auditor can check."</p></article><nav class='pager'><a href='0043-design-a-zero-downtime-monolith-to-cloud-migration.html'>&larr; Design a Zero-Downtime Monolith-to-Cloud Migration</a><a class='next' href='0045-design-gpu-inference-fleet-deployment-capacity-cost-across-clouds.html'>Design GPU Inference Fleet Deployment, Capacity &amp; Cost Across Clouds &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions-with-assumed-answers'>Clarifying questions, with assumed answers</a><a class='toc-2' href='#capacity-maths'>Capacity maths</a><a class='toc-2' href='#api-and-schema'>API and schema</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#alternates-and-when-each-wins'>Alternates, and when each wins</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-gcp-azure'>Deployment: AWS / GCP / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-bandwidth-stays-trivial-headroom-does-not'>Sensitivity: bandwidth stays trivial, headroom does not</a><a class='toc-3' href='#failure-drill-eu-primary-region-loss-with-a-residency-trap'>Failure drill: EU primary region loss with a residency trap</a><a class='toc-3' href='#rollout-and-ownership'>Rollout and ownership</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60-90 second closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

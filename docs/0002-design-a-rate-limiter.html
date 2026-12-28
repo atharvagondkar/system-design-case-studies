@@ -4,6 +4,9 @@
 <title>Design a Rate Limiter · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-a-rate-limiter">Design a Rate Limiter</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design a Rate Limiter</span></nav><div class='page-meta'>Core System Design · 1,990 words · ~10 min read</div><article><h1 id="design-a-rate-limiter">Design a Rate Limiter</h1>
 <blockquote>All scale figures are hypothetical teaching numbers, stated so the arithmetic can be checked.</blockquote>
 <h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
 <p>The limiter sits in front of a public API and enforces rules like: 1,000 requests/minute per API key, 100/minute per IP for unauthenticated traffic, 10 login attempts/5 minutes per account+IP, and a global ceiling per endpoint to protect a fragile downstream. It returns <code>429</code> with <code>Retry-After</code> and <code>X-RateLimit-Limit/Remaining/Reset</code> headers.</p>
@@ -125,24 +128,116 @@
 <p>State size: 2M active API keys + 20M IPs seen per day, but only keys active in the current window need counters. Say 5M live counters × ~100 B (key, count, expiry, overhead) = 500 MB. Trivial.</p>
 <p>That arithmetic drives the central design choice: a local in-memory pre-check plus periodic sync to Redis can cut Redis traffic 10–50x, at the price of bounded over-admission. With 20 gateway nodes each syncing every 100 ms, worst-case overshoot per key is roughly nodes × requests-in-sync-interval; for a 1,000/min key that is acceptable, for a 10-per-5-min login limit it is not — so strict rules go straight to Redis, loose rules use local counters.</p>
 <h2 id="api-and-data-model">API and data model</h2>
-<pre><code>Rule:    {id, scope: api_key|ip|account|endpoint, limit, window_seconds,
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="API and data model" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Rule: {id, scope: api_key|ip|account|endpoint, limit, window_seconds,</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">algorithm: token_bucket|sliding_counter, action: reject|throttle|log_only}</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Check: allow(key, rule)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">{allowed, remaining, retry_after_ms}</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After (on 429)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Rule:    {id, scope: api_key|ip|account|endpoint, limit, window_seconds,
           algorithm: token_bucket|sliding_counter, action: reject|throttle|log_only}
 Check:   allow(key, rule) -&gt; {allowed, remaining, retry_after_ms}
-Headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After (on 429)</code></pre>
+Headers: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After (on 429)</code></pre></details></figure>
 <p>Rules live in a config store (etcd/Consul or a versioned DB table) and are pushed to gateway nodes; each node keeps the full rule set in memory (thousands of rules, not millions) and evaluates locally which rules apply before touching Redis.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client -&gt; gateway node --+-- local token buckets (loose rules)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">gateway node</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">local token buckets (loose</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">rules)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">strict rules</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">Redis Lua (atomic, sharded)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">allowed?</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">upstream service</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">Config service --versioned push</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">gateway nodes</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="384" text-anchor="middle">Limiter events</text>
+<line class="dg-arrow" x1="258" y1="380" x2="306" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="380" x2="602" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="384" text-anchor="middle">abuse analytics / alerts</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client -&gt; gateway node --+-- local token buckets (loose rules)
                          +-- strict rules -&gt; Redis Lua (atomic, sharded)
                          +-- allowed? -&gt; upstream service
 Config service --versioned push--&gt; gateway nodes
-Limiter events -&gt; Kafka -&gt; abuse analytics / alerts</code></pre>
+Limiter events -&gt; Kafka -&gt; abuse analytics / alerts</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Client --&gt; API gateway node
+<figure class="diagram"><svg viewBox="0 0 860 498" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">API gateway node</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">local token buckets (loose rules, synced async)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">strict check</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">Redis cluster (Lua script, sharded by key)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">rule config &lt;</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">config service (push, versioned)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">upstream service (only if allowed)</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="439" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="464" text-anchor="middle">Limiter events</text>
+<line class="dg-arrow" x1="258" y1="459" x2="306" y2="459" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="439" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="464" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="459" x2="602" y2="459" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="434" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="455" text-anchor="middle">abuse analytics / alerting (who</text>
+<text class="dg-text" x="726" y="472" text-anchor="middle">is being limited, how often)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --&gt; API gateway node
              |- local token buckets (loose rules, synced async)
              |- strict check --&gt; Redis cluster (Lua script, sharded by key)
              |- rule config &lt;--- config service (push, versioned)
            --&gt; upstream service (only if allowed)
-Limiter events --&gt; Kafka --&gt; abuse analytics / alerting (who is being limited, how often)</code></pre>
+Limiter events --&gt; Kafka --&gt; abuse analytics / alerting (who is being limited, how often)</code></pre></details></figure>
 <p>The strict check is a single Lua script in Redis so read-modify-write is atomic: refill tokens based on elapsed time, decrement if available, return remaining and retry-after. Doing this as separate GET/SET from the gateway races under concurrency and over-admits exactly when a client is hammering.</p>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Algorithm choice.</strong> Fixed window (count per clock minute) is simplest but allows 2x burst at window boundaries — 1,000 at 12:00:59 plus 1,000 at 12:01:00. Sliding window log (store every timestamp) is exact but memory-heavy: 1,000 timestamps × 8 B per key, and trimming is O(n). Sliding window counter approximates with two fixed windows weighted by overlap: <code>estimate = prev_count × (1 - elapsed/window) + curr_count</code> — O(1) memory, error small when traffic is smooth, worse under bursty patterns. Token bucket (capacity B, refill r/s) allows controlled bursts up to B then enforces average r — the best fit for APIs, where a client batching 50 requests at once is legitimate. Leaky bucket smooths output to a constant rate, which suits protecting a downstream that cannot absorb bursts, but adds queueing delay to every request.</p>
@@ -178,11 +273,27 @@ Limiter events --&gt; Kafka --&gt; abuse analytics / alerting (who is being limi
 <p><strong>One customer legitimately needs 10x the standard limit?</strong> Per-key rule override in config, plus sub-bucketing their hot key; pricing tier maps to rule templates, not code changes.</p>
 <p><strong>How do you test a new rule safely?</strong> <code>log_only</code> mode first: evaluate and emit would-have-rejected events for a week, compare against expectations, then enforce.</p>
 <p><strong>DDoS at 10x normal volume?</strong> The limiter protects upstreams but the gateway itself needs edge absorption — CDN/WAF rate rules and anycast; application-layer limiting is not a DDoS defence.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-counters-are-cheap-exactness-is-not">Sensitivity: counters are cheap, exactness is not</h3>
+<p>The baseline is \(50{,}000\) requests/s at peak, about \(5\) million live counters, and roughly \(500\) MB of counter state. At \(3\times\) traffic the gateway must judge \(150{,}000\) requests/s; at \(10\times\), \(500{,}000\)/s. If the active-key population grows in proportion, state rises to \(15\) million counters (\(1.5\) GB) and then \(50\) million (\(5\) GB), still shardable. The harder question is how many checks must be exact. Suppose strict rules cover \(20\%\) of requests. Redis then executes \(10{,}000\) Lua checks/s now, \(30{,}000\)/s at \(3\times\), and \(100{,}000\)/s at \(10\times\). If a security review makes every rule strict, those figures become \(50{,}000\), \(150{,}000\), and \(500{,}000\) atomic operations/s, with hot API keys no longer spreading evenly across shards.</p>
+<p>Local buckets change the error term rather than abolishing cost. With \(N\) gateway nodes syncing every \(\Delta t\) seconds, a client bursting at rate \(r\) can overshoot by approximately</p>
+<div class="math-display">\[E_{\text{overshoot}} \approx N \cdot r \cdot \Delta t\]</div>
+<p>For \(20\) nodes, a \(100\)-request/s client, and \(\Delta t=0.1\) s, the bound is about \(200\) extra admissions before nodes converge — tolerable against \(1{,}000\)/minute, unacceptable against ten login attempts in five minutes. Scaling to \(200\) nodes at \(10\times\) makes that same bound roughly \(2{,}000\) unless sync intervals shrink or per-node sub-limits are assigned. Latency also tightens: the \(2\) ms p99 budget leaves little room for a cross-AZ Redis hop plus TLS and queueing. What breaks first is therefore not memory but a hot strict key or tail latency in the Lua path; next comes over-admission from an enlarged local fleet. Sub-bucketing giant customers and keeping auth rules exact are the pressure valves.</p>
+<h3 id="drill-one-enterprise-key-melts-its-shard">Drill: one enterprise key melts its shard</h3>
+<p>Simulate a partner retry storm that sends \(30{,}000\) requests/s under a single API key while normal traffic continues. Alerts fire when that key exceeds five times its seven-day peak for three minutes, Redis Lua p99 crosses \(2\) ms, shard CPU passes \(75\%\), or the global \(429\) rate doubles without a matching rise in distinct keys. The incident lead first enables pre-created sub-buckets for the key, splitting its allowance across eight counters, and asks the partner-success owner to contact the customer with the request IDs and retry guidance. If shard latency still climbs, ordinary API rules for that tenant fall back to local buckets with a conservative per-node allowance, while login and password-reset checks stay on Redis and fail closed. A temporary concurrency cap prevents retries from occupying upstream workers. Recovery is staged: remove the concurrency cap after fifteen minutes below thresholds, merge sub-bucket accounting in analytics, and only then restore the single exact counter. Any period of local fallback is reported as approximate enforcement, never silently treated as exact.</p>
+<h3 id="rolling-out-a-stricter-login-rule">Rolling out a stricter login rule</h3>
+<p>Security engineering owns the threat model, the API PM owns developer impact, the SRE lead owns enforcement switches, and Support owns macros for locked-out users. The rule begins in <code>log_only</code> for two weeks, segmented by account age, ASN, and geography so shared carrier NATs are visible before anyone is blocked. Next it enforces for \(1\%\) of accounts, then \(10\%\), \(50\%\), and \(100\%\), with at least one full weekday peak at each step. Success means credential-stuffing successes fall, legitimate login completion drops by no more than \(0.2\) percentage points, and limiter-added p99 stays under \(2\) ms. Abort to log-only if false-positive appeals exceed the pre-agreed daily threshold, challenge completion collapses, or fail-closed responses appear outside the auth surface. Rollback is a config version change, not a deploy, and the previous rule remains available for instant restoration.</p>
+<p>Cost is mostly gateway CPU and Redis operations, so the finance view should be cost per million admitted requests separated by strict and local checks. If strict coverage expands for security reasons, that unit cost will rise deliberately; the review should approve the security benefit explicitly rather than discovering it as an unexplained infrastructure increase.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://stripe.com/blog/rate-limiters">Stripe: Scaling your API with rate limiters</a></li>
+<li><a href="https://cloud.google.com/architecture/rate-limiting-strategies-techniques">Google Cloud: Rate-limiting strategies and techniques</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements incl. fail-open/closed split (20), capacity and latency maths (15), algorithm comparison (25), atomicity and distribution (20), abuse layering (10), operability — config, log-only mode, headers (10).</p>
 <p>Closing: "I embed the check in the gateway: token buckets for API keys so legitimate bursts pass, sliding counters for IPs, exact sliding logs for the small login limits. Strict rules run as one atomic Lua script in a Redis cluster sharded by key; loose rules use local buckets synced asynchronously, trading ±5% accuracy for an order of magnitude less Redis traffic. The limiter fails open for normal traffic and closed for auth, every 429 carries Retry-After, and new rules ship in log-only mode first.</p></article><nav class='pager'><a href='0001-design-a-url-shortener-tinyurl-bit-ly.html'>&larr; Design a URL Shortener (TinyURL / bit.ly)</a><a class='next' href='0003-design-search-autocomplete-typeahead.html'>Design Search Autocomplete (Typeahead) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-counters-are-cheap-exactness-is-not'>Sensitivity: counters are cheap, exactness is not</a><a class='toc-3' href='#drill-one-enterprise-key-melts-its-shard'>Drill: one enterprise key melts its shard</a><a class='toc-3' href='#rolling-out-a-stricter-login-rule'>Rolling out a stricter login rule</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

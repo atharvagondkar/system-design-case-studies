@@ -4,6 +4,9 @@
 <title>Design Nearby Places / Location Search (Maps) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-nearby-places-location-search-maps">Design Nearby Places / Location Search (Maps)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Nearby Places / Location Search (Maps)</span></nav><div class='page-meta'>Core System Design · 1,767 words · ~9 min read</div><article><h1 id="design-nearby-places-location-search-maps">Design Nearby Places / Location Search (Maps)</h1>
 <blockquote>All scale figures are hypothetical teaching numbers.</blockquote>
 <h2 id="requirements">Requirements</h2>
 <p>Given user location, find nearby places (restaurants, ATMs, fuel) filtered by category, open-now, rating, price; ranked by distance blended with quality/relevance; support text search ("pizza near me", "pharmacy open now"), place details, and map viewport queries (places within visible bounds). Location updates from mobile clients for "nearby" freshness. Out of scope: turn-by-turn navigation/routing, live traffic, street imagery.</p>
@@ -134,11 +137,50 @@ GET /v1/viewport?bbox=...&amp;category=...&amp;zoom=15</code></pre>
 Index: geospatial grid/geohash cells -&gt; place ids; inverted index for name/category text</code></pre>
 <p>Hours stored as structured weekly intervals + holiday exceptions + place timezone; open-now computed at query time in place-local time — never store a boolean that goes stale.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Place feeds/edits -&gt; ingestion (validate, dedupe, geocode)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Place feeds/edits</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">ingestion (validate, dedupe, geocode)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">place DB (source of truth)</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">index builders</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">geo shards</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Query</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">cells covering radius</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">fan out to shard(s)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="287" text-anchor="middle">filter (category, open-now,</text>
+<text class="dg-text" x="134" y="304" text-anchor="middle">distance)</text>
+<line class="dg-arrow" x1="258" y1="291" x2="306" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="271" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="296" text-anchor="middle">rank</text>
+<line class="dg-arrow" x1="554" y1="291" x2="602" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="271" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="296" text-anchor="middle">top 20</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Popular (cell, category) results cached briefly</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Place feeds/edits -&gt; ingestion (validate, dedupe, geocode)
   -&gt; place DB (source of truth) -&gt; index builders -&gt; geo shards
 Query -&gt; cells covering radius -&gt; fan out to shard(s)
   -&gt; filter (category, open-now, distance) -&gt; rank -&gt; top 20
-Popular (cell, category) results cached briefly</code></pre>
+Popular (cell, category) results cached briefly</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
 <pre><code>Place feeds/owner edits/user reports -&gt; ingestion: validate, dedupe, geocode
    -&gt; place DB (source of truth) -&gt; index builders -&gt; geo/text index shards by region
@@ -184,11 +226,29 @@ Query -&gt; API -&gt; determine cells covering radius -&gt; fan out to shard(s)
 <p><strong>Personalised ranking without location history?</strong> On-device affinity signals or coarse, consented, aggregated preferences; precise trail never leaves device by default.</p>
 <p><strong>Live busy-ness ("usually busy at 7pm")?</strong> Aggregated popularity histogram per place-hour with anonymity thresholds and smoothing for low-traffic places.</p>
 <p><strong>Indoor/mall places?</strong> Place hierarchy (mall → stores), floor metadata; geo cell contains parent, ranking surfaces both levels sensibly.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="query-growth-versus-place-growth">Query growth versus place growth</h3>
+<p>The design point is \(500\) million nearby queries/day, \(30{,}000\)/s at peak, \(200\) million places, roughly \(200\) GB of structured place data and a \(1\)–\(2\) TB geo/text index, with \(10\) million place updates/day. Tripling queries gives \(90{,}000\)/s at peak. Because results cache by cell and category for about \(60\) s, origin load depends on geographic concentration: a festival district can miss cache constantly as users move across cells, while suburban queries repeat. Ranking CPU is the first pressure point when dense cells return thousands of candidates and open-now, category and distance filters run before the top \(20\) are chosen. Pre-filtering by category within subdivided cells matters more than adding generic search nodes.</p>
+<p>At \(10\times\) queries, peak reaches \(300{,}000\)/s and location-bearing requests reach \(5\) billion/day, which makes privacy architecture a capacity issue too: transient location must not accidentally land in logs, traces or analytics at that volume. If places also grew tenfold to \(2\) billion, structured data alone would be</p>
+<div class="math-display">\[2\times10^{9}\times1\ \mathrm{KB}=2\ \mathrm{TB},\qquad
+\text{index}\approx10\text{--}20\ \mathrm{TB}\]</div>
+<p>before replicas, and updates at \(100\) million/day would average about \(1{,}160\)/s. That is shardable, but duplicate detection across feeds becomes the bottleneck: comparing each new place against nearby same-name candidates is cheap in a village and expensive in a mall district. What breaks first is result quality under stale or duplicated data, not raw QPS. A fast answer naming a closed pharmacy, twice, at the wrong entrance, fails the product even at \(100\) ms.</p>
+<h3 id="drill-a-feed-moves-every-pharmacy-in-one-city">Drill: a feed moves every pharmacy in one city</h3>
+<p>Inject a supplier batch that shifts pharmacy coordinates by roughly \(2\) km and marks many as permanently closed. Detection uses per-feed, per-city invariants: median coordinate movement above \(200\) m, closure rate ten times the trailing baseline, and user-report rate rising for places the feed touched. Ingestion freezes that feed and rolls the index back to the previous versioned snapshot for the affected region; the place database keeps the suspect records quarantined rather than overwriting verified data. Search continues on the older index, with owner-verified hours still applied through the fast path. Data-quality operations samples affected businesses, the feed owner replays a corrected batch into shadow, and promotion requires coordinate-shift and closure distributions back inside normal bands plus spot checks against owner data. Safety-critical categories get human review before republication, because a wrong ATM is annoying and a wrong emergency pharmacy is worse.</p>
+<h3 id="rebuilding-the-index-on-finer-cells">Rebuilding the index on finer cells</h3>
+<p>Geo-search engineering owns cell subdivision; data platform owns snapshot builds; ranking owns relevance evaluation; privacy review owns location-logging checks. Build the finer-cell index as a shadow snapshot, replay sampled production queries without storing precise locations, and compare candidate recall, border misses, p95 latency and top-\(20\) overlap against the live index. Then serve one low-risk region, followed by one dense metro. Success requires p95 under \(150\) ms, no increase in zero-result rural queries after radius expansion, and open-now correctness across timezone and daylight-saving tests. Abort if dense-cell candidate counts raise tail latency, if viewport clustering flickers between zooms, or if cache hit ratio falls enough to raise origin cost per \(1{,}000\) queries by more than \(15\%\). Rollback is a snapshot pointer change, rehearsed before the first region moves.</p>
+<h3 id="ranking-explanations-users-can-act-on">Ranking explanations users can act on</h3>
+<p>When a nearer place ranks below a farther one, the interface should be able to say why in ordinary language: open now, higher rated, usually less busy, or matches the cuisine searched. That explanation is also a debugging tool for ranking changes, because a result nobody can justify is often a stale hours record or duplicated listing wearing a good score. Log the top contributing factors for sampled queries, without precise user location, so relevance regressions can be reproduced. Sponsored placement must remain labelled even when it also happens to be the best organic answer.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="http://s2geometry.io/devguide/s2cell_hierarchy.html">S2 Geometry documentation, cell hierarchy</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-queries.html">Elasticsearch documentation, geo queries</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements/privacy (15), capacity/index-size maths (15), geo indexing and border handling (25), ranking incl. Bayesian rating/open-now (20), ingestion dedupe/freshness (15), caching/failure (10).</p>
 <p>Closing: "Places live in a geo-sharded index keyed by S2/geohash cells; a query covers the radius with cells, filters exactly by haversine distance, category and open-now computed in place-local time, then ranks by distance decay, Bayesian rating and current popularity. Ingestion dedupes the same place across feeds and requires corroboration before user reports suppress a business. Results cache by cell and category, viewport queries cluster by zoom, and user location is used transiently — the system knows where places are, not where you have been."</p></article><nav class='pager'><a href='0014-design-file-storage-sync-dropbox-drive.html'>&larr; Design File Storage &amp; Sync (Dropbox / Drive)</a><a class='next' href='0016-design-a-distributed-job-scheduler.html'>Design a Distributed Job Scheduler &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements'>Requirements</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#query-growth-versus-place-growth'>Query growth versus place growth</a><a class='toc-3' href='#drill-a-feed-moves-every-pharmacy-in-one-city'>Drill: a feed moves every pharmacy in one city</a><a class='toc-3' href='#rebuilding-the-index-on-finer-cells'>Rebuilding the index on finer cells</a><a class='toc-3' href='#ranking-explanations-users-can-act-on'>Ranking explanations users can act on</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

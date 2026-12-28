@@ -4,6 +4,9 @@
 <title>Design Search Autocomplete (Typeahead) · System Design Case Studies</title>
 <meta name="description" content="System design and AI system design case studies with detailed solutions, alternates, scaling, traps and cloud deployment. Numbers are hypothetical teaching data.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -115,7 +118,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="design-search-autocomplete-typeahead">Design Search Autocomplete (Typeahead)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; Core System Design &rsaquo; <span>Design Search Autocomplete (Typeahead)</span></nav><div class='page-meta'>Core System Design · 2,017 words · ~10 min read</div><article><h1 id="design-search-autocomplete-typeahead">Design Search Autocomplete (Typeahead)</h1>
 <blockquote>Hypothetical teaching numbers throughout.</blockquote>
 <h2 id="requirements-decisions-i-would-lock-first">Requirements — decisions I would lock first</h2>
 <p>As a user types, after each keystroke (debounced ~50–100 ms, minimum 2–3 characters) return up to 10 completions ranked by popularity, personalised lightly (user's own past searches first), with typo tolerance for the last word. Freshness: trending queries (a breaking news term) should appear within ~5 minutes; the long-tail corpus can refresh daily.</p>
@@ -132,20 +135,113 @@ Phrase table: phrase_id -&gt; text, global_count, last_seen, category flags
 User history: user_id -&gt; recent queries (separate store, merged at request time)
 Trending overlay: prefix -&gt; [(phrase, burst_score)] refreshed every minute</code></pre>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Query logs -&gt; Kafka -&gt; stream counts -&gt; daily trie snapshot -&gt; suggest
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="44" text-anchor="middle">Query logs</text>
+<line class="dg-arrow" x1="140" y1="39" x2="188" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="44" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="317" y1="39" x2="365" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">stream counts</text>
+<line class="dg-arrow" x1="495" y1="39" x2="543" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="14" width="122" height="50" rx="10"/>
+<text class="dg-text" x="608" y="35" text-anchor="middle">daily trie</text>
+<text class="dg-text" x="608" y="52" text-anchor="middle">snapshot</text>
+<line class="dg-arrow" x1="672" y1="39" x2="720" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="44" text-anchor="middle">suggest</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">Trending detector (5-min window)</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">overlay</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">servers</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="216" text-anchor="middle">Client keystroke</text>
+<line class="dg-arrow" x1="184" y1="212" x2="232" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="192" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="216" text-anchor="middle">edge cache</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="216" text-anchor="middle">suggest svc</text>
+<line class="dg-arrow" x1="628" y1="212" x2="676" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="192" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="216" text-anchor="middle">trie (prefix shards)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">merge history/trending, filter</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">top 10 suggestions</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Query logs -&gt; Kafka -&gt; stream counts -&gt; daily trie snapshot -&gt; suggest
 Trending detector (5-min window) -------- overlay ------------^  servers
 Client keystroke -&gt; edge cache -&gt; suggest svc -&gt; trie (prefix shards)
                                        + merge history/trending, filter
-                                       +-&gt; top 10 suggestions</code></pre>
+                                       +-&gt; top 10 suggestions</code></pre></details></figure>
 <h2 id="architecture">Architecture</h2>
-<pre><code>Query logs --&gt; Kafka --&gt; stream aggregator (counts, distinct-user estimate)
+<figure class="diagram"><svg viewBox="0 0 860 666" role="img" aria-label="Architecture" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Query logs</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">Kafka</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">stream aggregator (counts,</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">distinct-user estimate)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">daily batch: filter, score, build trie snapshot</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">object storage</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">suggest servers load snapshot (atomic swap)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">Trending detector (5-min window vs baseline)</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">overlay pushed to suggest servers</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="384" text-anchor="middle">Client --keystroke</text>
+<line class="dg-arrow" x1="258" y1="380" x2="306" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">edge cache (popular prefixes)</text>
+<line class="dg-arrow" x1="554" y1="380" x2="602" y2="380" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="360" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="384" text-anchor="middle">suggest service</text>
+<line class="dg-arrow" x1="430" y1="404" x2="430" y2="438" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="444" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="468" text-anchor="middle">trie lookup (in-memory, sharded by prefix)</text>
+<line class="dg-arrow" x1="430" y1="488" x2="430" y2="522" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="528" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="552" text-anchor="middle">merge: user history + trending overlay</text>
+<line class="dg-arrow" x1="430" y1="572" x2="430" y2="606" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="612" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="636" text-anchor="middle">safety filter</text>
+<line class="dg-arrow" x1="406" y1="632" x2="454" y2="632" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="612" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="636" text-anchor="middle">top 10</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Query logs --&gt; Kafka --&gt; stream aggregator (counts, distinct-user estimate)
                      --&gt; daily batch: filter, score, build trie snapshot
                      --&gt; object storage --&gt; suggest servers load snapshot (atomic swap)
 Trending detector (5-min window vs baseline) --&gt; overlay pushed to suggest servers
 Client --keystroke--&gt; edge cache (popular prefixes) --&gt; suggest service
                          |- trie lookup (in-memory, sharded by prefix)
                          |- merge: user history + trending overlay
-                         |- safety filter --&gt; top 10</code></pre>
+                         |- safety filter --&gt; top 10</code></pre></details></figure>
 <p>Suggest servers are stateless apart from the loaded snapshot; a new snapshot is loaded alongside the old and swapped atomically, so deploys and data refreshes never drop requests. Sharding by first 2–3 characters routes <code>wea</code> to one shard; popular prefixes (<code>a</code>, <code>the</code>, <code>how</code>) are replicated more heavily and also cached at the edge/CDN with a 60 s TTL, since their answers change slowly and they dominate volume.</p>
 <h2 id="deep-dives">Deep dives</h2>
 <p><strong>Ranking.</strong> Score = weighted blend: log(global frequency), recency/trending boost, personalisation (user clicked this before), and context (region/language). Pure frequency makes suggestions stale and generic; pure recency lets spam in.</p>
@@ -182,11 +278,27 @@ Client --keystroke--&gt; edge cache (popular prefixes) --&gt; suggest service
 <p><strong>Personalisation without slowing the hot path?</strong> Fetch user history in parallel with trie lookup (or cache it at the edge session), merge client-side or in the suggest service with a 5 ms budget; on timeout, return global results.</p>
 <p><strong>How do you measure quality?</strong> Suggestion CTR, keystrokes saved, and downstream search success; A/B test ranking weights, watching for filter-bubble effects where suggestions narrow what people search.</p>
 <p><strong>What if QPS doubles overnight?</strong> Edge cache hit-rate rises with concentration; autoscale suggest replicas; shed load by raising minimum prefix length from 2 to 3 characters (cuts requests sharply) before dropping the feature.</p>
+<h2 id="deep-dive-sensitivity-failure-drills-and-operating-plan">Deep dive — sensitivity, failure drills and operating plan</h2>
+<h3 id="sensitivity-keystrokes-not-searches-set-the-bill">Sensitivity: keystrokes, not searches, set the bill</h3>
+<p>One billion searches a day becomes \(4\) billion prefix requests because each search generates about four debounced lookups: \(46{,}000\)/s on average and \(150{,}000\)/s at peak. Triple search volume and the suggest tier sees roughly \(138{,}000\)/s average, \(450{,}000\)/s peak. Tenfold growth implies \(460{,}000\)/s average and about \(1.5\) million/s peak. Client behaviour can hurt as much as audience growth: if a mobile release weakens debouncing so requests per search rise from four to eight, load doubles without one extra user. Conversely, raising the minimum prefix from two characters to three is a powerful shed lever because it removes the broadest, most cacheable but also most numerous early keystrokes.</p>
+<p>Corpus size behaves differently. The \(200\) million filtered phrases and naive \(40\) GB of top-ten pointers do not automatically grow tenfold with traffic; they grow when languages, regions, or the distinct-user threshold change. If the threshold were lowered and the corpus reached \(600\) million phrases, snapshot build time, memory per shard, and safety-review load would rise before request serving did. Edge caching changes origin arithmetic:</p>
+<div class="math-display">\[R_{\text{origin}} = R_{\text{peak}}(1-h_{\text{edge}}), \qquad 1{,}500{,}000(1-0.5)=750{,}000\ \text{lookups/s at }10\times\]</div>
+<p>That assumes half of peak traffic is absorbed by popular-prefix caching. A breaking-news event can lower \(h_{\text{edge}}\) precisely when volume spikes, because new prefixes are cold. What breaks first at \(3\times\) is probably a hot prefix shard such as <code>a</code> or <code>how</code>; at \(10\times\), snapshot distribution and per-language replication become operational bottlenecks alongside raw lookup capacity. Replicating head prefixes and splitting shards by the second character buys time, but only if routing can move a prefix without rebuilding the whole trie.</p>
+<h3 id="drill-yesterday-s-snapshot-is-safe-today-s-is-poisoned">Drill: yesterday's snapshot is safe, today's is poisoned</h3>
+<p>Publish a candidate snapshot containing a coordinated set of injected phrases that passed the distinct-user threshold through bot searches. Detection combines a spike in suggestions containing newly admitted phrases, suggestion click-through falling more than \(5\%\) against the control cohort, blocklist-match rate rising, and integrity signals showing many source accounts created within one hour. The ranking on-call immediately pins serving to the previous signed snapshot; because suggest servers keep old and new tries side by side, rollback is an atomic pointer change rather than a restart. The trending overlay is disabled next, since it can reintroduce the same phrases within minutes, and a runtime kill-list blocks exact strings while investigators identify the admission path. Personal-history suggestions continue, but shared-corpus additions freeze. Restoration requires a rebuilt snapshot with the bot cohort excluded, a diff report listing the largest ranking changes, and thirty minutes of canary traffic with no blocklist hits and click-through within \(1\%\) of baseline. Latency alone must never declare this incident over; a fast harmful suggestion is still a failure.</p>
+<h3 id="launching-a-new-language-trie">Launching a new language trie</h3>
+<p>The search PM owns quality goals, an i18n lead owns tokenisation and transliteration rules, ranking engineering owns scoring, Trust and Safety owns blocklists, and the SRE lead owns snapshot rollout. We would first replay thirty days of anonymised query logs offline, inspect the top thousand prefixes manually with native speakers, and verify that private or rare queries cannot cross the aggregation threshold. Production begins with \(1\%\) of eligible users, comparing suggestion CTR, keystrokes saved, zero-result searches, and p99 latency against the existing experience. Promotion to \(10\%\), \(50\%\), and \(100\%\) requires CTR no worse than control, p99 under \(20\) ms server-side, and zero confirmed disallowed suggestions in sampled audits. Abort means pinning the prior snapshot and disabling the language overlay if harmful suggestions appear, CTR falls more than \(3\%\), or snapshot load time threatens the daily refresh window.</p>
+<p>Unit economics should be tracked as cost per thousand suggestion requests and cost per successful search, because cheaper suggestions that send users to poor results are false economy. A ranking change that saves trie memory but increases reformulated queries has moved cost downstream into full search, where each request is far more expensive.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/7.2/search-suggesters-completion.html">Elasticsearch completion suggester</a></li>
+<li><a href="https://github.com/wolfgarbe/SymSpell">SymSpell</a></li>
+</ul>
 <h2 id="rubric-and-closing">Rubric and closing</h2>
 <p>Rubric: requirements and latency budget (15), capacity maths incl. 4x keystroke multiplier (20), trie design and top-k precomputation (25), ranking/freshness/privacy (20), client behaviour (10), failure degradation (10).</p>
 <p>Closing: "Autocomplete is 150k tiny lookups a second that must answer in under 20 ms, so I precompute: query logs are aggregated offline into a filtered, safety-checked trie with top-10 completions stored at shallow nodes, served from memory by stateless replicas sharded on prefix, with popular prefixes cached at the edge. A streaming trending overlay gives five-minute freshness, personal history merges at request time, and no query enters the shared corpus until fifty distinct users have searched it.</p></article><nav class='pager'><a href='0002-design-a-rate-limiter.html'>&larr; Design a Rate Limiter</a><a class='next' href='0004-design-a-notification-system.html'>Design a Notification System &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#requirements-decisions-i-would-lock-first'>Requirements — decisions I would lock first</a><a class='toc-2' href='#capacity-estimation-step-by-step'>Capacity estimation, step by step</a><a class='toc-2' href='#api-and-data-model'>API and data model</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#architecture'>Architecture</a><a class='toc-2' href='#deep-dives'>Deep dives</a><a class='toc-2' href='#alternates-and-trade-offs'>Alternates and trade-offs</a><a class='toc-2' href='#scaling-and-failure-handling'>Scaling and failure handling</a><a class='toc-2' href='#deployment-aws-google-cloud-azure'>Deployment — AWS / Google Cloud / Azure</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#follow-ups-with-answers'>Follow-ups, with answers</a><a class='toc-2' href='#deep-dive-sensitivity-failure-drills-and-operating-plan'>Deep dive — sensitivity, failure drills and operating plan</a><a class='toc-3' href='#sensitivity-keystrokes-not-searches-set-the-bill'>Sensitivity: keystrokes, not searches, set the bill</a><a class='toc-3' href='#drill-yesterday-s-snapshot-is-safe-today-s-is-poisoned'>Drill: yesterday's snapshot is safe, today's is poisoned</a><a class='toc-3' href='#launching-a-new-language-trie'>Launching a new language trie</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#rubric-and-closing'>Rubric and closing</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
