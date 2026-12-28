@@ -236,7 +236,7 @@ Verification jobs: recompute balances from lines, trial balance debits=credits</
 <tr><td>Archive/audit</td><td>S3 Object Lock + Athena</td><td>Cloud Storage lock + BigQuery</td><td>Blob immutability + Synapse</td></tr>
 <tr><td>Keys/access</td><td>KMS + IAM</td><td>Cloud KMS + IAM</td><td>Key Vault + Entra ID</td></tr>
 </tbody></table></div>
-<p>Service check: the archive row relies on Amazon S3 Object Lock's WORM retention modes for audit copies (AWS docs, https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html); compliance mode cannot be shortened even by the account root user.</p>
+<p>Service check: the archive row relies on Amazon S3 Object Lock's WORM retention modes for audit copies (AWS docs, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html">https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html</a>); compliance mode cannot be shortened even by the account root user.</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>Floating-point money.</li>

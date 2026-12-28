@@ -252,7 +252,7 @@ audit_log(user_id, action_id, auth_method, amount_minor, payee_id, ts)</code></p
 <tr><td>Audit/store</td><td>RDS + S3 WORM</td><td>Cloud SQL + Cloud Storage</td><td>Azure Database for PostgreSQL + Blob immutability</td></tr>
 </tbody></table></div>
 <p>Payments core stays behind existing APIs; assistant is a channel, not a new ledger.</p>
-<p>Service check: Amazon Kendra entered maintenance mode and closed to new customers in July 2026, with AWS directing new search builds to Amazon Bedrock Managed Knowledge Base (AWS docs, https://docs.aws.amazon.com/kendra/latest/dg/kendra-availability-change.html) — hence OpenSearch/Bedrock in the retrieval row, not Kendra.</p>
+<p>Service check: Amazon Kendra entered maintenance mode and closed to new customers in July 2026, with AWS directing new search builds to Amazon Bedrock Managed Knowledge Base (AWS docs, <a href="https://docs.aws.amazon.com/kendra/latest/dg/kendra-availability-change.html">https://docs.aws.amazon.com/kendra/latest/dg/kendra-availability-change.html</a>) — hence OpenSearch/Bedrock in the retrieval row, not Kendra.</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>Letting the model execute payments directly from chat text.</li>

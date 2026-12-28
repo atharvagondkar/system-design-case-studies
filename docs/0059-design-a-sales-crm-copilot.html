@@ -238,7 +238,7 @@ copilot_usage(rep_id, feature, accepted, edited, ts)</code></pre>
 <tr><td>CRM integration</td><td>Salesforce APIs via AppFlow/custom</td><td>Salesforce APIs custom</td><td>Salesforce/Dynamics APIs custom</td></tr>
 </tbody></table></div>
 <p>CRM remains system of record; copilot index is a derived, rebuildable view.</p>
-<p>API check: CRM reads/writes go through Salesforce's versioned REST API resources, so pin an API version and track its release cycle rather than coding to an unversioned endpoint (Salesforce Developers, https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html).</p>
+<p>API check: CRM reads/writes go through Salesforce's versioned REST API resources, so pin an API version and track its release cycle rather than coding to an unversioned endpoint (Salesforce Developers, <a href="https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html">https://developer.salesforce.com/docs/platform/api-rest/guide/intro-rest-resources.html</a>).</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>Silent CRM writes from call extraction; wrong close dates poison forecast and trust.</li>

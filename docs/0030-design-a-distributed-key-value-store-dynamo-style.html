@@ -230,7 +230,7 @@ Ring membership via gossip; vnode tokens balance load and speed recovery</code><
 <tr><td>Backup</td><td>S3 snapshots</td><td>Cloud Storage</td><td>Blob Storage</td></tr>
 <tr><td>Monitoring</td><td>CloudWatch + Prometheus</td><td>Cloud Monitoring</td><td>Azure Monitor</td></tr>
 </tbody></table></div>
-<p>Sources (verify current docs): Apache Cassandra configuration https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory ; AWS DynamoDB consistency https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CostOptimization_TableUsagePatterns.html ; Microsoft Cosmos DB consistency levels https://learn.microsoft.com/mt-mt/azure/cosmos-db/consistency-levels .</p>
+<p>Sources (verify current docs): Apache Cassandra configuration <a href="https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory">https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html#commitlog_directory</a> ; AWS DynamoDB consistency <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CostOptimization_TableUsagePatterns.html">https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CostOptimization_TableUsagePatterns.html</a> ; Microsoft Cosmos DB consistency levels <a href="https://learn.microsoft.com/mt-mt/azure/cosmos-db/consistency-levels">https://learn.microsoft.com/mt-mt/azure/cosmos-db/consistency-levels</a> .</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>LWW everywhere by default; silent lost updates under clock skew.</li>

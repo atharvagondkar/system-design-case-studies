@@ -250,7 +250,7 @@ search_logs(query_id, user_id_hash, query_text, result_ids, clicked_id, ts)</cod
 <tr><td>Events/features</td><td>Kinesis + ElastiCache</td><td>Pub/Sub + Memorystore</td><td>Event Hubs + Azure Managed Redis</td></tr>
 </tbody></table></div>
 <p>Item/event schemas and ranking features stay portable; index engine is replaceable.</p>
-<p>Service check: the GCP column's Vertex AI Search is Google Cloud's managed semantic-search offering; its extension/API surface is documented at https://docs.cloud.google.com/vertex-ai/generative-ai/docs/extensions/vertex-ai-search — verify ranking controls there before assuming feature parity with a self-run OpenSearch index.</p>
+<p>Service check: the GCP column's Vertex AI Search is Google Cloud's managed semantic-search offering; its extension/API surface is documented at <a href="https://docs.cloud.google.com/vertex-ai/generative-ai/docs/extensions/vertex-ai-search">https://docs.cloud.google.com/vertex-ai/generative-ai/docs/extensions/vertex-ai-search</a> — verify ranking controls there before assuming feature parity with a self-run OpenSearch index.</p>
 <h2 id="traps">Traps</h2>
 <ul>
 <li>Answer summarising items not in results, or prices from model memory.</li>
